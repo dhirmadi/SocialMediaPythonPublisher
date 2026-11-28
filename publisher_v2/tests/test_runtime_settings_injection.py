@@ -87,6 +87,20 @@ class TestTunablesLiveInRuntimeSettings:
         assert settings.thumbnail_cache_ttl_seconds == 123.0
         assert settings.thumbnail_cache_max_bytes == 4096
 
+    def test_thumbnail_max_concurrency_setting(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """PUB-091 AC1 (#345): the process-wide render cap is read once into RuntimeSettings."""
+        monkeypatch.setenv("WEB_THUMBNAIL_MAX_CONCURRENCY", "5")
+        assert load_runtime_settings().thumbnail_max_concurrency == 5
+
+    def test_thumbnail_max_concurrency_defaults_to_3(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("WEB_THUMBNAIL_MAX_CONCURRENCY", raising=False)
+        assert load_runtime_settings().thumbnail_max_concurrency == 3
+
+    @pytest.mark.parametrize("raw", ["0", "-2", "abc", ""])
+    def test_thumbnail_max_concurrency_invalid_falls_back_to_3(self, monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+        monkeypatch.setenv("WEB_THUMBNAIL_MAX_CONCURRENCY", raw)
+        assert load_runtime_settings().thumbnail_max_concurrency == 3
+
     def test_proxy_and_cookie_settings(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("WEB_TRUST_FORWARDED_FOR", "true")
         monkeypatch.setenv("WEB_SECURE_COOKIES", "false")

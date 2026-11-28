@@ -26,6 +26,8 @@ _ENV_KEYS = [
     "DB_CONNECT_TIMEOUT_SECONDS",
     "DB_COMMAND_TIMEOUT_SECONDS",
     "PUBLISH_CLAIM_TIMEOUT_SECONDS",
+    # PUB-091 #345: process-wide thumbnail render cap.
+    "WEB_THUMBNAIL_MAX_CONCURRENCY",
 ]
 
 
@@ -47,6 +49,7 @@ class TestDefaults:
         assert s.tenant_service_ttl_seconds == 600
         assert s.library_max_upload_mb == 20
         assert s.library_scan_budget == 5000
+        assert s.thumbnail_max_concurrency == 3
 
 
 class TestEnvParsing:
@@ -60,6 +63,7 @@ class TestEnvParsing:
         monkeypatch.setenv("TENANT_SERVICE_TTL_SECONDS", "60")
         monkeypatch.setenv("LIBRARY_MAX_UPLOAD_MB", "8")
         monkeypatch.setenv("LIBRARY_SCAN_BUDGET", "100")
+        monkeypatch.setenv("WEB_THUMBNAIL_MAX_CONCURRENCY", "4")
 
         s = load_runtime_settings()
         assert s.ai_rate_per_minute == 7
@@ -71,6 +75,7 @@ class TestEnvParsing:
         assert s.tenant_service_ttl_seconds == 60
         assert s.library_max_upload_mb == 8
         assert s.library_scan_budget == 100
+        assert s.thumbnail_max_concurrency == 4
 
     def test_invalid_values_fall_back_to_defaults(self, monkeypatch: pytest.MonkeyPatch) -> None:
         for key in _ENV_KEYS:
