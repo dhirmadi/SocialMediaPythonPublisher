@@ -42,6 +42,23 @@ def test_init_db_passes_connect_and_command_timeout_from_runtime_settings(
     assert connect_args == {"timeout": 3.5, "command_timeout": 7.25}
 
 
+def test_init_db_leaves_ssl_to_libpq_env_vars(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PUB-087 AC4: no explicit ``ssl`` argument, so asyncpg honours PGSSLMODE/PGSSLROOTCERT.
+
+    Characterization test: passes on day one. An explicit ``ssl`` would override the
+    libpq variables and silently drop certificate verification.
+    """
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://localhost/appdb")
+    settings = load_runtime_settings()
+
+    with patch("publisher_v2.db.create_async_engine", MagicMock()) as create_engine:
+        db.init_db(settings=settings)
+
+    assert create_engine.call_count == 1
+    assert "ssl" not in create_engine.call_args.kwargs
+    assert "ssl" not in create_engine.call_args.kwargs["connect_args"]
+
+
 # ---------------------------------------------------------------------------
 # Coverage tests for the engine lifecycle helpers (PUB-047 stage C).
 # No real Postgres is involved: the engine is an AsyncMock-driven double.
