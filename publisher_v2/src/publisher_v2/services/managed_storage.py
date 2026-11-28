@@ -38,6 +38,13 @@ _THUMB_GENERATION_MAX_KEYS = 4096
 # Same for the single-flight lock map and the recorded-ETag map.
 _THUMB_LOCK_MAX_KEYS = 4096
 _LAST_GET_ETAG_MAX_KEYS = 256
+# PUB-091 #345: the default thread pool runs up to min(32, cpu+4) boto calls at once.
+# A smaller urllib3 pool (boto's default is 10) discards and reopens connections
+# under load ("Connection pool is full").
+_BOTO_MAX_POOL_CONNECTIONS = 32
+# PUB-091 #345: one render gate per event loop, shared by every ManagedStorage
+# instance (every tenant), so the cap bounds the process, not each tenant.
+_RENDER_GATE: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
 
 # Map protocol ThumbnailSize values to (width, height) for Pillow resize
 _SIZE_MAP: dict[str, tuple[int, int]] = {
@@ -125,6 +132,7 @@ class ManagedStorage:
             read_timeout=60,
             # #93: tenacity is the single retry layer (mirrors #84/#88).
             retries={"max_attempts": 1, "mode": "standard"},
+            max_pool_connections=_BOTO_MAX_POOL_CONNECTIONS,
         )
         self.client: Any = boto3.client(
             "s3",
@@ -762,13 +770,31 @@ class ManagedStorage:
     ) -> bytes:
         """Download and render one thumbnail, caching it unless the object changed meanwhile."""
         generation = self._thumb_generation.get(cache_key[2], 0)
-        image_bytes = await self.download_image(folder, filename)
-        # #140: a HEAD that failed leaves etag empty, and an entry stored without
-        # one can never be revalidated. The GET above already carried the ETag,
-        # so take it from there rather than buying a second HEAD.
-        recorded = self._last_get_etags.pop(cache_key[2], "")
-        etag = etag or recorded
-        thumb_bytes = await asyncio.to_thread(_generate_thumbnail, image_bytes, str(size), str(format))
+        # PUB-091 #345: each render holds a full original in memory, and the admin
+        # grid asks for ~40 distinct keys at once, so cap renders process-wide.
+        # The browser abandoning a request does not cancel it server-side: after a
+        # page switch the old page still queues here, which is why the wait is logged.
+        queued_at = time.monotonic()
+        async with _render_gate(self._settings.thumbnail_max_concurrency):
+            started_at = time.monotonic()
+            image_bytes = await self.download_image(folder, filename)
+            # #140: a HEAD that failed leaves etag empty, and an entry stored without
+            # one can never be revalidated. The GET above already carried the ETag,
+            # so take it from there rather than buying a second HEAD.
+            recorded = self._last_get_etags.pop(cache_key[2], "")
+            etag = etag or recorded
+            thumb_bytes = await asyncio.to_thread(_generate_thumbnail, image_bytes, str(size), str(format))
+            del image_bytes
+        finished_at = time.monotonic()
+        log_json(
+            logger,
+            logging.INFO,
+            "thumbnail_render",
+            key=cache_key[2],
+            size=str(size),
+            queue_wait_ms=int((started_at - queued_at) * 1000),
+            render_ms=int((finished_at - started_at) * 1000),
+        )
         # #140: cache only when no write landed on this key while we were
         # downloading — otherwise these bytes are already stale, so they go to
         # this caller and nowhere else.
@@ -825,6 +851,21 @@ class ManagedStorage:
         self._last_get_etags.clear()
         with contextlib.suppress(Exception):
             await asyncio.to_thread(self.client.close)
+
+
+def _render_gate(limit: int) -> asyncio.Semaphore:
+    """Return the process-wide thumbnail render semaphore for the running loop (#345).
+
+    Rebuilt only when the loop changes: a semaphore bound to a dead loop raises
+    instead of blocking (tests, or a restarted loop). The first limit seen on a
+    loop wins; every instance reads the same env-derived setting, and rebuilding
+    for a different limit would hand out a second, independent set of slots.
+    """
+    global _RENDER_GATE
+    loop = asyncio.get_running_loop()
+    if _RENDER_GATE is None or _RENDER_GATE[0] is not loop:
+        _RENDER_GATE = (loop, asyncio.Semaphore(max(1, limit)))
+    return _RENDER_GATE[1]
 
 
 def _generate_thumbnail(image_bytes: bytes, size_str: str, fmt_str: str) -> bytes:
