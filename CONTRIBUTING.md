@@ -237,7 +237,7 @@ def send_to_platform(
     to the specified platform.
 
     Args:
-        platform: Platform name (instagram, telegram, email)
+        platform: Platform name (telegram, email)
         image: Path to the image file
         caption: Text caption for the post
         credentials: Dictionary containing platform credentials
@@ -341,7 +341,7 @@ Follow the [Conventional Commits](https://www.conventionalcommits.org/) specific
 
 **Examples:**
 ```
-feat(instagram): add video upload support
+feat(telegram): add video upload support
 
 fix(auth): handle expired refresh tokens correctly
 

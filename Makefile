@@ -172,4 +172,4 @@ status:
 	@if [ -f .env ]; then echo "✅ .env exists"; else echo "❌ .env missing"; fi
 	@echo ""
 	@echo "Dependencies:"
-	@uv pip list -q | grep -E "dropbox|openai|telegram|instagrapi" || echo "Dependencies not installed"
+	@uv pip list -q | grep -E "dropbox|openai|telegram" || echo "Dependencies not installed"

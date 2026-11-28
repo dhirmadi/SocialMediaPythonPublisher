@@ -87,15 +87,11 @@ def test_image_details_status_branches() -> None:
 def test_platform_preview_branches() -> None:
     pubs = [
         _PubBase("telegram", True),
-        _PubBase("instagram", True),
         _PubBase("email", True),
         _PubBase("dummy", False),
     ]
-    # Create a caption with >30 hashtags to trigger warning branch for Instagram
-    many_hashtags = " ".join("#tag" + str(i) for i in range(40))
     platform_captions = {
         "telegram": "caption for tg",
-        "instagram": many_hashtags,
         "email": "email caption",
     }
     out = _capture_output(
@@ -109,8 +105,6 @@ def test_platform_preview_branches() -> None:
     )
     assert "ENABLED" in out and "DISABLED" in out
     assert "1280px" in out  # telegram branch
-    assert "1080px" in out  # instagram branch
-    assert "Hashtags will be limited to 30" in out  # hashtag warning
     assert "Subject mode: private" in out  # email subject mode
 
 

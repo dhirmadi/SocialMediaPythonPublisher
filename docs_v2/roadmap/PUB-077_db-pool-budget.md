@@ -52,7 +52,7 @@ By default each worker opens at most 3 connections (1 pooled + 2 overflow), so t
 - AC2: Given `DB_POOL_SIZE=2`, `DB_MAX_OVERFLOW=0` and `DB_POOL_TIMEOUT_SECONDS=5`, when settings load and `init_db` runs, then the engine receives exactly those values
 - AC3: Given `DB_POOL_SIZE=0`, or `DB_MAX_OVERFLOW=-1`, or `DB_POOL_TIMEOUT_SECONDS=0`, when `load_runtime_settings()` runs, then it raises `ConfigurationError` naming the field
 - AC4: Given any pool settings, when `init_db` runs, then the startup log line contains the effective `pool_size`, `max_overflow` and `pool_timeout`, not literals
-- AC5: Given an engine limited to one connection (`pool_size=1, max_overflow=0`, short `pool_timeout`) whose only connection is checked out, when a caption-history or Instagram-session call needs a connection, then it does not hang past `pool_timeout`, and a structured log event names the pool timeout
+- AC5: Given an engine limited to one connection (`pool_size=1, max_overflow=0`, short `pool_timeout`) whose only connection is checked out, when a caption-history or Instagram-session call needs a connection, then it does not hang past `pool_timeout`, and a structured log event names the pool timeout. (Superseded in part by [PUB-089](PUB-089_remove-instagram-unblock-pillow.md): the Instagram session store and `pv2_instagram_session` are removed, so only the caption-history half applies.)
 - AC6: Given an engine with `pool_size=1, max_overflow=2`, when three sessions are used at once (for example a three-platform publish claim followed by the release gather), then all complete without a pool timeout
 - AC7: Given the docs, when `CONFIGURATION.md` is read, then `DB_POOL_SIZE`, `DB_MAX_OVERFLOW` and `DB_POOL_TIMEOUT_SECONDS` are listed with defaults, and the connection-budget formula is stated
 - AC8 (operational, verified after deploy, not in CI): Given production at `WEB_CONCURRENCY=2` with default pool settings, when a publish runs, then `pg_stat_activity` for the publisher's application shows at most 6 connections and the shared database has at least 4 free
@@ -62,7 +62,7 @@ By default each worker opens at most 3 connections (1 pooled + 2 overflow), so t
 
 - Extend `publisher_v2/tests/test_db_connect_args.py`. It already patches `publisher_v2.db.create_async_engine` and checks its keyword arguments. Do not create a new test file for AC1 to AC4.
 - AC5 and AC6 can run against a real SQLite engine with an explicit `QueuePool`, or against a fake pool. Mock only at the SQLAlchemy boundary, never inside the stores.
-- `caption_store.py:93` and `instagram_session.py:305` catch broad `Exception`. Check that a pool `TimeoutError` there is logged with a distinct event name, and is not just folded into a generic "DB unavailable" path.
+- `caption_store.py:93` catches broad `Exception` (`instagram_session.py` was removed by PUB-089). Check that a pool `TimeoutError` there is logged with a distinct event name, and is not just folded into a generic "DB unavailable" path.
 - Ten seconds for `pool_timeout` is shorter than SQLAlchemy's 30 s default, so a starved worker fails well before the web request budget. Reconsider this if the publish claim budget (`PUBLISH_CLAIM_TIMEOUT_SECONDS`, 10 s) turns out to need more headroom.
 
 ## Risks
@@ -81,4 +81,5 @@ By default each worker opens at most 3 connections (1 pooled + 2 overflow), so t
 - #246 / #247 — orchestrator connection exhaustion during the bot scan (context, already closed)
 - PUB-047 — asyncpg connect/command timeouts, whose pattern this follows
 - PUB-053 — shared-dyno isolation (related, does not cover DB pooling)
+- PUB-089 — removed the Instagram session store named in AC5
 - Orchestrator companion issue: cap `org-prod`'s pool (to be filed in `dhirmadi/platform-orchestrator`, not closed here)

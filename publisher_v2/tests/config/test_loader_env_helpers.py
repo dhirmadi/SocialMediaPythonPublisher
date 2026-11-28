@@ -8,6 +8,7 @@ OpenAI/metadata settings.
 
 from __future__ import annotations
 
+import logging
 import os
 from unittest import mock
 
@@ -336,12 +337,11 @@ class TestLoadPublishersFromEnv:
         """Parses Telegram publisher from PUBLISHERS."""
         entries = [{"type": "telegram", "channel_id": "@test_channel"}]
         with mock.patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-bot-token"}, clear=True):
-            telegram, instagram, email, platforms = _load_publishers_from_env(entries, None)
+            telegram, email, platforms = _load_publishers_from_env(entries, None)
             assert telegram is not None
             assert telegram.bot_token == "test-bot-token"
             assert telegram.channel_id == "@test_channel"
             assert platforms.telegram_enabled is True
-            assert instagram is None
             assert email is None
 
     @pytest.mark.parametrize(
@@ -365,15 +365,6 @@ class TestLoadPublishersFromEnv:
                 "missing required field 'recipient'",
                 id="fetlife-recipient",
             ),
-            pytest.param(
-                {"type": "instagram", "username": "photo_account"}, {}, "INSTA_PASSWORD required", id="insta-pass"
-            ),
-            pytest.param(
-                {"type": "instagram"},
-                {"INSTA_PASSWORD": "secret"},
-                "missing required field 'username'",
-                id="insta-username",
-            ),
         ],
     )
     def test_publisher_missing_field_raises(self, entry: dict, env: dict, match: str) -> None:
@@ -386,7 +377,7 @@ class TestLoadPublishersFromEnv:
         entries = [{"type": "fetlife", "recipient": "user@fetlife.com", "caption_target": "body"}]
         email_server = {"smtp_server": "smtp.env.com", "smtp_port": 587, "sender": "sender@env.com"}
         with mock.patch.dict(os.environ, {"EMAIL_PASSWORD": "secret123"}, clear=True):
-            telegram, instagram, email, platforms = _load_publishers_from_env(entries, email_server)
+            telegram, email, platforms = _load_publishers_from_env(entries, email_server)
             assert email is not None
             assert email.smtp_server == "smtp.env.com"
             assert email.smtp_port == 587
@@ -400,21 +391,25 @@ class TestLoadPublishersFromEnv:
         entries = [{"type": "fetlife", "recipient": "user@fetlife.com"}]
         env = {"EMAIL_PASSWORD": "secret123", "SMTP_SERVER": "smtp.flat.com", "SMTP_PORT": "25"}
         with mock.patch.dict(os.environ, env, clear=True):
-            telegram, instagram, email, platforms = _load_publishers_from_env(entries, None)
+            telegram, email, platforms = _load_publishers_from_env(entries, None)
             assert email is not None
             assert email.smtp_server == "smtp.flat.com"
             assert email.smtp_port == 25
             assert email.sender == ""
 
-    def test_instagram_publisher(self):
-        """Parses Instagram publisher from PUBLISHERS."""
-        entries = [{"type": "instagram", "username": "photo_account"}]
-        with mock.patch.dict(os.environ, {"INSTA_PASSWORD": "insta-secret"}, clear=True):
-            telegram, instagram, email, platforms = _load_publishers_from_env(entries, None)
-            assert instagram is not None
-            assert instagram.username == "photo_account"
-            assert instagram.password == "insta-secret"
-            assert platforms.instagram_enabled is True
+    def test_pub089_instagram_publisher_entry_skipped_with_warning(self, monkeypatch, caplog):
+        """PUB-089 AC4: a leftover instagram entry is skipped with one warning, never a crash."""
+        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-bot-token")
+        monkeypatch.delenv("INSTA_PASSWORD", raising=False)
+        entries = [{"type": "instagram", "username": "x"}, {"type": "telegram", "channel_id": "@test_channel"}]
+        with caplog.at_level(logging.WARNING):
+            telegram, email, platforms = _load_publishers_from_env(entries, None)
+        assert telegram is not None
+        assert telegram.channel_id == "@test_channel"
+        assert email is None
+        assert not hasattr(platforms, "instagram_enabled")
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "instagram" in r.getMessage().lower()]
+        assert len(warnings) == 1, [r.getMessage() for r in warnings]
 
     def test_multiple_publishers(self):
         """Parses multiple publishers correctly."""
@@ -428,13 +423,11 @@ class TestLoadPublishersFromEnv:
             {"TELEGRAM_BOT_TOKEN": "bot-token", "EMAIL_PASSWORD": "email-pw"},
             clear=True,
         ):
-            telegram, instagram, email, platforms = _load_publishers_from_env(entries, email_server)
+            telegram, email, platforms = _load_publishers_from_env(entries, email_server)
             assert telegram is not None
             assert email is not None
-            assert instagram is None
             assert platforms.telegram_enabled is True
             assert platforms.email_enabled is True
-            assert platforms.instagram_enabled is False
 
     def test_duplicate_publisher_type_raises(self):
         """Raises ConfigurationError when duplicate publisher types exist."""
@@ -452,9 +445,8 @@ class TestLoadPublishersFromEnv:
         """Unknown publisher types are skipped with a warning."""
         entries = [{"type": "unknown_platform", "channel": "test"}]
         with mock.patch.dict(os.environ, {}, clear=True):
-            telegram, instagram, email, platforms = _load_publishers_from_env(entries, None)
+            telegram, email, platforms = _load_publishers_from_env(entries, None)
             assert telegram is None
-            assert instagram is None
             assert email is None
             assert "Unknown publisher type 'unknown_platform'" in caplog.text
 
@@ -462,12 +454,10 @@ class TestLoadPublishersFromEnv:
         """Empty PUBLISHERS list results in all publishers disabled."""
         entries = []
         with mock.patch.dict(os.environ, {}, clear=True):
-            telegram, instagram, email, platforms = _load_publishers_from_env(entries, None)
+            telegram, email, platforms = _load_publishers_from_env(entries, None)
             assert telegram is None
-            assert instagram is None
             assert email is None
             assert platforms.telegram_enabled is False
-            assert platforms.instagram_enabled is False
             assert platforms.email_enabled is False
 
     def test_fetlife_with_confirmation_settings_from_env(self):
@@ -482,7 +472,7 @@ class TestLoadPublishersFromEnv:
             },
             clear=True,
         ):
-            telegram, instagram, email, platforms = _load_publishers_from_env(entries, email_server)
+            telegram, email, platforms = _load_publishers_from_env(entries, email_server)
             assert email is not None
             assert email.confirmation_to_sender is False
             assert email.confirmation_tags_count == 3

@@ -48,8 +48,8 @@ No file under `publisher_v2/src` changed. No entry was added to `.github/pip-aud
     day, and on a Dependabot branch on 2026-11-16.
 - [x] **AC5:** `uv sync --group dev`, then
   `PRE_COMMIT_HOME=<fresh mktemp dir> uv run pre-commit install-hooks`, exits 0.
-- [ ] **AC6:** a process step, done at merge. The PR body carries no `Closes #N`. After merge,
-  comment on Dependabot #336 that its authlib bump is covered.
+- [x] **AC6:** the PR body carried no `Closes #N`. After merge, Dependabot #336 got a comment that
+  its authlib bump is covered (2026-11-28).
 
 ## Test Results
 

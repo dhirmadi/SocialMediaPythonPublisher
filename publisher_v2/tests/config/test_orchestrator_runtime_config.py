@@ -291,3 +291,32 @@ async def test_tenant_not_found_on_404(monkeypatch: pytest.MonkeyPatch) -> None:
     src = _make_source(httpx.MockTransport(handler), monkeypatch)
     with pytest.raises(TenantNotFoundError):
         await src.get_config("xxx.shibari.photo")
+
+
+@pytest.mark.asyncio
+async def test_pub089_orchestrated_instagram_entry_ignored_and_no_instagram_attrs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PUB-089 AC5: an instagram publisher entry in the runtime payload is ignored; no instagram attrs remain."""
+    payload = _email_publisher_runtime_payload(publisher_type="email", include_email_server=False)
+    payload["config"]["publishers"] = [
+        {
+            "id": "tg1",
+            "type": "telegram",
+            "enabled": True,
+            "credentials_ref": "tg-ref",
+            "config": {"channel_id": "@chan"},
+        },
+        {"id": "ig", "type": "instagram", "enabled": True},
+    ]
+    src = _make_source(httpx.MockTransport(_email_handler(payload)), monkeypatch)
+
+    rc = await src.get_config("xxx.shibari.photo")
+
+    assert rc.config.platforms.telegram_enabled is True
+    assert rc.config.telegram is not None
+    assert rc.config.telegram.channel_id == "@chan"
+    config_instagram_attrs = [name for name in dir(rc.config) if "instagram" in name.lower()]
+    platforms_instagram_attrs = [name for name in dir(rc.config.platforms) if "instagram" in name.lower()]
+    assert config_instagram_attrs == [], f"config still carries {config_instagram_attrs}"
+    assert platforms_instagram_attrs == [], f"platforms still carries {platforms_instagram_attrs}"

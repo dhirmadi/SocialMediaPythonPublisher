@@ -288,3 +288,10 @@ class TestOpenApiDisabled:
         assert statuses == {"/docs": 404, "/redoc": 404, "/openapi.json": 404}, (
             f"the route table and upload contract are still readable anonymously: {statuses}"
         )
+
+
+def test_pub089_admin_page_has_no_instagram(client: TestClient) -> None:
+    """PUB-089 AC8: the rendered admin page carries no Instagram label or reference."""
+    res = client.get("/")
+    assert res.status_code == 200
+    assert "instagram" not in res.text.lower()

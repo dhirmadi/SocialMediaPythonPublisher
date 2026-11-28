@@ -48,7 +48,6 @@ Canonical GUI/validation contract for orchestrator-managed config fields:
 | Variable | Description | Required When |
 |----------|-------------|---------------|
 | `TELEGRAM_BOT_TOKEN` | Telegram bot token | Telegram publishing enabled |
-| `INSTA_PASSWORD` | Instagram account password | Instagram publishing enabled |
 | `EMAIL_PASSWORD` | Email/SMTP app password | Email/FetLife publishing enabled |
 | `WEB_AUTH_TOKEN` | Bearer token for web API auth | Web interface enabled |
 | `WEB_AUTH_USER` | Basic auth username | Web interface enabled |
@@ -56,7 +55,7 @@ Canonical GUI/validation contract for orchestrator-managed config fields:
 | `AUTH0_CLIENT_SECRET` | Auth0 OIDC client secret | Auth0 admin login enabled |
 | `WEB_SESSION_SECRET` | Web session signing secret (cookie/session middleware) | Auth0 admin login enabled |
 
-**Instagram: one instance per database (#273).** The Instagram publisher stores its session (device fingerprint, cookies) and its 24h challenge backoff in a single `pv2_instagram_session` row under the fixed key `default`. Every instance pointed at the same database therefore shares that one session and backoff, so only one instance per database may publish to Instagram. Instagram is not currently in use; per-tenant session keys were deliberately not plumbed.
+**Instagram was removed (PUB-089).** Telegram and Email/FetLife are the supported platforms. `INSTA_PASSWORD` is no longer read, and a leftover `{"type": "instagram", ...}` entry in `PUBLISHERS` is skipped with an `Unknown publisher type 'instagram' in PUBLISHERS - skipping` warning instead of failing startup. Migration `005` drops the `pv2_instagram_session` table.
 
 ### Web Admin (Auth0) — Required Non-Secret Env Vars
 
@@ -116,7 +115,7 @@ Environment variables provide coarse-grained feature switches without editing IN
 
 Runtime tunables below the web/auth bootstrap layer are parsed centrally in `publisher_v2/config/runtime_settings.py` (#97 stage 2).
 
-**When a change takes effect (#143).** Everything parsed into `RuntimeSettings` is read **once, at process start** (the FastAPI lifespan) and then carried by the components built from it. Changing such a variable in a running process has no effect — `heroku config:set` restarts the dyno, so it applies there, but a locally started `uvicorn` needs a restart. On the **auth path** nothing is snapshotted: `WEB_AUTH_TOKEN`, `WEB_AUTH_USER`, `WEB_AUTH_PASS`, `WEB_ALLOW_UNAUTHENTICATED`, `WEB_REQUIRE_HEADER_AUTH_WITH_COOKIE`, `WEB_ADMIN_COOKIE_EPOCH`, `WEB_ADMIN_COOKIE_TTL_SECONDS`, `AUTH0_DOMAIN`/`AUTH0_CLIENT_ID` and the signing-secret trio `WEB_SESSION_SECRET`/`SECRET_KEY`/`WEB_DEV_INSECURE_SECRET` are read per request — exactly the variables `web/auth.py` reads, which `tests/test_env_centralization.py` pins by name. A few reads outside that path are also per-call rather than snapshotted and are unaffected by #143: `DATABASE_URL` (the readiness probe's availability check), and `XDG_CACHE_HOME` plus the session secret where the file-based posted-state and the Instagram session store resolve their cache paths.
+**When a change takes effect (#143).** Everything parsed into `RuntimeSettings` is read **once, at process start** (the FastAPI lifespan) and then carried by the components built from it. Changing such a variable in a running process has no effect — `heroku config:set` restarts the dyno, so it applies there, but a locally started `uvicorn` needs a restart. On the **auth path** nothing is snapshotted: `WEB_AUTH_TOKEN`, `WEB_AUTH_USER`, `WEB_AUTH_PASS`, `WEB_ALLOW_UNAUTHENTICATED`, `WEB_REQUIRE_HEADER_AUTH_WITH_COOKIE`, `WEB_ADMIN_COOKIE_EPOCH`, `WEB_ADMIN_COOKIE_TTL_SECONDS`, `AUTH0_DOMAIN`/`AUTH0_CLIENT_ID` and the signing-secret trio `WEB_SESSION_SECRET`/`SECRET_KEY`/`WEB_DEV_INSECURE_SECRET` are read per request — exactly the variables `web/auth.py` reads, which `tests/test_env_centralization.py` pins by name. A few reads outside that path are also per-call rather than snapshotted and are unaffected by #143: `DATABASE_URL` (the readiness probe's availability check), and `XDG_CACHE_HOME` where the file-based posted-state resolves its cache path.
 
 | Variable | Purpose | Default |
 |----------|---------|---------|
@@ -200,9 +199,6 @@ sd_caption_single_call_enabled = true
 ; sd_caption_model = gpt-4o-mini
 ; sd_caption_system_prompt = You are a fine-art photography curator...
 ; sd_caption_role_prompt = Write two outputs (caption, sd_caption) as JSON:
-
-[Instagram]
-name = my_username
 
 [Email]
 sender = me@gmail.com
@@ -375,7 +371,7 @@ PYTHONPATH=publisher_v2/src uv run python publisher_v2/src/publisher_v2/app.py \
 | Variable | Purpose | Required |
 |----------|---------|----------|
 | `STORAGE_PATHS` | Dropbox folder configuration | For env-first mode |
-| `PUBLISHERS` | Publisher array (telegram, fetlife, instagram) | For env-first mode |
+| `PUBLISHERS` | Publisher array (telegram, fetlife) | For env-first mode |
 | `EMAIL_SERVER` | SMTP configuration (for email publishers) | If email publisher used |
 | `OPENAI_SETTINGS` | AI model settings | No (has defaults) |
 | `CAPTIONFILE_SETTINGS` | Caption file metadata options | No |
@@ -451,7 +447,6 @@ DEPRECATION: INI-based config is deprecated. Migrate to JSON env vars
 | `[Dropbox]` | `folder_remove` | `STORAGE_PATHS.remove` |
 | `[Content]` | `telegram=true` | `PUBLISHERS` array with `{"type": "telegram", ...}` |
 | `[Content]` | `fetlife=true` | `PUBLISHERS` array with `{"type": "fetlife", ...}` |
-| `[Content]` | `instagram=true` | `PUBLISHERS` array with `{"type": "instagram", ...}` |
 | `[Content]` | `hashtag_string` | `CONTENT_SETTINGS.hashtag_string` |
 | `[Content]` | `archive` | `CONTENT_SETTINGS.archive` |
 | `[Content]` | `debug` | `CONTENT_SETTINGS.debug` |
@@ -467,7 +462,6 @@ DEPRECATION: INI-based config is deprecated. Migrate to JSON env vars
 | `[openAI]` | `system_prompt` | `OPENAI_SETTINGS.system_prompt` |
 | `[openAI]` | `sd_caption_*` | `OPENAI_SETTINGS.sd_caption_*` |
 | `[CaptionFile]` | `*` | `CAPTIONFILE_SETTINGS.*` |
-| `[Instagram]` | `name` | `PUBLISHERS[].username` (in instagram entry) |
 
 ### 9.2 Step-by-Step Migration
 
@@ -540,7 +534,7 @@ web: PYTHONPATH=publisher_v2/src uvicorn publisher_v2.web.app:app --host 0.0.0.0
 | `ConfigurationError: Either config_file_path...` | Missing required JSON env var | Set `STORAGE_PATHS`, `PUBLISHERS`, `OPENAI_SETTINGS` |
 | `Invalid JSON in X` | Malformed JSON | Validate at jsonlint.com |
 | `DEPRECATION: INI-based config...` | Falling back to INI | Add missing JSON env var for mentioned section |
-| Publishing fails | Missing publisher secret | Set `TELEGRAM_BOT_TOKEN`, `EMAIL_PASSWORD`, or `INSTA_PASSWORD` |
+| Publishing fails | Missing publisher secret | Set `TELEGRAM_BOT_TOKEN` or `EMAIL_PASSWORD` |
 
 See [Story 021-07: Heroku Pipeline Migration](../08_Epics/004_deployment_ops_modernization/021_config_env_consolidation/stories/07_heroku_pipeline_migration/021_07_heroku-pipeline-migration.md) for complete reference including all config var examples.
 
@@ -638,7 +632,7 @@ Publisher expects these values to come from the orchestrator **runtime config** 
 - **`features`**: publish/analyze/keep/remove/auto_view toggles
 - **`storage`**: provider + paths + `credentials_ref`
 - **Schema v2 (Feature 022)** also includes the env-first “parity” blocks (all **non-secret**):
-  - **`publishers[]`**: publisher configs (e.g., telegram channel id, fetlife recipient, instagram username)
+  - **`publishers[]`**: publisher configs (e.g., telegram channel id, fetlife recipient)
   - **`email_server`**: SMTP server settings (**no password**, only `password_ref`)
   - **`ai`**: AI settings (**no API key**, only `credentials_ref`)
   - **`captionfile`**: caption file settings
@@ -650,7 +644,7 @@ Publisher expects these values to come from the orchestrator **runtime config** 
 Publisher expects secrets to be returned only via `POST /v1/credentials/resolve`:
 
 - **Storage provider secrets** (e.g., Dropbox refresh token)
-- **Publisher secrets** (e.g., Telegram bot token, Email password, Instagram credential bundle)
+- **Publisher secrets** (e.g., Telegram bot token, Email password)
 - **AI provider secrets** (e.g., OpenAI API key)
 
 Secrets must never be embedded in runtime config payloads and must never be persisted to disk by Publisher.

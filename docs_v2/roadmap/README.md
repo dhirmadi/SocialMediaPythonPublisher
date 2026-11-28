@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This roadmap defines the product evolution path for the Social Media Python Publisher V2 — an automated content distribution platform with AI-generated captions. Images are sourced from Dropbox, analyzed by OpenAI Vision, captioned, and published to Telegram, Instagram, and email. A FastAPI web admin UI provides manual control.
+This roadmap defines the product evolution path for the Social Media Python Publisher V2 — an automated content distribution platform with AI-generated captions. Images are sourced from Dropbox, analyzed by OpenAI Vision, captioned, and published to Telegram and email. A FastAPI web admin UI provides manual control.
 
 Each roadmap item is a self-contained markdown file in this folder. Shipped items live in `archive/`.
 
@@ -108,7 +108,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-086 | Foundation | [Release Leases Claimed Before a Cancellation](archive/PUB-086_release-leases-claimed-before-cancel.md) | P1 | S | — (related PUB-054) | Done |
 | PUB-087 | Config | [Verify the Database Server's TLS Certificate](PUB-087_db-tls-certificate-verification.md) | P1 | S | — (paired with orchestrator SEC_08) | Not Started |
 | PUB-088 | Ops | [Clear the Unblocked Dependency Advisories](PUB-088_unblocked-dependency-advisories.md) | P1 | S | — | In Progress |
-| PUB-089 | Publishing | [Remove the Descoped Instagram Publisher and Upgrade Pillow to 13](PUB-089_remove-instagram-unblock-pillow.md) | P1 | L | PUB-088 | Not Started |
+| PUB-089 | Publishing | [Remove the Descoped Instagram Publisher and Upgrade Pillow to 13](PUB-089_remove-instagram-unblock-pillow.md) | P1 | L | PUB-088 | In Progress |
 | PUB-090 | Testing | [Fix the Auto-Hide Race in the Enqueue e2e Test](PUB-090_e2e-auto-hide-race.md) | P1 | XS | — | In Progress |
 | **New Platforms** ||||||
 | PUB-027 | Publishing | [Bluesky Publisher](PUB-027_bluesky-publisher.md) | P1 | S | PUB-059 | Not Started |
@@ -217,7 +217,7 @@ Lane 4 (PUB-079), but is deferred — pick it up after stabilization or when con
 |----------|---------------|
 | Foundation | Core workflow, orchestration, domain models |
 | Web UI | FastAPI web admin, templates, UX |
-| Publishing | Platform publishers (Telegram, Instagram, Email) |
+| Publishing | Platform publishers (Telegram, Email) |
 | Storage | Dropbox adapter, file management, archival |
 | AI | OpenAI Vision analysis, caption generation |
 | Config | Configuration loading, env vars, feature flags |

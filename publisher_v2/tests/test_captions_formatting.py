@@ -8,16 +8,6 @@ from publisher_v2.config.static_loader import get_static_config
 from publisher_v2.utils.captions import format_caption, smart_truncate
 
 
-def test_instagram_hashtag_limit_and_length():
-    base = "A" * 2100 + " " + " ".join(f"#tag{i}" for i in range(40))
-    out = format_caption("instagram", base)
-    # Should not exceed 2200 chars
-    assert len(out) <= 2200
-    # Should limit to <= 30 hashtags
-    num_tags = out.count("#")
-    assert num_tags <= 30
-
-
 def test_telegram_long_caption_allowed():
     base = "B" * 5000
     out = format_caption("telegram", base)
@@ -38,8 +28,8 @@ def _pre_truncation(platform: str, text: str) -> str:
     """What ``format_caption`` feeds its truncation step, for the ASCII inputs below.
 
     The inputs hold at most a handful of hashtags and no punctuation FetLife rewrites, so
-    Instagram's hashtag cap and the email sanitizer reduce to: strip, and (email only) drop
-    every hashtag and collapse the gaps it leaves.
+    the email sanitizer reduces to: strip, and (email only) drop every hashtag and collapse
+    the gaps it leaves.
     """
     text = text.strip()
     if platform == "email":
@@ -73,7 +63,7 @@ def _case(name: str, limit: int) -> str:
     raise AssertionError(name)
 
 
-_PLATFORMS = ["telegram", "instagram", "email", "generic", "mastodon"]
+_PLATFORMS = ["telegram", "email", "generic", "mastodon"]
 _CASES = ["short", "just_over", "long_with_trailing_hashtags", "single_long_word", "sentence_end_at_limit"]
 
 

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed - PUB-089: Instagram Publisher Removed, Pillow Upgraded to 13
+- **Instagram removed:** the descoped Instagram publisher, its session store, `instagrapi`, the
+  Instagram config surface (`InstagramConfig`, `PlatformsConfig.instagram_enabled`,
+  `INSTA_PASSWORD`) and the Instagram slots in the static YAML are gone. Instagram could not run in
+  orchestrated mode already (PLT_12)
+- **Existing configs keep starting:** an `instagram` entry in `PUBLISHERS` is now skipped with the
+  `Unknown publisher type` warning instead of failing on a missing `INSTA_PASSWORD`; an
+  orchestrator `instagram` publisher is ignored
+- **Endpoint contract change:** `GET /api/config/publishers` returns only `telegram` and `email`;
+  the `instagram` key is dropped. The bundled UI and the orchestrator do not call it
+- **Database:** migration `005` drops `pv2_instagram_session` (`DROP TABLE IF EXISTS`); its
+  downgrade recreates the table as `003` defined it
+- **Dependencies:** Pillow 12.3.0 → 13.0.0 (floor `pillow>=13.0.0`), clearing the 42 Pillow
+  advisories; `instagrapi`, `pycryptodomex` and `pysocks` leave the lock
+- Log redaction of Instagram session shapes stays as defence in depth
+
 ### Changed - Caption Eval: Widen the Live Baseline From Five Runs to Ten
 - Caption Eval Nightly was failing its own offline scoring step on about 60% of nights (9 of the
   last 15 as of 2026-10-13), always on a different metric (`tfidf_bigram_cosine`,

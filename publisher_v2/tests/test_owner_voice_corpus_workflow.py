@@ -50,7 +50,7 @@ HOST = "xxx.shibari.photo"
 
 # Every platform key a caption completion may be asked for. The shared fake
 # answers with all of them; `_parse_platform_captions` reads only the enabled ones.
-CAPTION_PLATFORMS = ["telegram", "email", "instagram", "generic"]
+CAPTION_PLATFORMS = ["telegram", "email", "generic"]
 
 
 def _jpeg() -> bytes:

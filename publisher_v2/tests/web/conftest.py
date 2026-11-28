@@ -301,7 +301,7 @@ def real_app_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[Cal
         }
         for key, value in values.items():
             monkeypatch.setenv(key, value)
-        for key in ("ORCHESTRATOR_BASE_URL", "DATABASE_URL", "CONFIG_PATH", "INSTA_PASSWORD"):
+        for key in ("ORCHESTRATOR_BASE_URL", "DATABASE_URL", "CONFIG_PATH"):
             monkeypatch.delenv(key, raising=False)
         env_state.openai = install_fake_openai(
             monkeypatch, FakeOpenAI(script=[_openai_router(captions or {}, text_caption)])

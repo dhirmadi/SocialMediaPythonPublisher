@@ -1,7 +1,7 @@
 """REL-1 (#83): per-platform image variants rendered once by the orchestrator.
 
 Publishers must never write to a path they did not create; Telegram gets the
-1280-wide variant, Instagram 1080, email the untouched original.
+1280-wide variant, email the untouched original.
 """
 
 from __future__ import annotations
@@ -53,7 +53,6 @@ async def test_each_publisher_gets_its_own_variant() -> None:
     received: dict[str, dict[str, Any]] = {}
     publishers: list[Publisher] = [
         _RecordingPublisher("telegram", received),
-        _RecordingPublisher("instagram", received),
         _RecordingPublisher("email", received),
     ]
 
@@ -62,12 +61,11 @@ async def test_each_publisher_gets_its_own_variant() -> None:
 
     assert result.success, result.error
     assert received["telegram"]["width"] == 1280
-    assert received["instagram"]["width"] == 1080
     # Email has no resize_width_px — it must receive the original bytes.
     assert received["email"]["bytes"] == source
-    # Three distinct paths: no publisher shares a mutated file with another.
+    # Distinct paths: no publisher shares a mutated file with another.
     paths = {info["path"] for info in received.values()}
-    assert len(paths) == 3
+    assert len(paths) == 2
 
 
 async def test_source_temp_file_unchanged_and_variants_cleaned_up() -> None:

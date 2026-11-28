@@ -487,13 +487,13 @@ async def test_sidecar_records_caption_angles_next_to_caption_generated(
     from publisher_v2.services.sidecar_parser import parse_sidecar_text
     from publisher_v2.utils.captions import CONTENT_ANGLES
 
-    platforms = ["telegram", "instagram"]
+    platforms = ["telegram", "email"]
     fake = FakeOpenAI(platforms)
     install_fake_openai(monkeypatch, fake)
     ai = real_ai_service()
     calls = _spy_multi_caption(ai)
     storage = SidecarStorage(["a.jpg"])
-    config = pipeline_config(telegram=True, instagram=True)
+    config = pipeline_config(telegram=True, email=True)
 
     if path == "workflow":
         from publisher_v2.core.workflow import WorkflowOrchestrator
@@ -613,14 +613,14 @@ async def test_web_analyze_writes_sidecar_without_sd_prompt(monkeypatch: pytest.
     from publisher_v2.services.sidecar_parser import rehydrate_sidecar_view
     from publisher_v2.utils.captions import CONTENT_ANGLES
 
-    platforms = ["telegram", "instagram"]
+    platforms = ["telegram", "email"]
     fake = FakeOpenAI(platforms)
     install_fake_openai(monkeypatch, fake)
     cfg = openai_config(sd_caption_enabled=False)
     ai = real_ai_service(cfg)
     calls = _spy_multi_caption(ai)
     storage = SidecarStorage(["a.jpg"])
-    config = pipeline_config(telegram=True, instagram=True, openai=cfg)
+    config = pipeline_config(telegram=True, email=True, openai=cfg)
     svc = _bare_web_service(config, storage, ai, None, ["a.jpg"])
 
     response = await svc.analyze_and_caption("a.jpg", force_refresh=True)

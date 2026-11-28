@@ -247,12 +247,12 @@ class TestUnmatchedTagKeyWarning:
         sample_voice_examples(
             PROFILE,
             seed_source="image-001",
-            platform_tags={"instagram": EMAIL_TAGGED},
+            platform_tags={"telegram": EMAIL_TAGGED},
             platforms=["email"],
         )
 
         payload = _tag_warning_payload(caplog)
-        assert payload["tag_keys"] == ["instagram"], payload
+        assert payload["tag_keys"] == ["telegram"], payload
         assert payload["enabled_platforms"] == ["email"], payload
 
     def test_warning_never_logs_tag_values_or_extra_payload_fields(self, caplog: pytest.LogCaptureFixture) -> None:

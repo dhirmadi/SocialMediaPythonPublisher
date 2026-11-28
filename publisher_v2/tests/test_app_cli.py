@@ -43,7 +43,6 @@ def mock_config():
     )
     platforms = SimpleNamespace(
         telegram_enabled=False,
-        instagram_enabled=False,
         email_enabled=False,
     )
     features = SimpleNamespace(
@@ -87,7 +86,6 @@ def mock_config():
         content=content,
         captionfile=captionfile,
         telegram=None,
-        instagram=None,
         email=email,
     )
 
@@ -156,7 +154,6 @@ def mock_services(monkeypatch: pytest.MonkeyPatch, mock_config):
         "ai_service": MagicMock(),
         "telegram": MagicMock(),
         "email": MagicMock(),
-        "instagram": MagicMock(),
         "orchestrator": MagicMock(),
     }
 
@@ -177,8 +174,6 @@ def mock_services(monkeypatch: pytest.MonkeyPatch, mock_config):
     mocks["telegram"].platform_name = "telegram"
     mocks["email"].is_enabled.return_value = False
     mocks["email"].platform_name = "email"
-    mocks["instagram"].is_enabled.return_value = False
-    mocks["instagram"].platform_name = "instagram"
 
     monkeypatch.setattr("publisher_v2.app.load_application_config", lambda *a: mock_config)
     monkeypatch.setattr("publisher_v2.app.create_storage", lambda cfg, **_kw: mocks["storage"])
@@ -187,7 +182,7 @@ def mock_services(monkeypatch: pytest.MonkeyPatch, mock_config):
     monkeypatch.setattr("publisher_v2.app.AIService", lambda analyzer, generator, **_kw: mocks["ai_service"])
     monkeypatch.setattr(
         "publisher_v2.app.build_publishers",
-        lambda cfg: [mocks["telegram"], mocks["email"], mocks["instagram"]],
+        lambda cfg: [mocks["telegram"], mocks["email"]],
     )
     monkeypatch.setattr("publisher_v2.app.WorkflowOrchestrator", lambda *a, **kw: mocks["orchestrator"])
 
@@ -585,13 +580,9 @@ class TestEmailPreviewPath:
         mock_email_pub.is_enabled.return_value = True
         mock_email_pub.platform_name = "email"
 
-        mock_instagram = MagicMock()
-        mock_instagram.is_enabled.return_value = False
-        mock_instagram.platform_name = "instagram"
-
         monkeypatch.setattr(
             "publisher_v2.app.build_publishers",
-            lambda cfg: [mock_telegram, mock_email_pub, mock_instagram],
+            lambda cfg: [mock_telegram, mock_email_pub],
         )
         monkeypatch.setattr("publisher_v2.app.WorkflowOrchestrator", lambda *a, **kw: mock_orchestrator)
 
@@ -729,7 +720,7 @@ class TestSDCaptionPreviewPath:
             correlation_id="test-123",
             publish_results={},
             error=None,
-            platform_captions={"telegram": "Telegram caption", "instagram": "Instagram caption"},
+            platform_captions={"telegram": "Telegram caption", "email": "Email caption"},
         )
         mock_config.openai.sd_caption_enabled = True
         monkeypatch.setattr(sys, "argv", ["app.py", "--preview"])

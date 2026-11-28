@@ -35,11 +35,10 @@ def _make_config(
     smart_hashtags_enabled: bool,
     hashtag_string: str = "#shibari #ropeart",
     telegram: bool = True,
-    instagram: bool = False,
     email: bool = False,
 ) -> ApplicationConfig:
     return make_app_config(
-        platforms={"telegram_enabled": telegram, "instagram_enabled": instagram, "email_enabled": email},
+        platforms={"telegram_enabled": telegram, "email_enabled": email},
         email=EmailConfig(
             smtp_server="smtp.test",
             smtp_port=587,
@@ -83,15 +82,18 @@ class TestCaptionSpecSmartHashtagsField:
         assert spec.smart_hashtags is False
 
     def test_for_platforms_sets_smart_hashtags_true_when_flag_enabled(self) -> None:
-        cfg = _make_config(smart_hashtags_enabled=True, telegram=True, instagram=True)
+        cfg = _make_config(smart_hashtags_enabled=True, telegram=True, email=True)
         specs = CaptionSpec.for_platforms(cfg)
         # #138: the flag reaches every platform whose style uses hashtags; a
         # hashtags: false platform (telegram, email) gets no hashtag instruction.
-        assert specs["instagram"].smart_hashtags is True
         assert specs["telegram"].smart_hashtags is False
+        assert specs["email"].smart_hashtags is False
+        # PUB-089: with no hashtag platform enabled, the generic fallback carries the flag.
+        fallback = CaptionSpec.for_platforms(_make_config(smart_hashtags_enabled=True, telegram=False))
+        assert fallback["generic"].smart_hashtags is True
 
     def test_for_platforms_smart_hashtags_false_when_flag_disabled(self) -> None:
-        cfg = _make_config(smart_hashtags_enabled=False, telegram=True, instagram=True)
+        cfg = _make_config(smart_hashtags_enabled=False, telegram=True, email=True)
         specs = CaptionSpec.for_platforms(cfg)
         for spec in specs.values():
             assert spec.smart_hashtags is False

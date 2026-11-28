@@ -2,7 +2,7 @@
 
 # 📸 Social Media Publisher
 
-**AI-powered photo publishing pipeline — from Dropbox to Telegram, Instagram, Email & more**
+**AI-powered photo publishing pipeline — from Dropbox to Telegram, Email & more**
 
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![CI](https://github.com/dhirmadi/SocialMediaPythonPublisher/actions/workflows/code-quality.yml/badge.svg)](https://github.com/dhirmadi/SocialMediaPythonPublisher/actions/workflows/code-quality.yml)
@@ -15,7 +15,7 @@
 
 ---
 
-Drop your photos in Dropbox. The publisher picks them up, generates platform-tailored captions with OpenAI Vision, and posts them — to Telegram channels, Instagram, email lists (including FetLife), or any combination. A mobile-first web admin UI lets you curate, analyze, and publish manually when you want control.
+Drop your photos in Dropbox. The publisher picks them up, generates platform-tailored captions with OpenAI Vision, and posts them — to Telegram channels, email lists (including FetLife), or any combination. A mobile-first web admin UI lets you curate, analyze, and publish manually when you want control.
 
 <!-- TODO: Add a screenshot of the web UI here
 ![Web Admin UI](docs_v2/assets/web-ui-screenshot.png)
@@ -32,7 +32,7 @@ Drop your photos in Dropbox. The publisher picks them up, generates platform-tai
 | 📦 | **Dropbox Integration** | Images sourced from Dropbox; server-side archive moves keep your folder clean |
 | 🔁 | **Deduplication** | SHA256 content hashing prevents reposting the same image — ever |
 | 🌐 | **Web Admin UI** | Mobile-first FastAPI interface for browsing, analyzing, curating, and publishing photos |
-| 📤 | **Multi-Platform** | Telegram, Instagram, Email/FetLife out of the box — Bluesky and Mastodon on the [roadmap](#-roadmap) |
+| 📤 | **Multi-Platform** | Telegram and Email/FetLife out of the box — Bluesky and Mastodon on the [roadmap](#-roadmap) |
 | ☁️ | **Multi-Tenant** | Designed for the [Platform Orchestrator](https://github.com/dhirmadi/platform-orchestrator) — run multiple independent instances from one deployment |
 | 🔒 | **Secure by Default** | Auth0 login, signed admin cookies, structured logging with secret redaction |
 | 👁️ | **Safe Preview Mode** | Full dry-run with zero side effects — see exactly what would be published without touching anything |
@@ -56,7 +56,6 @@ flowchart LR
 
     subgraph Platforms
         TG[Telegram]
-        IG[Instagram]
         EM[Email / FetLife]
         BS[Bluesky 🔜]
         MA[Mastodon 🔜]
@@ -64,7 +63,7 @@ flowchart LR
 
     DB --> V
     WEB --> V
-    P --> TG & IG & EM & BS & MA
+    P --> TG & EM & BS & MA
 
     style Pipeline fill:#1a1a2e,stroke:#16213e,color:#e0e0e0
     style Sources fill:#0f3460,stroke:#16213e,color:#e0e0e0
@@ -165,7 +164,7 @@ publisher_v2/
 │   ├── services/
 │   │   ├── ai/             # OpenAI Vision analysis + caption generation
 │   │   ├── storage/        # Dropbox adapter, R2 managed storage
-│   │   └── publishers/     # Telegram, Instagram, Email/FetLife
+│   │   └── publishers/     # Telegram, Email/FetLife
 │   ├── utils/              # Logging, rate limiting, state, image processing
 │   └── web/                # FastAPI app, Auth0 auth, routers, templates
 └── tests/                  # Comprehensive test suite, 85%+ coverage

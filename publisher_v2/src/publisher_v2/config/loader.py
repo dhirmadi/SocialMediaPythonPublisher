@@ -30,7 +30,6 @@ from publisher_v2.config.schema import (
     DropboxConfig,
     EmailConfig,
     FeaturesConfig,
-    InstagramConfig,
     ManagedStorageConfig,
     OpenAIConfig,
     PlatformsConfig,
@@ -304,7 +303,7 @@ def _load_content_settings_from_env() -> dict | None:
 def _load_publishers_from_env(
     entries: list,
     email_server: dict | None,
-) -> tuple[TelegramConfig | None, InstagramConfig | None, EmailConfig | None, PlatformsConfig]:
+) -> tuple[TelegramConfig | None, EmailConfig | None, PlatformsConfig]:
     """Parse PUBLISHERS JSON array and create publisher configurations.
 
     Args:
@@ -312,7 +311,7 @@ def _load_publishers_from_env(
         email_server: Parsed EMAIL_SERVER config (or None).
 
     Returns:
-        Tuple of (TelegramConfig, InstagramConfig, EmailConfig, PlatformsConfig).
+        Tuple of (TelegramConfig, EmailConfig, PlatformsConfig).
 
     Raises:
         ConfigurationError: If duplicate types or missing required secrets.
@@ -327,10 +326,8 @@ def _load_publishers_from_env(
             seen_types.add(entry_type)
 
     telegram: TelegramConfig | None = None
-    instagram: InstagramConfig | None = None
     email: EmailConfig | None = None
     telegram_enabled = False
-    instagram_enabled = False
     email_enabled = False
 
     # Get confirmation settings from env or INI
@@ -399,31 +396,15 @@ def _load_publishers_from_env(
             )
             email_enabled = True
 
-        elif entry_type == "instagram":
-            password = os.environ.get("INSTA_PASSWORD")
-            if not password:
-                raise ConfigurationError("INSTA_PASSWORD required when instagram publisher is configured in PUBLISHERS")
-            username = entry.get("username")
-            if not username:
-                raise ConfigurationError("PUBLISHERS instagram entry missing required field 'username'")
-            instagram = InstagramConfig(
-                username=username,
-                password=password,
-                # #133: no fixed relative path; the session store defaults to $XDG_CACHE_HOME.
-                session_file=None,
-            )
-            instagram_enabled = True
-
         else:
             logger.warning(f"Unknown publisher type '{entry_type}' in PUBLISHERS - skipping")
 
     platforms = PlatformsConfig(
         telegram_enabled=telegram_enabled,
-        instagram_enabled=instagram_enabled,
         email_enabled=email_enabled,
     )
 
-    return telegram, instagram, email, platforms
+    return telegram, email, platforms
 
 
 # =============================================================================
@@ -605,7 +586,7 @@ def load_application_config(config_file_path: str | None = None, env_path: str |
             raise ConfigurationError("PUBLISHERS env var is required (INI [Content] toggles removed, #97 stage 4)")
         if not isinstance(publishers_json, list):
             raise ConfigurationError("PUBLISHERS must be a JSON array")
-        telegram, instagram, email, platforms = _load_publishers_from_env(publishers_json, email_server)
+        telegram, email, platforms = _load_publishers_from_env(publishers_json, email_server)
         publishers_count = len(publishers_json)
 
         # =====================================================================
@@ -709,7 +690,6 @@ def load_application_config(config_file_path: str | None = None, env_path: str |
         platforms=platforms,
         features=features_cfg,
         telegram=telegram,
-        instagram=instagram,
         email=email,
         content=content,
         captionfile=captionfile,

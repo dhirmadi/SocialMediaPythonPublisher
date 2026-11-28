@@ -85,7 +85,7 @@ class OrchestratorStorage(BaseModel):
 class OrchestratorPublisher(BaseModel):
     """One configured publish target.
 
-    ``type`` selects the Publisher implementation (telegram, instagram, email)
+    ``type`` selects the Publisher implementation (telegram, email)
     while ``id`` names this instance of it, so a tenant can configure several of
     the same type. ``config`` holds the non-secret, type-specific settings.
     """

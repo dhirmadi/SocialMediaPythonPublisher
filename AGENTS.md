@@ -54,7 +54,7 @@ publisher_v2/src/publisher_v2/
 ├── app.py          # CLI entrypoint
 ├── config/         # Pydantic v2 config models, loaders, credentials
 ├── core/           # Exceptions, domain models, WorkflowOrchestrator
-├── services/       # AI, storage (Dropbox), publishers (base, email, instagram, telegram)
+├── services/       # AI, storage (Dropbox), publishers (base, email, telegram)
 ├── utils/          # Captions, images, logging, preview, rate_limit, state
 └── web/            # FastAPI app, auth, routers, templates (single-page vanilla JS)
 ```

@@ -6,7 +6,7 @@
 | **Category** | Publishing |
 | **Priority** | P1 |
 | **Effort** | L |
-| **Status** | Not Started |
+| **Status** | In Progress |
 | **Dependencies** | PUB-088 (land first, so the two lock changes do not conflict) |
 
 ## User Story

@@ -13,11 +13,10 @@ from publisher_v2.core.models import CaptionSpec
 
 def _make_config(
     telegram: bool = False,
-    instagram: bool = False,
     email: bool = False,
 ) -> ApplicationConfig:
     cfg = make_app_config(
-        platforms={"telegram_enabled": telegram, "instagram_enabled": instagram, "email_enabled": email},
+        platforms={"telegram_enabled": telegram, "email_enabled": email},
         email=EmailConfig(
             smtp_server="smtp.test",
             smtp_port=587,
@@ -36,21 +35,21 @@ class TestForPlatforms:
     """AC16: for_platforms returns dict[str, CaptionSpec] with entries only for enabled publishers."""
 
     def test_for_platforms_returns_enabled_only(self) -> None:
-        cfg = _make_config(telegram=True, instagram=True, email=True)
+        cfg = _make_config(telegram=True, email=True)
         specs = CaptionSpec.for_platforms(cfg)
         assert isinstance(specs, dict)
-        assert set(specs.keys()) == {"telegram", "instagram", "email"}
+        assert set(specs.keys()) == {"telegram", "email"}
         for name, spec in specs.items():
             assert isinstance(spec, CaptionSpec)
             assert spec.platform == name
 
     def test_for_platforms_filters_disabled(self) -> None:
-        cfg = _make_config(telegram=True, instagram=False, email=False)
+        cfg = _make_config(telegram=True, email=False)
         specs = CaptionSpec.for_platforms(cfg)
         assert set(specs.keys()) == {"telegram"}
 
     def test_for_platforms_no_publishers_returns_generic(self) -> None:
-        cfg = _make_config(telegram=False, instagram=False, email=False)
+        cfg = _make_config(telegram=False, email=False)
         specs = CaptionSpec.for_platforms(cfg)
         # With no enabled publishers, should return at least a generic spec
         assert "generic" in specs
@@ -60,11 +59,6 @@ class TestForPlatforms:
         specs = CaptionSpec.for_platforms(cfg)
         assert specs["telegram"].max_length == 4096
 
-    def test_for_platforms_instagram_has_correct_limits(self) -> None:
-        cfg = _make_config(instagram=True)
-        specs = CaptionSpec.for_platforms(cfg)
-        assert specs["instagram"].max_length == 2200
-
     def test_for_platforms_email_has_correct_limits(self) -> None:
         cfg = _make_config(email=True)
         specs = CaptionSpec.for_platforms(cfg)
@@ -72,7 +66,7 @@ class TestForPlatforms:
 
     def test_platform_styles_loaded_from_yaml(self) -> None:
         """AC8: Platform style directives come from ai_prompts.yaml, not hardcoded."""
-        cfg = _make_config(telegram=True, instagram=True, email=True)
+        cfg = _make_config(telegram=True, email=True)
         specs = CaptionSpec.for_platforms(cfg)
         # Styles should be non-empty strings loaded from config
         for spec in specs.values():
@@ -85,12 +79,11 @@ class TestForPlatforms:
 
 
 def test_email_spec_has_smart_hashtags_off_even_when_feature_on() -> None:
-    cfg = _make_config(telegram=True, instagram=True, email=True)
+    cfg = _make_config(telegram=True, email=True)
     assert cfg.features.smart_hashtags_enabled is True
     specs = CaptionSpec.for_platforms(cfg)
     assert specs["email"].smart_hashtags is False
     assert specs["telegram"].smart_hashtags is False
-    assert specs["instagram"].smart_hashtags is True
 
 
 def test_email_prompt_block_carries_no_hashtag_generation() -> None:

@@ -1,6 +1,6 @@
 """Publisher interface every platform implementation inherits.
 
-Concrete publishers live beside this module (telegram, email, instagram) and
+Concrete publishers live beside this module (telegram, email) and
 are assembled by ``build_publishers``; the orchestrator only ever sees this
 interface.
 """

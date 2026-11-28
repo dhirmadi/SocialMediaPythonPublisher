@@ -211,8 +211,8 @@ def _clean_caption(text: str, max_length: int) -> str:
 def _multi_call_max_tokens(specs: dict[str, CaptionSpec]) -> int:
     """Token budget for a multi-platform call, scaled to the enabled platforms (#79).
 
-    A fixed 512-token cap silently truncated the JSON when Telegram (4096) and
-    Instagram (2200) shared the call with email. Budget ~1 token per 3 caption
+    A fixed 512-token cap silently truncated the JSON when several long-caption
+    platforms shared the call with email. Budget ~1 token per 3 caption
     characters plus headroom for JSON scaffolding and the SD prompt.
     """
     return min(sum(min(spec.max_length, 2200) for spec in specs.values()) // 3 + 400, MULTI_CALL_MAX_TOKENS_CAP)

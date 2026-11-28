@@ -622,7 +622,8 @@ def test_build_specs_resolves_the_hashtag_flag_the_way_production_does() -> None
     production never emits — which is the one thing this harness must not do.
     """
     mod = _module()
-    specs = mod.build_specs(["telegram", "email", "instagram"])
+    # PUB-089: instagram is gone; generic is the registry platform with the hashtag flag on.
+    specs = mod.build_specs(["telegram", "email", "generic"])
 
     for platform, spec in specs.items():
         assert spec.hashtags != "True", f"{platform}: the bool flag leaked into the prompt as text"

@@ -824,7 +824,6 @@ async def api_get_publishers_config(service: WebImageService = Depends(get_reque
     return {
         "telegram": config.platforms.telegram_enabled and config.telegram is not None,
         "email": config.platforms.email_enabled and config.email is not None,
-        "instagram": config.platforms.instagram_enabled and config.instagram is not None,
     }
 
 
