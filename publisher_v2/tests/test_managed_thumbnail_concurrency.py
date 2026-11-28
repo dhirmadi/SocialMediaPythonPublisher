@@ -186,11 +186,17 @@ async def test_cap_is_shared_across_storage_instances(renders: _Renders) -> None
 
 def test_gate_survives_an_event_loop_change(renders: _Renders) -> None:
     storage = _storage(renders, cap=1)
-    assert asyncio.run(storage.get_thumbnail("/Photos", "first.jpg"))
+
+    async def contended(prefix: str) -> list[bytes]:
+        # Two calls on cap=1 force a real wait, which is what binds a semaphore to
+        # its loop; a single uncontended call would never touch the dead loop.
+        return await asyncio.gather(*(storage.get_thumbnail("/Photos", f"{prefix}{i}.jpg") for i in range(2)))
+
+    assert all(asyncio.run(contended("first")))
     # A fresh loop must get a fresh gate rather than awaiting one bound to the dead loop.
     renders.release = asyncio.Event()
     renders.release.set()
-    assert asyncio.run(storage.get_thumbnail("/Photos", "second.jpg"))
+    assert all(asyncio.run(contended("second")))
 
 
 async def test_render_logs_queue_wait_and_render_time(renders: _Renders, caplog: pytest.LogCaptureFixture) -> None:

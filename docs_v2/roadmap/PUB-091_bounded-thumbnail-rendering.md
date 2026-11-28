@@ -96,6 +96,11 @@ health-check timeout (a symptom of swapping, not a cause); cancelling abandoned 
 - Abandoned thumbnail requests are not cancelled server-side, so a page switch queues the old page
   behind the cap. AC9's wait criterion catches this. The fix is to raise the cap while memory has
   headroom.
+- A stalled R2 GET holds its slot through the boto read timeout and retries (up to ~3 minutes), so a few
+  stalls can starve the whole grid. Accepted: before the cap, a stalled R2 already left every parallel
+  thumbnail waiting just as long, so the grid hit H12 either way; the download must stay inside the gate
+  because its bytes are the memory being capped. Revisit with a short-timeout, no-retry thumbnail
+  download if AC9 or production logs show slow `thumbnail_render` spans while R2 is healthy.
 
 ## Related
 
