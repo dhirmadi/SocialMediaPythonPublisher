@@ -25,12 +25,11 @@ class _StubWebService:
             remove_enabled=True,
             auto_view_enabled=False,
         )
-        platforms = SimpleNamespace(telegram_enabled=False, instagram_enabled=False, email_enabled=False)
+        platforms = SimpleNamespace(telegram_enabled=False, email_enabled=False)
         self.config = SimpleNamespace(
             features=features,
             platforms=platforms,
             telegram=None,
-            instagram=None,
             email=None,
         )
 
@@ -189,4 +188,6 @@ def test_publishers_config_endpoint(client_factory) -> None:
     resp = client.get("/api/config/publishers")
     assert resp.status_code == 200
     body = resp.json()
+    # PUB-089 AC9: intentional contract change - the instagram key is gone.
+    assert set(body.keys()) == {"telegram", "email"}
     assert body["telegram"] is False  # telegram config missing => False

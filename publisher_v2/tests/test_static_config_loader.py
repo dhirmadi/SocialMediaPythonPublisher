@@ -13,8 +13,6 @@ def test_static_config_loads_packaged_defaults() -> None:
     cfg = get_static_config()
     assert isinstance(cfg, StaticConfig)
     # Basic sanity checks against known defaults
-    assert cfg.platform_limits.instagram.max_caption_length == 2200
-    assert cfg.platform_limits.instagram.max_hashtags == 30
     assert cfg.service_limits.ai.rate_per_minute == 20
     assert cfg.web_ui_text.values["title"] == "Publisher V2 Web"
 

@@ -32,7 +32,6 @@ image_folder = /TestPhotos
 
 [Content]
 telegram = false
-instagram = false
 fetlife = false
 """
     with tempfile.NamedTemporaryFile(mode="w", suffix=".ini", delete=False) as f:
@@ -53,7 +52,6 @@ folder_remove = ini_remove
 
 [Content]
 telegram = false
-instagram = false
 fetlife = false
 hashtag_string = #fromini
 archive = true
@@ -164,10 +162,8 @@ class TestEnvFirstPublishers:
         with mock.patch.dict(os.environ, env, clear=True):
             config = load_application_config(minimal_ini_file, empty_env_file)
             assert config.platforms.telegram_enabled is False
-            assert config.platforms.instagram_enabled is False
             assert config.platforms.email_enabled is False
             assert config.telegram is None
-            assert config.instagram is None
             assert config.email is None
 
 

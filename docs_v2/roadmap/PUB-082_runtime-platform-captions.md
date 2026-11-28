@@ -56,6 +56,9 @@ on, and silent clamping of an over-limit `max_length`.
   (`config/loader.py:415`); orchestrated mode forces `instagram_enabled=False`
   (`config/source.py:559`). PLT_12 AC9 is closed as "kept, env-only". A runtime `instagram` key, or
   any key outside `telegram`/`email`/`generic`, is ignored.
+  **Superseded by [PUB-089](PUB-089_remove-instagram-unblock-pillow.md):** the Instagram publisher
+  and the `instagram` entry in `ai_prompts.yaml` are removed. A runtime `instagram` key is still
+  ignored, as any key outside `telegram`/`email`/`generic` is.
 - **Invalid block fails soft.** A malformed `platform_captions` is dropped with one WARNING and the
   tenant runs on YAML, matching the static loader's fail-soft. It never fails the whole runtime config.
 
@@ -102,7 +105,8 @@ on, and silent clamping of an over-limit `max_length`.
 - AC8: Given tenant A with an email override and tenant B without, in one process, when both build
   specs in either order, then B's email spec is pure YAML and the static registry is unchanged.
 - AC9: Given a runtime key `instagram` or `mastodon`, when the config is built, then it is ignored,
-  the other keys still apply, and the YAML `instagram` entry is unchanged.
+  the other keys still apply, and the YAML `instagram` entry is unchanged. (Superseded by PUB-089:
+  there is no YAML `instagram` entry any more; the "ignored" half still holds.)
 - AC10: Given a malformed block (e.g. `max_length: 0`, `examples: "x"`), when the runtime config is
   fetched, then the tenant config still builds, overrides are absent, and one WARNING
   `platform_captions_invalid` names field locations only.
@@ -145,3 +149,4 @@ on, and silent clamping of an over-limit `max_length`.
 - Orchestrator `docs/02_Architecture/runtime-config-schema-reference.md` §5.9 and
   `publisher-v2-service-api.md` — the contract
 - PUB-046 (archive) — short-limit path; PUB-051 (archive) — current YAML styles; #138 — no static examples
+- [PUB-089](PUB-089_remove-instagram-unblock-pillow.md) — removed Instagram; supersedes the "`instagram` stays" decision

@@ -30,3 +30,4 @@
 - [Caption limit dedup review traps](caption-limit-dedup-review-traps.md) - PUB-084 wave 5: HEAD-vs-new prompt dump recipe, sandbox python -c limits, grid delete selection UI residue
 - [Secret-scan docs review traps](secret-scan-docs-review-traps.md) - PUB-085: GitGuardian always skipped (no key), \bcommit matches pre-commit, two-gates undercount
 - [uv lock bump review traps](uv-lock-bump-review-traps.md) - PUB-088: revision 3 vs uv 0.13 rev 5, grep-filtered lock diff, _read-swap mutation recipe
+- [Platform removal review traps](platform-removal-review-traps.md) - PUB-089: generic-as-third-spec is synthetic, opaque test labels OK, alembic subprocess tests, scope grep

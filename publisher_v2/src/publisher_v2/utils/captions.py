@@ -62,7 +62,6 @@ def normalize_tags(raw: list[str], max_count: int) -> list[str]:
 
 
 _MAX_LEN = {
-    "instagram": 2200,
     "telegram": 4096,
     "email": 240,  # FetLife subject limit, measured 2026-09-27 (#146)
     "generic": 2200,
@@ -110,21 +109,6 @@ def platform_caption_limit(platform: str) -> int:
     return spec.max_caption_length or _MAX_LEN[key]
 
 
-def _limit_instagram_hashtags(text: str, max_hashtags: int) -> str:
-    hashtags = _HASHTAG_RE.findall(text)
-    if len(hashtags) <= max_hashtags:
-        return text
-    # Keep the first N, remove extras
-    keep = set(hashtags[:max_hashtags])
-
-    def repl(m):
-        return m.group(0) if m.group(0) in keep else ""
-
-    text = _HASHTAG_RE.sub(repl, text)
-    # Normalize spaces
-    return re.sub(r"\s{2,}", " ", text).strip()
-
-
 def _sanitize_for_fetlife(text: str) -> str:
     """Normalize punctuation and unicode that FetLife may strip.
 
@@ -152,8 +136,7 @@ def _sanitize_for_fetlife(text: str) -> str:
 def format_caption(platform: str, caption: str, smart_hashtags: bool = False) -> str:
     """Apply the platform's caption rules and return the text ready to publish.
 
-    Instagram caps the hashtag count; email (the FetLife path) strips hashtags
-    entirely and normalizes punctuation; Telegram is left as-is. Any unknown
+    Email (the FetLife path) strips hashtags entirely and normalizes punctuation; Telegram is left as-is. Any unknown
     platform falls back to the generic limits. The result is trimmed to the
     platform maximum by ``smart_truncate`` (a sentence end, else a word boundary
     plus an ellipsis); the limit wins over keeping trailing hashtags (#281).
@@ -166,15 +149,12 @@ def format_caption(platform: str, caption: str, smart_hashtags: bool = False) ->
     """
     p = platform.lower()
     max_len = platform_caption_limit(p)
-    max_hashtags = (get_static_config().platform_limits.instagram.max_hashtags or 30) if p == "instagram" else None
     formatted = caption.strip()
     # PUB-028: clean AI-generated hashtags before platform-specific processing.
     # Email strips all hashtags below, so the normalization is a no-op there.
     if smart_hashtags:
-        formatted = normalize_generated_hashtags(formatted, max_count=max_hashtags or 30)
-    if p == "instagram":
-        formatted = _limit_instagram_hashtags(formatted, max_hashtags or 30)
-    elif p == "email":
+        formatted = normalize_generated_hashtags(formatted, max_count=30)
+    if p == "email":
         # FetLife email path: strip all hashtags entirely
         formatted = _HASHTAG_RE.sub("", formatted)
         formatted = _sanitize_for_fetlife(formatted)

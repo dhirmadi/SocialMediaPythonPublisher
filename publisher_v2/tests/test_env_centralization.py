@@ -64,7 +64,6 @@ EXPECTED_ENV_READS: dict[str, frozenset[str]] = {
     "utils/state.py": frozenset({"XDG_CACHE_HOME"}),  # cache location
     # WEB_SESSION_SECRET/SECRET_KEY (#94 session encryption key, same category as
     # web/auth.py) and XDG_CACHE_HOME (same category as utils/state.py).
-    "services/instagram_session.py": frozenset({"SECRET_KEY", "WEB_SESSION_SECRET", "XDG_CACHE_HOME"}),
     # Standalone CLI with its own env contract.
     "tools/migrate_storage.py": frozenset(
         {
@@ -97,7 +96,6 @@ EXPECTED_ENV_NODES: dict[str, int] = {
     "web/service.py": 2,
     "db/__init__.py": 2,
     "utils/state.py": 1,
-    "services/instagram_session.py": 3,
     # 8 pinned names + the loop over ``REQUIRED_ENV_VARS`` in the missing-var check.
     "tools/migrate_storage.py": 9,
 }

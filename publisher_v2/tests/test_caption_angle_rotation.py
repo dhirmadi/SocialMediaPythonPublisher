@@ -59,6 +59,11 @@ def _real_specs(**enabled: bool) -> dict[str, CaptionSpec]:
     return CaptionSpec.for_platforms(pipeline_config(**enabled))
 
 
+def _three_real_specs() -> dict[str, CaptionSpec]:
+    """Telegram, email and the registry's generic spec: three real specs (PUB-089 removed instagram)."""
+    return {**_real_specs(telegram=True, email=True), **_real_specs()}
+
+
 def _analysis() -> ImageAnalysis:
     return ImageAnalysis(description="A kneeling figure in rope", mood="patient", tags=["rope"])
 
@@ -77,7 +82,7 @@ _TELEGRAM_HISTORY = [
     "The second wrap took longer than the first and nobody minded the wait.",
     "Hemp smells like a hardware shop and that has never once bothered anyone here.",
 ]
-_INSTAGRAM_HISTORY = [
+_GENERIC_HISTORY = [
     "Frayed ends left untrimmed on purpose; the knot keeps its own record.",
     "Window light, a bare wall, and the patience it takes to tie well.",
 ]
@@ -149,11 +154,11 @@ async def test_each_platform_receives_exactly_one_angle_per_call(monkeypatch: py
     """AC1: one angle per platform per call — including a platform with no history yet."""
     from publisher_v2.utils.captions import CONTENT_ANGLES
 
-    specs = _real_specs(telegram=True, instagram=True, email=True)
+    specs = _three_real_specs()
     fake = FakeOpenAI(list(specs))
     install_fake_openai(monkeypatch, fake)
     service = real_ai_service()
-    history = {"telegram": list(_TELEGRAM_HISTORY), "instagram": list(_INSTAGRAM_HISTORY)}
+    history = {"telegram": list(_TELEGRAM_HISTORY), "generic": list(_GENERIC_HISTORY)}
 
     captions, _sd, _usages, angles = await service.create_multi_caption_pair_from_analysis(
         _analysis(), specs, history=history
@@ -182,7 +187,7 @@ async def test_angle_rotates_across_three_renders_using_stored_column(
     from publisher_v2.utils.captions import CONTENT_ANGLES
 
     pool = list(CONTENT_ANGLES)
-    platforms = ["telegram", "instagram"]
+    platforms = ["telegram", "email"]
     store = CaptionStore(session_factory)
     await store.save_captions_batch(
         tenant="t1", captions_by_platform={p: "Legacy row, no angle stored." for p in platforms}
@@ -204,10 +209,10 @@ async def test_angle_rotates_across_three_renders_using_stored_column(
     install_fake_openai(monkeypatch, fake)
     images = ["a.jpg", "b.jpg", "c.jpg"]
     orchestrator = WorkflowOrchestrator(
-        pipeline_config(telegram=True, instagram=True),
+        pipeline_config(telegram=True, email=True),
         SidecarStorage(images),
         real_ai_service(),
-        [ScriptedPublisher("telegram", [True]), ScriptedPublisher("instagram", [True])],
+        [ScriptedPublisher("telegram", [True]), ScriptedPublisher("email", [True])],
         tenant="t1",
         caption_store=store,
     )
@@ -293,7 +298,7 @@ async def test_platforms_in_one_call_get_distinct_angles_while_pool_allows(monke
     """Three platforms, empty history: three different angles, one angle line per platform in the prompt."""
     from publisher_v2.utils.captions import CONTENT_ANGLES
 
-    specs = _real_specs(telegram=True, instagram=True, email=True)
+    specs = _three_real_specs()
     assert len(specs) == 3 and len(CONTENT_ANGLES) >= len(specs), "setup: the pool must allow distinct angles"
     fake = FakeOpenAI(list(specs))
     install_fake_openai(monkeypatch, fake)
@@ -320,7 +325,7 @@ async def test_angles_stay_distinct_across_runs_on_a_fresh_tenant(monkeypatch: p
     """
     from publisher_v2.utils.captions import CONTENT_ANGLES
 
-    specs = _real_specs(telegram=True, instagram=True, email=True)
+    specs = _three_real_specs()
     fake = FakeOpenAI(list(specs))
     install_fake_openai(monkeypatch, fake)
     service = real_ai_service()
@@ -351,19 +356,19 @@ async def test_regeneration_offender_avoids_the_other_platforms_current_angle(mo
 
     Two platforms, only telegram offends. The stored angles are built so that
     plain LRU for telegram on the retry — its rejected angle pushed to the front
-    of its history and excluded — lands exactly on instagram's current angle.
+    of its history and excluded — lands exactly on generic's current angle.
     Only the ``avoid`` preference steers telegram off it.
     """
     from publisher_v2.utils.captions import CONTENT_ANGLES, pick_content_angle
 
     pool = list(CONTENT_ANGLES)
-    history = {"telegram": list(_TELEGRAM_HISTORY), "instagram": list(_INSTAGRAM_HISTORY)}
+    history = {"telegram": list(_TELEGRAM_HISTORY), "generic": list(_GENERIC_HISTORY)}
     # telegram: every key used, pool order most-recent-first -> its draft goes under pool[-1] and,
     # once that is rejected, plain LRU picks pool[-2].
-    # instagram: every key but pool[-2] used -> pool[-2] is its only never-used key, so it takes it.
+    # generic: every key but pool[-2] used -> pool[-2] is its only never-used key, so it takes it.
     history_angles: dict[str, list[str | None]] = {
         "telegram": list(pool),
-        "instagram": [k for k in pool if k != pool[-2]],
+        "generic": [k for k in pool if k != pool[-2]],
     }
 
     def _caption_text(call_number: int, platform: str) -> str:
@@ -371,7 +376,7 @@ async def test_regeneration_offender_avoids_the_other_platforms_current_angle(mo
             return history["telegram"][0]  # far over the similarity gate
         return f"Cobalt dusk over the {platform} kettle, the floor cold, draft {call_number}."
 
-    specs = _real_specs(telegram=True, instagram=True)
+    specs = {**_real_specs(telegram=True), **_real_specs()}
     fake = FakeOpenAI(list(specs), caption_text=_caption_text)
     install_fake_openai(monkeypatch, fake)
 
@@ -383,14 +388,14 @@ async def test_regeneration_offender_avoids_the_other_platforms_current_angle(mo
     first = _angles_in(user_text(fake.caption_calls[0]))
     assert first == Counter({pool[-1]: 1, pool[-2]: 1}), f"setup: unexpected first-draft angles {dict(first)}"
     rejected = pool[-1]
-    other = angles["instagram"]
+    other = angles["generic"]
     assert other == pool[-2], "setup: the non-offender should keep the angle it was first given"
     # The fixture forces the collision: without the soft rule, the retry pick IS the other platform's angle.
     assert pick_content_angle([rejected, *history_angles["telegram"]], frozenset({rejected})) == other
 
     new = angles["telegram"]
     assert new != rejected, "the retry was handed the angle the rejected draft used"
-    assert new != other, f"the offender's retry angle collides with instagram's current angle {other!r}"
+    assert new != other, f"the offender's retry angle collides with generic's current angle {other!r}"
     retry = _angles_in(user_text(fake.caption_calls[1]))
     assert retry == Counter({new: 1, other: 1}), f"retry prompt angles {dict(retry)} != returned {angles}"
 
@@ -418,7 +423,7 @@ def _disjoint_caption_text(call_number: int, platform: str) -> str:
 async def test_production_window_rotation_uses_every_angle_over_twenty_runs(
     monkeypatch: pytest.MonkeyPatch, session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Twenty real publishes, three platforms, shipped ``window_size``: every platform uses every angle twice.
+    """Twenty real publishes, two platforms, shipped ``window_size``: every platform uses every angle twice.
 
     Real WorkflowOrchestrator, AIService and CaptionStore; only OpenAI, storage
     and the publishers are faked. Also pins that the caption-text history the
@@ -429,7 +434,7 @@ async def test_production_window_rotation_uses_every_angle_over_twenty_runs(
     from publisher_v2.utils.captions import CONTENT_ANGLES
 
     window = get_static_config().ai_prompts.caption_history.window_size
-    platforms = ["telegram", "instagram", "email"]
+    platforms = ["telegram", "email"]
     store = CaptionStore(session_factory)
     fake = FakeOpenAI(platforms, caption_text=_disjoint_caption_text)
     install_fake_openai(monkeypatch, fake)
@@ -447,7 +452,7 @@ async def test_production_window_rotation_uses_every_angle_over_twenty_runs(
 
     images = [f"img{i:02d}.jpg" for i in range(20)]
     orchestrator = WorkflowOrchestrator(
-        pipeline_config(telegram=True, instagram=True, email=True),
+        pipeline_config(telegram=True, email=True),
         SidecarStorage(images),
         ai,
         [ScriptedPublisher(p, [True]) for p in platforms],

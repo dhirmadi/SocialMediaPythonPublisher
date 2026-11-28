@@ -48,7 +48,6 @@ assignees: ''
 <!-- Which platforms would this affect? -->
 
 - [ ] All platforms
-- [ ] Instagram only
 - [ ] Telegram only
 - [ ] Email only
 - [ ] Configuration system

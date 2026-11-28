@@ -377,10 +377,17 @@ class TestTheBudgetAndTheBriefAreRespected:
 
 
 def _pub051_specs() -> dict[str, CaptionSpec]:
-    """The shipped telegram/instagram/email specs (real registry, real briefs)."""
+    """Three shipped specs (real registry, real briefs): telegram, email and the generic fallback.
+
+    PUB-089 removed instagram; the registry's ``generic`` brief (hashtags on) takes its place as
+    the third, hashtag-capable platform.
+    """
     from caption_pipeline_fakes import pipeline_config
 
-    return CaptionSpec.for_platforms(pipeline_config(telegram=True, instagram=True, email=True))
+    return {
+        **CaptionSpec.for_platforms(pipeline_config(telegram=True, email=True)),
+        **CaptionSpec.for_platforms(pipeline_config()),
+    }
 
 
 # 20 snake_case tags: the 15-25 range the vision prompt asks for (#177 M3).
@@ -624,7 +631,7 @@ async def test_smart_hashtag_platform_gets_plain_word_topics_from_tags(monkeypat
     import dataclasses
 
     specs = _pub051_specs()
-    specs["instagram"] = dataclasses.replace(specs["instagram"], smart_hashtags=True)
+    specs["generic"] = dataclasses.replace(specs["generic"], smart_hashtags=True)
     assert not specs["telegram"].smart_hashtags and not specs["email"].smart_hashtags
     analysis = _pub051_analysis()
     topics = [t.replace("_", " ") for t in analysis.tags]
@@ -633,8 +640,8 @@ async def test_smart_hashtag_platform_gets_plain_word_topics_from_tags(monkeypat
 
     blocks = _platform_blocks(prompt, list(specs))
     assert set(blocks) == set(specs), f"could not find every platform block: {sorted(blocks)}"
-    offered = [t for t in topics if t in blocks["instagram"]]
-    assert 1 <= len(offered) <= 5, f"instagram should get 1-5 hashtag topics from the tags, got {offered}"
+    offered = [t for t in topics if t in blocks["generic"]]
+    assert 1 <= len(offered) <= 5, f"generic should get 1-5 hashtag topics from the tags, got {offered}"
     for platform in ("telegram", "email"):
         leaked = [t for t in topics if t in blocks[platform]]
         assert leaked == [], f"{platform} has no smart hashtags but got topics {leaked}"
@@ -660,7 +667,7 @@ async def test_heavy_tenant_user_message_stays_under_600_tokens(
 ) -> None:
     """Regression guard on prompt growth for heavy tenants.
 
-    The AC3 fixture plus instagram smart hashtags with ~5 seed tags and six ~120-char examples.
+    The AC3 fixture plus generic smart hashtags with ~5 seed tags and six ~120-char examples.
     Measured exactly as the spec pins it: ``len(prompt) / 4``.
 
     The spec's 500-token bound is pinned by the original AC3 test on the spec's own fixture
@@ -672,7 +679,7 @@ async def test_heavy_tenant_user_message_stays_under_600_tokens(
     import dataclasses
 
     specs = _pub051_specs()
-    specs["instagram"] = dataclasses.replace(specs["instagram"], smart_hashtags=True, hashtags=_PUB051_SEED_HASHTAGS)
+    specs["generic"] = dataclasses.replace(specs["generic"], smart_hashtags=True, hashtags=_PUB051_SEED_HASHTAGS)
     assert len(_PUB051_LONG_VOICE) == 6
     assert all(100 <= len(e) <= 125 for e in _PUB051_LONG_VOICE), [len(e) for e in _PUB051_LONG_VOICE]
 

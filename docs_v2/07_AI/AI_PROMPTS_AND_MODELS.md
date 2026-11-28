@@ -106,7 +106,7 @@ examples or seed hashtags gets a larger prompt (a heavy fixture measures about 5
 User:
 - Inputs:
   - description (≤30 words), mood, tags
-  - platform: instagram|telegram|email
+  - platform: telegram|email
   - style: “minimal poetic” | “friendly promotional” | “documentary”
   - hashtag_string: appended raw hashtags
   - max_length: platform constraint
@@ -123,12 +123,10 @@ Post‑Processing:
 ## 4. Hashtag Guidance
 - Use provided `hashtag_string` from config to ensure consistency (except Email/FetLife)
 - Email/FetLife: never include hashtags (formatter strips them and enforces ≤240 chars)
-- Instagram: do not exceed 30 hashtags (enforced post‑processing)
 
 ## 5. Safety and NSFW
 - If `nsfw` true or safety_labels non‑empty:
   - Avoid sexual explicitness in copy
-  - Respect platform policies (may skip Instagram publish by config)
   - Always allow Telegram/email unless configured otherwise
 
 ## 6. Evaluation and Tuning
@@ -264,7 +262,7 @@ those two calls with arithmetic over `getrandbits`, not to pin the interpreter.
 | `web/service.py::WebImageService.analyze_and_caption` | `sha256` of the image bytes when `openai.vision_max_dimension > 0` (the modern default), else the filename (the presigned-URL path never downloads the image) |
 
 **`content.voice_profile_tags`** is an optional `dict[str, list[str]]` mapping a platform name
-(`telegram` / `instagram` / `email`) to the subset of `voice_profile` strings preferred for that
+(`telegram` / `email`) to the subset of `voice_profile` strings preferred for that
 platform. A tag whose text is no longer in `voice_profile` is **ignored, never an error** — an
 edit that touches one list and not the other must not break caption generation. Omitting the
 field entirely keeps the previous behaviour: uniform seeded sampling with no platform preference.
@@ -297,7 +295,7 @@ the point where preference is guaranteed.
 **Multi-platform semantics — do not overread the tags.** One shared prompt covers every enabled
 platform at once, so the workflow passes *all* currently-enabled platform names in one call.
 Tag preference is therefore the **union** of the examples tagged for any enabled platform, not
-per-platform differentiation: a tenant with telegram, instagram and email all enabled and a
+per-platform differentiation: a tenant with telegram and email both enabled and a
 generously-tagged corpus will see little or no preference effect, because the union is close to
 the whole corpus. Tagging buys a real narrowing only for a tenant running a single platform, or
 one whose tags cover a small slice of the corpus. This is an accepted limitation of the

@@ -19,12 +19,11 @@ from publisher_v2.services.ai import AIService
 
 def _make_config(
     telegram: bool = False,
-    instagram: bool = False,
     email: bool = False,
 ) -> ApplicationConfig:
     return make_app_config(
         openai={"sd_caption_enabled": False, "sd_caption_single_call_enabled": False},
-        platforms={"telegram_enabled": telegram, "instagram_enabled": instagram, "email_enabled": email},
+        platforms={"telegram_enabled": telegram, "email_enabled": email},
         email=EmailConfig(
             smtp_server="smtp.test",
             smtp_port=587,
@@ -95,15 +94,15 @@ class TestEachPublisherReceivesOwnCaption:
     async def test_platform_captions_in_result(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """WorkflowResult.platform_captions carries the full dict."""
 
-        cfg = _make_config(telegram=True, instagram=True)
+        cfg = _make_config(telegram=True, email=True)
         storage = BaseDummyStorage()
         ai = _multi_caption_ai()
-        pubs: list = [BaseDummyPublisher(platform="telegram"), BaseDummyPublisher(platform="instagram")]
+        pubs: list = [BaseDummyPublisher(platform="telegram"), BaseDummyPublisher(platform="email")]
         orch = WorkflowOrchestrator(cfg, storage, ai, pubs)  # type: ignore[arg-type]
         result = await orch.execute(select_filename="test.jpg")
 
         assert "telegram" in result.platform_captions
-        assert "instagram" in result.platform_captions
+        assert "email" in result.platform_captions
 
 
 class TestFormatCaptionSafetyNet:

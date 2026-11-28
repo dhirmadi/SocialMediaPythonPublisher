@@ -556,7 +556,6 @@ class OrchestratorConfigSource:
 
         platforms = PlatformsConfig(
             telegram_enabled=telegram_enabled,
-            instagram_enabled=False,
             email_enabled=email_enabled,
         )
 
@@ -598,7 +597,6 @@ class OrchestratorConfigSource:
             platforms=platforms,
             features=features,
             telegram=telegram_cfg,
-            instagram=None,
             email=email_cfg,
             content=content,
             captionfile=captionfile,

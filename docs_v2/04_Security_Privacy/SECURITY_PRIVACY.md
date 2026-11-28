@@ -6,7 +6,6 @@ Last Updated: April 25, 2026
 ## 1. Secrets and Sessions
 - Secrets only in `.env`; never in INI; never in logs
 - Redaction middleware for logs (sk-*, r8_*, bot tokens, passwords)
-- Instagram sessions encrypted at rest (Fernet) where practical; always git‑ignored
 - Orchestrator mode: per-tenant secrets are resolved on-demand via the orchestrator credentials endpoint and must never be persisted to disk
 
 ## 2. Filesystem Hygiene

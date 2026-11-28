@@ -142,10 +142,9 @@ def test_preview_helpers_cover_branches(capfd: pytest.CaptureFixture[str]) -> No
         background="sunlit cliffs",
         color_palette="warm hues",
     )
-    spec = CaptionSpec(platform="instagram", style="poetic", hashtags="#one #two", max_length=2200)
+    spec = CaptionSpec(platform="generic", style="poetic", hashtags="#one #two", max_length=2200)
     pubs = [
         _StubPublisher("telegram", True),
-        _StubPublisher("instagram", True),
         _StubPublisher("email", True),
         _StubPublisher("fetlife", False),
     ]
@@ -166,7 +165,7 @@ def test_preview_helpers_cover_branches(capfd: pytest.CaptureFixture[str]) -> No
     preview.print_platform_preview(
         pubs,  # type: ignore[arg-type]
         caption="Default caption for all",
-        platform_captions={"instagram": "Caption with #hashtags " + "#tag" * 40},
+        platform_captions={"telegram": "Caption with #hashtags " + "#tag" * 40},
         email_subject="Subject line for email",
         email_caption_target="both",
         email_subject_mode="private",

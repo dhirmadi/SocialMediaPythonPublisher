@@ -481,8 +481,8 @@ def main() -> int:
     )
     p.add_argument(
         "--caption-platform",
-        default="instagram",
-        help="platform_captions registry key for CaptionSpec (default: instagram)",
+        default="telegram",
+        help="platform_captions registry key for CaptionSpec (default: telegram)",
     )
     p.add_argument(
         "--hashtag-placeholder",

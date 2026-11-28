@@ -18,7 +18,7 @@ Non‑Goals (V2):
 - Advanced analytics dashboards (kept for future)
 
 ## 2. Users and Use Cases
-- Solo creator/photographer: daily posts to Instagram/Telegram/Email with AI captions.
+- Solo creator/photographer: daily posts to Telegram/Email with AI captions.
 - Small brand: curated batch posting with approval mode before publish.
 - Automation: scheduled or manual “run now” executions.
 - Operator/admin: browse and manage the image library via the web UI (analyze, caption, publish, keep/remove, upload, delete).
@@ -55,7 +55,6 @@ Web UI path (admin):
 - AI: OpenAI GPT‑4o / GPT‑4.1 family with vision (OpenAI‑only, MaaS)
 - Image processing: Pillow
 - Telegram: python‑telegram‑bot 20+
-- Instagram: Prefer Graph API adapter; optional instagrapi adapter behind a feature flag
 - Email: SMTP with app passwords
 - Validation: pydantic v2
 - Reliability: tenacity (retries), async rate limiter

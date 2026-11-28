@@ -422,7 +422,7 @@ Notes:
 - `voice_profile_tags` (PUB-050): an object mapping a **platform name** to the subset of
   `voice_profile` strings preferred for that platform when Publisher samples 4–6 examples per
   image. Keys must be platform names matching Publisher's caption registry — `telegram`,
-  `instagram`, `email` — *not* publisher types (`fetlife` is the type; the platform is `email`).
+  `email` — *not* publisher types (`fetlife` is the type; the platform is `email`).
   Values are strings that must also appear in `voice_profile`; a tag whose text is absent from
   `voice_profile` is **ignored, not an error**, so the two lists may be edited independently
   without breaking caption generation. Preference is a **union** across every currently-enabled

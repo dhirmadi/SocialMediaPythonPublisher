@@ -123,7 +123,7 @@ Runtime-checkable `Protocol`; `DropboxStorage` and `ManagedStorage` both satisfy
 - `is_enabled() -> bool`
 - `async publish(image_path: str, caption: str, context: dict | None = None) -> PublishResult`
 
-Implemented: `TelegramPublisher`, `InstagramPublisher`, `EmailPublisher`. **Planned, not yet
+Implemented: `TelegramPublisher`, `EmailPublisher`. The Instagram publisher was removed in PUB-089. **Planned, not yet
 implemented**: Bluesky (`PUB-027`, AT Protocol, NSFW self-labeling) and Mastodon/Fediverse
 (`PUB-030`, sensitive-media flag + content warnings) — both `Status: Not Started` in the
 roadmap; adding either is expected to be a single new class in
@@ -148,10 +148,6 @@ design; not part of the normal publish workflow.
 **OpenAI Vision Analyzer / Caption Generator** — see §5 AI interfaces above for the full
 behavior (cost optimization, platform-adaptive multi-caption, brand voice, context
 intelligence, smart hashtags, alt text, email length control).
-
-**InstagramPublisher** — `instagrapi` (unofficial private-API client) only; there is no Graph
-API path in V2. Resizes the image's width down to Instagram's max via
-`utils.images.ensure_max_width_async` before upload (no cropping).
 
 **TelegramPublisher** — `python-telegram-bot` 20+, async `send_photo`.
 
@@ -248,7 +244,7 @@ see §12):
 | POST | `/api/images/{filename}/remove` | Curation: move to remove folder |
 | POST | `/api/images/{filename}/delete` | Permanent delete (admin only, gated by `delete_enabled`) |
 | GET | `/api/config/features` | High-level feature flags |
-| GET | `/api/config/publishers` | Platform enablement state |
+| GET | `/api/config/publishers` | Platform enablement state: `{"telegram": bool, "email": bool}`. PUB-089 dropped the `instagram` key (intentional contract change; no bundled-UI or orchestrator consumer) |
 | GET / POST | `/api/config/voice-profile` | Read/write operator voice-profile examples (PUB-029, PUB-039) |
 | GET | `/api/library/objects` | Managed-storage-only: paginated object list (prefix/cursor/limit) |
 | POST | `/api/library/upload` | Managed-storage-only: multipart upload (MIME allowlist, 20 MB limit, rate limited); `?overwrite=` bool, 415 on a non-image suffix, 409 on an existing name (PUB-048) |
@@ -300,7 +296,7 @@ metering calls are made.
   bypassing it.
 - Bounded timeout per external call; per-publisher `asyncio.wait_for` isolates one platform's
   timeout from the others.
-- All blocking SDK calls (`instagrapi`, `smtplib`) wrapped in `asyncio.to_thread`.
+- All blocking SDK calls (e.g. `smtplib`) wrapped in `asyncio.to_thread`.
 
 ## 12. Security
 - Secrets only in `.env` / orchestrator-resolved credentials; never logged (regex-pattern

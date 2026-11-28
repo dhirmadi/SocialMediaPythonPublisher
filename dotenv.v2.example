@@ -30,7 +30,6 @@ DROPBOX_REFRESH_TOKEN=xxx
 
 TELEGRAM_BOT_TOKEN=123456:ABC-xxx
 EMAIL_PASSWORD=your-app-password
-INSTA_PASSWORD=your-instagram-password
 
 # =============================================================================
 # STORAGE_PATHS - Dropbox folder configuration
@@ -51,18 +50,15 @@ STORAGE_PATHS={"root": "/Photos/MySocialMedia"}
 # PUBLISHERS - Publisher configuration array
 # =============================================================================
 # JSON array of publisher objects. Each object must have a "type" field.
-# Supported types: telegram, fetlife, instagram
+# Supported types: telegram, fetlife
 #
-# Secrets (TELEGRAM_BOT_TOKEN, EMAIL_PASSWORD, INSTA_PASSWORD) are NOT in JSON.
+# Secrets (TELEGRAM_BOT_TOKEN, EMAIL_PASSWORD) are NOT in JSON.
 #
 # Example (single telegram publisher):
 PUBLISHERS=[{"type": "telegram", "channel_id": "@my_channel"}]
 
 # Example (multiple publishers):
 # PUBLISHERS=[{"type": "telegram", "channel_id": "@my_channel"}, {"type": "fetlife", "recipient": "user@fetlife.com", "caption_target": "subject"}]
-
-# Example (Instagram publisher):
-# PUBLISHERS=[{"type": "instagram", "username": "my_account"}]
 
 # FetLife publisher options:
 #   recipient (required): Email address to send to

@@ -55,7 +55,7 @@ Last Updated: September 19, 2026
 
 ## 3. Web Admin — Browse / Review / Publish
 
-1. Admin opens `GET /`; UI loads feature flags (`/api/config/features`), publisher enablement (`/api/config/publishers`), and i18n text.
+1. Admin opens `GET /`; UI loads feature flags (`/api/config/features`) and i18n text. (The UI does not call `/api/config/publishers`; that endpoint is kept for machine clients.)
 2. UI fetches images for the grid: managed-storage library listing (`/api/library/objects`, sortable/filterable, PUB-032) or Dropbox listing (`/api/images/list`), depending on the configured storage backend.
 3. Two navigation modes (PUB-019), remembered in `localStorage`:
    - **Publish Mode** (default): swipe left / "Next" loads a new random image; swipe right / "Previous" is disabled (there is no meaningful "previous" for a random stream).

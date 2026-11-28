@@ -246,11 +246,11 @@ def real_ai_service(cfg: OpenAIConfig | None = None) -> AIService:
 
 
 def pipeline_config(
-    *, telegram: bool = False, instagram: bool = False, email: bool = False, openai: OpenAIConfig | None = None
+    *, telegram: bool = False, email: bool = False, openai: OpenAIConfig | None = None
 ) -> ApplicationConfig:
     return make_app_config(
         openai=openai or openai_config(),
-        platforms={"telegram_enabled": telegram, "instagram_enabled": instagram, "email_enabled": email},
+        platforms={"telegram_enabled": telegram, "email_enabled": email},
         captionfile={"extended_metadata_enabled": True},
     )
 

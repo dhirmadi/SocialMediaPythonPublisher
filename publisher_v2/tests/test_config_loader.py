@@ -22,7 +22,6 @@ def valid_env_vars(monkeypatch):
         "CONFIRMATION_SETTINGS",
         "STORAGE_PROVIDER",
         "EMAIL_PASSWORD",
-        "INSTA_PASSWORD",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -48,7 +47,6 @@ def test_load_valid_config(valid_env_vars):
     assert config.openai.vision_model == "gpt-4o"
     assert config.openai.caption_model == "gpt-4o-mini"
     assert config.platforms.telegram_enabled is True
-    assert config.platforms.instagram_enabled is False
     assert config.platforms.email_enabled is False
     assert config.telegram is not None
     assert config.telegram.bot_token == "123:ABC"
@@ -131,21 +129,6 @@ def test_load_config_with_email_publisher(valid_env_vars, monkeypatch):
     assert config.email.password == "test_pass"
     assert config.email.smtp_server == "smtp.gmail.com"
     assert config.email.smtp_port == 587
-
-
-def test_load_config_with_instagram_publisher(valid_env_vars, monkeypatch):
-    """instagram publisher entry builds InstagramConfig."""
-    monkeypatch.setenv("INSTA_PASSWORD", "insta_pass")
-    monkeypatch.setenv("PUBLISHERS", json.dumps([{"type": "instagram", "username": "testuser"}]))
-
-    config = load_application_config()
-
-    assert config.platforms.instagram_enabled is True
-    assert config.instagram is not None
-    assert config.instagram.username == "testuser"
-    assert config.instagram.password == "insta_pass"
-    # #133: no fixed relative "instasession.json"; None lets the session store use $XDG_CACHE_HOME.
-    assert config.instagram.session_file is None
 
 
 def test_load_config_captionfile_extended_metadata(valid_env_vars, monkeypatch):

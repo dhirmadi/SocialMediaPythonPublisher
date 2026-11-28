@@ -17,9 +17,9 @@ Domain Layer (Models: Image, Caption, Post, Results)
 Infrastructure Layer (Adapters)
   - Storage: StorageProtocol (DropboxStorage / ManagedStorage)
   - AI: VisionAnalyzerOpenAI, CaptionGeneratorOpenAI (OpenAI‑only)
-  - Publishers: Instagram, Telegram, Email (pluggable)
+  - Publishers: Telegram, Email (pluggable)
         ↓
-External Services (Dropbox, OpenAI, IG API, Telegram, SMTP)
+External Services (Dropbox, OpenAI, Telegram, SMTP)
 ```
 
 ## 2. Components
@@ -28,7 +28,7 @@ External Services (Dropbox, OpenAI, IG API, Telegram, SMTP)
 - **WorkflowOrchestrator**: Coordinates select → analyze → caption → publish → archive
 - **ImageStorage (Protocol) + DropboxStorage / ManagedStorage**: List, download, temporary link, archive (S3-compatible via PUB-024)
 - **AIService**: Composes VisionAnalyzer + CaptionGenerator and applies style templates
-- **Publishers**: InstagramPublisher, TelegramPublisher, EmailPublisher
+- **Publishers**: TelegramPublisher, EmailPublisher
 
 ### Configuration (Three-Layer Model)
 - **Config Loader** (Pydantic): Loads and validates all three config layers
@@ -131,7 +131,7 @@ cookie is unchanged. `/docs`, `/redoc` and `/openapi.json` are not served at all
 - `POST /api/images/{filename}/keep` → CurationResponse (move to keep folder)
 - `POST /api/images/{filename}/remove` → CurationResponse (move to remove folder)
 - `GET /api/config/features` → dict[str, bool] (high-level feature flags from `.env`)
-- `GET /api/config/publishers` → dict[str, bool] (platform enablement state)
+- `GET /api/config/publishers` → dict[str, bool] (platform enablement state; keys `telegram`, `email` — PUB-089 dropped `instagram`)
 - `GET /api/config/web_ui_text` → dict (i18n UI text from static config)
 - `GET /api/admin/status` → AdminStatusResponse (admin session status)
 - `POST /api/admin/logout` → AdminStatusResponse (admin logout)

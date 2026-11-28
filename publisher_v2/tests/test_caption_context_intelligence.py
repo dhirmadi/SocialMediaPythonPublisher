@@ -884,40 +884,40 @@ async def test_unedited_override_records_the_generated_angle_edited_one_does_not
 
     generated = {
         "telegram": "Cold floorboards and warm hands, the harness finally sat right.",
-        "instagram": "One frayed end, left alone on purpose.",
+        "email": "One frayed end, left alone on purpose.",
     }
     storage = SidecarStorage(["a.jpg"])
     storage.sidecars["a.jpg"] = build_caption_sidecar(
         "sd prompt, fine art",
-        {"caption_generated": generated, "caption_angles": {"telegram": "craft", "instagram": "moment"}},
+        {"caption_generated": generated, "caption_angles": {"telegram": "craft", "email": "moment"}},
     )
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     factory = async_sessionmaker(bind=engine, expire_on_commit=False, class_=AsyncSession)
     try:
-        install_fake_openai(monkeypatch, FakeOpenAI(["telegram", "instagram"]))
+        install_fake_openai(monkeypatch, FakeOpenAI(["telegram", "email"]))
         orchestrator = WorkflowOrchestrator(
-            pipeline_config(telegram=True, instagram=True),
+            pipeline_config(telegram=True, email=True),
             storage,
             real_ai_service(),
-            [ScriptedPublisher("telegram", [True]), ScriptedPublisher("instagram", [True])],
+            [ScriptedPublisher("telegram", [True]), ScriptedPublisher("email", [True])],
             tenant="t1",
             caption_store=CaptionStore(factory),
         )
 
         result = await orchestrator.execute(
             select_filename="a.jpg",
-            caption_overrides={"telegram": generated["telegram"], "instagram": "The operator rewrote this one."},
+            caption_overrides={"telegram": generated["telegram"], "email": "The operator rewrote this one."},
         )
 
         assert result.success, result.error
         async with factory() as session:
             rows = (await session.execute(select(CaptionHistory))).scalars().all()
         angles = {r.platform: r.angle for r in rows}
-        assert set(angles) == {"telegram", "instagram"}, angles
+        assert set(angles) == {"telegram", "email"}, angles
         assert angles["telegram"] == "craft", f"unedited override lost the generated angle: {angles}"
-        assert angles["instagram"] is None, f"an edited override must not claim the generated angle: {angles}"
+        assert angles["email"] is None, f"an edited override must not claim the generated angle: {angles}"
     finally:
         await engine.dispose()
 
@@ -947,13 +947,13 @@ async def test_override_angle_lookup_failure_stores_null_and_warns(monkeypatch, 
 
     generated = {
         "telegram": "Cold floorboards and warm hands, the harness finally sat right.",
-        "instagram": "One frayed end, left alone on purpose.",
+        "email": "One frayed end, left alone on purpose.",
     }
     storage = SidecarStorage(["a.jpg"])
     # A sidecar that WOULD yield angles for both unedited overrides, were it readable.
     storage.sidecars["a.jpg"] = build_caption_sidecar(
         "sd prompt, fine art",
-        {"caption_generated": generated, "caption_angles": {"telegram": "craft", "instagram": "moment"}},
+        {"caption_generated": generated, "caption_angles": {"telegram": "craft", "email": "moment"}},
     )
     sidecar_reads: list[str] = []
 
@@ -969,12 +969,12 @@ async def test_override_angle_lookup_failure_stores_null_and_warns(monkeypatch, 
     factory = async_sessionmaker(bind=engine, expire_on_commit=False, class_=AsyncSession)
     caplog.set_level(logging.DEBUG)
     try:
-        install_fake_openai(monkeypatch, FakeOpenAI(["telegram", "instagram"]))
+        install_fake_openai(monkeypatch, FakeOpenAI(["telegram", "email"]))
         orchestrator = WorkflowOrchestrator(
-            pipeline_config(telegram=True, instagram=True),
+            pipeline_config(telegram=True, email=True),
             storage,
             real_ai_service(),
-            [ScriptedPublisher("telegram", [True]), ScriptedPublisher("instagram", [True])],
+            [ScriptedPublisher("telegram", [True]), ScriptedPublisher("email", [True])],
             tenant="t1",
             caption_store=CaptionStore(factory),
         )
@@ -986,7 +986,7 @@ async def test_override_angle_lookup_failure_stores_null_and_warns(monkeypatch, 
         async with factory() as session:
             rows = (await session.execute(select(CaptionHistory))).scalars().all()
         angles = {r.platform: r.angle for r in rows}
-        assert set(angles) == {"telegram", "instagram"}, f"history rows missing after a failed angle lookup: {angles}"
+        assert set(angles) == {"telegram", "email"}, f"history rows missing after a failed angle lookup: {angles}"
         assert all(a is None for a in angles.values()), f"a failed lookup must store NULL angles: {angles}"
 
         warnings = [
@@ -1011,9 +1011,9 @@ async def test_override_angle_lookup_failure_stores_null_and_warns(monkeypatch, 
 
 _OVERRIDE_GENERATED = {
     "telegram": "Cold floorboards and warm hands, the harness finally sat right.",
-    "instagram": "One frayed end, left alone on purpose.",
+    "email": "One frayed end, left alone on purpose.",
 }
-_OVERRIDE_ANGLES = {"telegram": "craft", "instagram": "moment"}
+_OVERRIDE_ANGLES = {"telegram": "craft", "email": "moment"}
 
 
 async def _run_override_publish(monkeypatch, tmp_path, overrides: dict[str, str], storage: Any = None):
@@ -1049,12 +1049,12 @@ async def _run_override_publish(monkeypatch, tmp_path, overrides: dict[str, str]
         await conn.run_sync(Base.metadata.create_all)
     factory = async_sessionmaker(bind=engine, expire_on_commit=False, class_=AsyncSession)
     try:
-        install_fake_openai(monkeypatch, FakeOpenAI(["telegram", "instagram"]))
+        install_fake_openai(monkeypatch, FakeOpenAI(["telegram", "email"]))
         orchestrator = WorkflowOrchestrator(
-            pipeline_config(telegram=True, instagram=True),
+            pipeline_config(telegram=True, email=True),
             storage,
             real_ai_service(),
-            [ScriptedPublisher("telegram", [True]), ScriptedPublisher("instagram", [True])],
+            [ScriptedPublisher("telegram", [True]), ScriptedPublisher("email", [True])],
             tenant="t1",
             caption_store=CaptionStore(factory),
         )
@@ -1075,13 +1075,13 @@ async def test_whitespace_padded_unedited_override_still_records_the_angle(monke
     assert padded != _OVERRIDE_GENERATED["telegram"]
 
     result, angles, _storage = await _run_override_publish(
-        monkeypatch, tmp_path, {"telegram": padded, "instagram": "The operator rewrote this one."}
+        monkeypatch, tmp_path, {"telegram": padded, "email": "The operator rewrote this one."}
     )
 
     assert result.success, result.error
-    assert set(angles) == {"telegram", "instagram"}, angles
+    assert set(angles) == {"telegram", "email"}, angles
     assert angles["telegram"] == "craft", f"a whitespace-padded unedited override lost its angle: {angles}"
-    assert angles["instagram"] is None, angles
+    assert angles["email"] is None, angles
 
 
 async def test_override_publish_reads_the_sidecar_once(monkeypatch, tmp_path) -> None:
@@ -1103,7 +1103,7 @@ async def test_override_publish_reads_the_sidecar_once(monkeypatch, tmp_path) ->
     result, angles, storage = await _run_override_publish(
         monkeypatch,
         tmp_path,
-        {"telegram": _OVERRIDE_GENERATED["telegram"], "instagram": "The operator rewrote this one."},
+        {"telegram": _OVERRIDE_GENERATED["telegram"], "email": "The operator rewrote this one."},
         storage=storage,
     )
 
@@ -1112,7 +1112,7 @@ async def test_override_publish_reads_the_sidecar_once(monkeypatch, tmp_path) ->
 
     _sd, meta = parse_sidecar_text(storage.sidecars["a.jpg"])
     assert meta is not None and meta.get("caption_submitted"), "setup: update_sidecar_with_caption did not run"
-    assert angles == {"telegram": "craft", "instagram": None}, angles
+    assert angles == {"telegram": "craft", "email": None}, angles
     assert reads == ["a.jpg"], f"the sidecar was downloaded {len(reads)} times during one override publish"
 
 

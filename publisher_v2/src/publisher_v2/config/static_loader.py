@@ -158,11 +158,6 @@ class AIPromptsConfig(BaseModel):
             "telegram": PlatformCaptionStyle(
                 style="conversational, emoji-friendly, artistic commentary", max_length=4096, hashtags=True
             ),
-            "instagram": PlatformCaptionStyle(
-                style="hook-first, hashtags woven naturally, engaging, visual storytelling",
-                max_length=2200,
-                hashtags=True,
-            ),
             "email": PlatformCaptionStyle(
                 style="intimate, FetLife-appropriate",
                 max_length=240,
@@ -210,11 +205,6 @@ class PlatformLimit(BaseModel):
 class PlatformLimitsConfig(BaseModel):
     """Root of platform_limits.yaml — the per-platform limits actually enforced at publish time."""
 
-    instagram: PlatformLimit = PlatformLimit(
-        max_caption_length=2200,
-        max_hashtags=30,
-        resize_width_px=1080,
-    )
     telegram: PlatformLimit = PlatformLimit(
         max_caption_length=4096,
         resize_width_px=1280,
@@ -299,13 +289,6 @@ class AIServiceLimits(BaseModel):
     )
 
 
-class InstagramLimits(BaseModel):
-    """Bounds of the randomized human-like delay applied around Instagram actions."""
-
-    delay_min_seconds: int = Field(default=1)
-    delay_max_seconds: int = Field(default=3)
-
-
 class WebLimits(BaseModel):
     """Tuning for the web layer, currently the image-listing cache TTL in seconds."""
 
@@ -322,7 +305,6 @@ class ServiceLimitsConfig(BaseModel):
     """Root of service_limits.yaml — operational tuning per outbound service."""
 
     ai: AIServiceLimits = AIServiceLimits()
-    instagram: InstagramLimits = InstagramLimits()
     web: WebLimits = WebLimits()
     smtp: SMTPLimits = SMTPLimits()
 

@@ -166,8 +166,8 @@ def _isolate_env(
     This runs automatically for all tests.
 
     PUB-084: points XDG_CACHE_HOME at a fresh per-test temp dir so the posted-state
-    dedup cache (utils.state) and the Instagram session store never touch the real
-    ~/.cache and never carry state between tests. Test files must not set it themselves.
+    dedup cache (utils.state) never touches the real ~/.cache and never carries
+    state between tests. Test files must not set it themselves.
 
     Patches load_dotenv to prevent the workspace .env from being loaded
     during tests (unless an explicit env_path is provided to load_application_config).

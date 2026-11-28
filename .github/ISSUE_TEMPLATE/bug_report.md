@@ -44,7 +44,6 @@ Steps to reproduce the behavior:
 <!-- Provide relevant configuration (REMOVE SENSITIVE DATA) -->
 
 **Platforms enabled:**
-- [ ] Instagram
 - [ ] Telegram
 - [ ] Email
 

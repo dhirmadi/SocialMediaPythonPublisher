@@ -202,7 +202,6 @@ class PlatformsConfig(BaseModel):
     """Which publishers are enabled; all default to off."""
 
     telegram_enabled: bool = False
-    instagram_enabled: bool = False
     email_enabled: bool = False
 
 
@@ -212,17 +211,6 @@ class TelegramConfig(BaseModel):
     # In orchestrator mode, bot_token may be resolved lazily; env-loader still requires it.
     bot_token: str | None = Field(default=None, description="Telegram bot token")
     channel_id: str = Field(..., description="Telegram channel/chat id")
-
-
-class InstagramConfig(BaseModel):
-    """Instagram (instagrapi) credentials and optional session-file location."""
-
-    username: str = Field(..., description="Instagram username")
-    password: str = Field(..., description="Instagram password (instagrapi, optional in V2)")
-    session_file: str | None = Field(
-        default=None,
-        description="Session file path; None uses $XDG_CACHE_HOME/publisher_v2/instagram_session.json (#133)",
-    )
 
 
 class EmailConfig(BaseModel):
@@ -453,7 +441,6 @@ class ApplicationConfig(BaseModel):
     platforms: PlatformsConfig
     features: FeaturesConfig = FeaturesConfig()
     telegram: TelegramConfig | None = None
-    instagram: InstagramConfig | None = None
     email: EmailConfig | None = None
     content: ContentConfig
     captionfile: CaptionFileConfig = CaptionFileConfig()

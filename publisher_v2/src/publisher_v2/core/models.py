@@ -85,7 +85,6 @@ class CaptionSpec:
 
         platform_enabled = {
             "telegram": config.platforms.telegram_enabled,
-            "instagram": config.platforms.instagram_enabled,
             "email": config.platforms.email_enabled,
         }
 

@@ -234,7 +234,6 @@ def test_the_readme_env_example_loads_through_the_real_loader(monkeypatch) -> No
         "EMAIL_SERVER",
         "EMAIL_PASSWORD",
         "STORAGE_PROVIDER",
-        "INSTA_PASSWORD",
         "TELEGRAM_BOT_TOKEN",
     ):
         monkeypatch.delenv(key, raising=False)

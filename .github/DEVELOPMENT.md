@@ -376,10 +376,10 @@ Follow [Conventional Commits](https://www.conventionalcommits.org/):
 **Examples:**
 
 ```bash
-feat(instagram): add support for Instagram Stories
+feat(telegram): add support for Telegram albums
 
-- Implemented story upload functionality
-- Added story-specific configuration options
+- Implemented album upload functionality
+- Added album-specific configuration options
 - Updated documentation
 
 Closes #42

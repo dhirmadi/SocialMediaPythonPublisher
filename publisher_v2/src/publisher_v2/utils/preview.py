@@ -193,12 +193,6 @@ def print_platform_preview(
 
             if pub.platform_name == "telegram":
                 print("     → Image will be resized to max 1280px width")
-            elif pub.platform_name == "instagram":
-                print("     → Image will be resized to max 1080px width")
-                # Count hashtags
-                hashtag_count = platform_caption.count("#")
-                if hashtag_count > 30:
-                    print(f"     ⚠️  Hashtags will be limited to 30 (currently {hashtag_count})")
             elif pub.platform_name == "email":
                 subj_preview = (email_subject or platform_caption)[:60]
                 if email_caption_target:

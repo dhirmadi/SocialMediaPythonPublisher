@@ -1,0 +1,74 @@
+version: 1
+roadmap_id: PUB-089
+summary: >-
+  Remove the descoped Instagram publisher, instagrapi and the Instagram config surface; drop
+  pv2_instagram_session via migration 005; upgrade Pillow to 13 so pip-audit is clean.
+stacked_on: PUB-088 (branch feat/pub-088-unblocked-dependency-advisories, PR #339)
+pre_checks:
+  prod_instagram_session_rows: 0   # Heroku prod DB (fetlife-production-org), 2026-11-28, read-only count
+repo_constraints:
+  allowed_paths:
+    - pyproject.toml
+    - uv.lock
+    - publisher_v2/src/**
+    - publisher_v2/alembic/versions/005_drop_instagram_session.py
+    - publisher_v2/tests/**
+    - docs_v2/**              # not docs_v2/roadmap/archive/**
+    - dotenv.v2.example
+    - Makefile
+    - scripts/vision_token_benchmark.py
+    - README.md
+    - CLAUDE.md
+    - AGENTS.md
+    - CONTRIBUTING.md
+    - SECURITY.md
+    - CHANGELOG.md             # new entry only
+    - .github/ISSUE_TEMPLATE/bug_report.md
+    - .github/ISSUE_TEMPLATE/feature_request.md
+  excluded_paths:
+    - code_v1/**
+    - docs_v1/**
+    - docs_v2/roadmap/archive/**
+    - publisher_v2/alembic/versions/003_create_instagram_session.py
+    - publisher_v2/tests/fixtures/captions/**     # historical data, unchanged
+    - .github/pip-audit-ignore.toml
+acceptance_criteria:
+  AC1: instagrapi absent from pyproject.toml and uv.lock
+  AC2: pillow locked >= 13.0.0; pyproject requires pillow>=13.0.0
+  AC3: src grep for instagram|instagrapi is a subset of {utils/logging.py, services/publishers/_sanitize.py}; two modules deleted
+  AC4: _load_publishers_from_env skips instagram entry with exactly one WARNING; 3-tuple; no instagram_enabled
+  AC5: orchestrated payload with instagram publisher builds; telegram set; no instagram attrs
+  AC6: alembic (subprocess, SQLite) upgrade head drops table; downgrade 004 recreates (columns + unique tenant); upgrade tolerates missing table
+  AC7: image-pipeline tests pass unchanged on Pillow 13
+  AC8: GET / HTML has no "instagram"
+  AC9: GET /api/config/publishers keys == {telegram, email}
+  AC10: security-scan artifact reports zero advisories (CI)
+  AC11: no Closes #N; close Dependabot PR #326 by hand; comment on #201 and #203
+tasks:
+  - id: red
+    owner: test-engineer
+    new_tests:
+      - test_pub089_instagrapi_absent_from_pyproject_and_lock
+      - test_pub089_pillow_locked_at_or_above_13
+      - test_pub089_source_tree_has_no_instagram_outside_redaction
+      - test_pub089_instagram_publisher_entry_skipped_with_warning
+      - test_pub089_orchestrated_instagram_entry_ignored_and_no_instagram_attrs
+      - test_pub089_upgrade_head_drops_instagram_session_table
+      - test_pub089_downgrade_004_recreates_instagram_session_table
+      - test_pub089_upgrade_tolerates_already_missing_table
+      - test_pub089_admin_page_has_no_instagram
+    updated_tests: see PUB-089_handoff.md "Known required updates" table
+  - id: green
+    owner: developer
+    steps:
+      - remove Instagram code, config, static YAML, UI label, ORM model
+      - add migration 005
+      - pyproject drop instagrapi, pillow>=13.0.0; lock with `uvx --from uv==0.11.0 uv lock` (keep revision = 3)
+      - docs_v2 + non-docs_v2 surfaces; amend PUB-053/077/082; CHANGELOG entry
+  - id: review
+    owner: code-reviewer + security-auditor (config loading, web endpoint, migration)
+quality_gates:
+  - ruff format --check, ruff check, mypy: zero issues
+  - full pytest suite green (random order); coverage >= 85% overall, >= 80% affected
+  - uv.lock keeps revision = 3
+  - utils/logging.py and services/publishers/_sanitize.py redaction functionally unchanged
