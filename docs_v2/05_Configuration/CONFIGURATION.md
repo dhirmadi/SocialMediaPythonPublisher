@@ -152,6 +152,19 @@ Runtime tunables below the web/auth bootstrap layer are parsed centrally in `pub
 | `ENV_PATH` | Path to `.env` file | `.env` |
 | `PORT` | Web server port | 8000 |
 
+**Small-dyno memory settings (#345).** These are platform settings, not `RuntimeSettings`. Set them on
+any 512 MB dyno that serves the admin grid. All three have been live on `fetlife-production-org` since
+2026-11-28 (releases v42/v43); keep them when the app is rebuilt or moved.
+
+- `MALLOC_ARENA_MAX=2`: glibc otherwise keeps a malloc arena per thread and holds on to memory freed
+  by a burst of threaded thumbnail renders. A short peak then becomes the process high-water mark: on
+  2026-11-28 one grid open left the dyno at 562 MB (110% of quota) for 28 idle minutes.
+- `WEB_CONCURRENCY=1`: the Python buildpack defaults to 2 workers on 512 MB, and each worker has its own
+  thumbnail cache and its own peak.
+- Heroku `log-runtime-metrics` (`heroku labs:enable log-runtime-metrics`): logs `sample#memory_total`
+  every 20 s, even under quota. Read it together with the `thumbnail_render` log when tuning
+  `WEB_THUMBNAIL_MAX_CONCURRENCY`.
+
 ### Removed
 
 - 2026-09-19 (#137): the password admin login is removed: the `web_admin_pw` env var, `POST /api/admin/login`, `verify_admin_password` and `WEB_LOGIN_BACKOFF_CAP_SECONDS` no longer exist. Auth0 is the only admin login; admin cookies minted by the old password route are rejected. Analyze, publish, keep, remove and delete now always require the Auth0 admin cookie: a `WEB_AUTH_TOKEN`/Basic header alone gets 503 (no Auth0 configured) or 403 (no admin cookie), and a tenant without Auth0 gets 403. `WEB_ALLOW_UNAUTHENTICATED` no longer opens these routes either.
