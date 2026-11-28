@@ -90,9 +90,10 @@ FP = `0C:2F:66:73:68:A8:03:14:E2:45:5E:1D:FF:FE:89:64:85:4D:9D:11:2F:C6:F5:A3:68
   contains each of these literal strings: `PGSSLMODE=verify-full`,
   `PGSSLROOTCERT=/app/certs/hetzner-sqlca.crt`, `sslmode=`, `ssl=` and `fetlife-staging-org`. The
   test asserts only the literals. The reviewer checks that the surrounding text says:
-  - the variables are per app, and go only on apps whose `DATABASE_URL` points at Hetzner. They go
-    on `fetlife-production-org` after cutover, not on `fetlife-staging-org` while it uses Heroku
-    Postgres. On a Heroku-Postgres app they break the connection;
+  - the variables are per app, and go only on apps whose `DATABASE_URL` points at Hetzner. Since
+    2026-11-28 that includes `fetlife-staging-org` (Hetzner `publisher_staging`), which gets them once
+    this item is deployed there; `fetlife-production-org` gets them at cutover, not before. On a
+    Heroku-Postgres app they break the connection;
   - they are set in the same release as the Hetzner `DATABASE_URL`;
   - neither `sslmode=` nor `ssl=` may appear in `DATABASE_URL`. `sslmode=` raises a `TypeError`, and
     `ssl=` becomes an explicit `ssl` argument that overrides `PGSSLMODE`.
@@ -144,4 +145,5 @@ FP = `0C:2F:66:73:68:A8:03:14:E2:45:5E:1D:FF:FE:89:64:85:4D:9D:11:2F:C6:F5:A3:68
 
 ## Change Log
 
+- 2026-11-28 — Staging moved first: `fetlife-staging-org` now uses Hetzner `publisher_staging` (it had no database before). AC5's reviewer note updated so the `PGSSL*` variables go on staging once this item is deployed there, which exercises `verify-full` before the prod cutover. ACs unchanged.
 - 2026-11-28 — Spec hardened for Claude Code handoff. ACs split so each tests one behaviour, the `ssl`-kwarg regression guard (AC4) was added, the docs AC was made literal, and no GitHub issue is needed. Independent review applied: corrected AC cross-references and the `PGSSLROOTCERT` failure mode, added the staging and `ssl=` URL warnings, marked AC4 as a characterization test, and required a PEM-only file.
