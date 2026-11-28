@@ -253,12 +253,14 @@ def test_enqueuing_clears_finished_queue_entries(live_app: LiveApp, page: Page) 
     A batch with a failure never auto-hides, so the queue is still on screen for the second pick.
     The second batch succeeds, which arms the auto-hide timer; the page clock is paused before that
     pick so the timer cannot empty the queue under the assertions, then jumped to show it firing.
+    The jump waits for the dismiss button, the final render, so the timer is armed before the clock moves.
     """
     page.clock.install()
     page = open_admin_page(live_app, page)
     queue = page.locator("#upload-queue")
     names = page.locator("#upload-queue-list .uq-name")
     summary = page.locator("#upload-queue-summary")
+    dismiss = page.locator("#upload-queue-dismiss")
     open_grid(page)
 
     _upload(page, "delta.jpg", "alpha.jpg")
@@ -277,6 +279,7 @@ def test_enqueuing_clears_finished_queue_entries(live_app: LiveApp, page: Page) 
     assert image_key("echo.jpg") in live_app.s3.objects
 
     # With no stale failure left, the new, all-done batch auto-hides like any other.
+    expect(dismiss).to_be_visible()  # the final render; the auto-hide timer is armed right after it
     page.clock.fast_forward(AUTO_HIDE_DELAY_MS)
     expect(queue).to_be_hidden()
 
