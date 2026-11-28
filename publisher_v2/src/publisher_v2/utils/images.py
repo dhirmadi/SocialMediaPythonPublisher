@@ -25,14 +25,21 @@ def resize_image_bytes(data: bytes, max_dimension: int, quality: int = 85) -> by
     - Non-RGB modes (RGBA, P, LA, etc.) are converted to RGB before JPEG encoding.
     """
     src = Image.open(BytesIO(data))
-    img: Image.Image = src.convert("RGB") if src.mode != "RGB" else src
-
-    w, h = img.size
+    w, h = src.size
+    target: tuple[int, int] | None = None
     if max_dimension > 0 and max(w, h) > max_dimension:
         scale = max_dimension / max(w, h)
-        new_w = max(1, round(w * scale))
-        new_h = max(1, round(h * scale))
-        img = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+        target = (max(1, round(w * scale)), max(1, round(h * scale)))
+        # PUB-091 #345: decode a JPEG at a reduced DCT scale instead of at full
+        # resolution (~72 MB for 24 MP). Ask for the target size, not a square:
+        # draft() stops at the smallest scale where *both* sides still cover the
+        # request. A no-op for other formats. The target is computed from the
+        # original size above, so output dimensions are unchanged.
+        src.draft("RGB", target)
+    img: Image.Image = src.convert("RGB") if src.mode != "RGB" else src
+
+    if target is not None:
+        img = img.resize(target, Image.Resampling.LANCZOS)
 
     buf = BytesIO()
     img.save(buf, format="JPEG", quality=quality)

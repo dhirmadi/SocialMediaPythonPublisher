@@ -165,6 +165,37 @@ class TestResizeImageBytes:
         # 3000:1500 = 2:1 ; 1024 / 0.5 = 1024x512
         assert img.size == (1024, 512)
 
+    # PUB-091 (#345): vision analysis decoded a 24 MP JPEG at full resolution
+    # (~72 MB) before downsizing; draft() decodes it at a reduced DCT scale.
+
+    def test_large_jpeg_is_decoded_at_reduced_scale(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        seen: list[tuple[int, int]] = []
+        real_resize = Image.Image.resize
+
+        def spy(im: Image.Image, *args: Any, **kwargs: Any) -> Image.Image:
+            seen.append(im.size)
+            return real_resize(im, *args, **kwargs)
+
+        monkeypatch.setattr(Image.Image, "resize", spy)
+        out = Image.open(io.BytesIO(resize_image_bytes(_make_jpeg(6000, 4000), max_dimension=1024)))
+        assert out.size == (1024, 683)
+        assert seen and max(seen[0]) <= 2 * 1024
+
+    @pytest.mark.parametrize(("w", "h"), [(4001, 2999), (3001, 5003), (2049, 1025)])
+    def test_draft_preserves_exact_output_dimensions_for_odd_sizes(self, w: int, h: int) -> None:
+        scale = 1024 / max(w, h)
+        expected = (max(1, round(w * scale)), max(1, round(h * scale)))
+        out = Image.open(io.BytesIO(resize_image_bytes(_make_jpeg(w, h), max_dimension=1024)))
+        assert out.size == expected
+
+    @pytest.mark.parametrize("mode", ["L", "CMYK"])
+    def test_grayscale_and_cmyk_jpegs_resize_to_rgb(self, mode: str) -> None:
+        buf = io.BytesIO()
+        Image.new(mode, (3000, 2000)).save(buf, format="JPEG")
+        out = Image.open(io.BytesIO(resize_image_bytes(buf.getvalue(), max_dimension=1024)))
+        assert out.mode == "RGB"
+        assert out.size == (1024, 683)
+
 
 # ---------------------------------------------------------------------------
 # Config (AC-17, AC-18, AC-20)
