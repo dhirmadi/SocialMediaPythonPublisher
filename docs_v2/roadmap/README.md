@@ -109,6 +109,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-087 | Config | [Verify the Database Server's TLS Certificate](PUB-087_db-tls-certificate-verification.md) | P1 | S | — (paired with orchestrator SEC_08) | Not Started |
 | PUB-088 | Ops | [Clear the Unblocked Dependency Advisories](PUB-088_unblocked-dependency-advisories.md) | P1 | S | — | In Progress |
 | PUB-089 | Publishing | [Remove the Descoped Instagram Publisher and Upgrade Pillow to 13](PUB-089_remove-instagram-unblock-pillow.md) | P1 | L | PUB-088 | Not Started |
+| PUB-090 | Testing | [Fix the Auto-Hide Race in the Enqueue e2e Test](PUB-090_e2e-auto-hide-race.md) | P1 | XS | — | In Progress |
 | **New Platforms** ||||||
 | PUB-027 | Publishing | [Bluesky Publisher](PUB-027_bluesky-publisher.md) | P1 | S | PUB-059 | Not Started |
 | PUB-030 | Publishing | [Mastodon / Fediverse Publisher](PUB-030_mastodon-fediverse-publisher.md) | P1 | S | PUB-059 | Not Started |
