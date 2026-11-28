@@ -107,6 +107,8 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-085 | Foundation | [Gitleaks CI Honesty and Admin-UI Behaviour Coverage](archive/PUB-085_gitleaks-ci-honesty-and-ui-e2e-coverage.md) | P2 | M | PUB-084 | Done |
 | PUB-086 | Foundation | [Release Leases Claimed Before a Cancellation](archive/PUB-086_release-leases-claimed-before-cancel.md) | P1 | S | — (related PUB-054) | Done |
 | PUB-087 | Config | [Verify the Database Server's TLS Certificate](PUB-087_db-tls-certificate-verification.md) | P1 | S | — (paired with orchestrator SEC_08) | Not Started |
+| PUB-088 | Ops | [Clear the Unblocked Dependency Advisories](PUB-088_unblocked-dependency-advisories.md) | P1 | S | — | Not Started |
+| PUB-089 | Publishing | [Remove the Descoped Instagram Publisher and Upgrade Pillow to 13](PUB-089_remove-instagram-unblock-pillow.md) | P1 | L | PUB-088 | Not Started |
 | **New Platforms** ||||||
 | PUB-027 | Publishing | [Bluesky Publisher](PUB-027_bluesky-publisher.md) | P1 | S | PUB-059 | Not Started |
 | PUB-030 | Publishing | [Mastodon / Fediverse Publisher](PUB-030_mastodon-fediverse-publisher.md) | P1 | S | PUB-059 | Not Started |
