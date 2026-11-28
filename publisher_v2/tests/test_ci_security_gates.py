@@ -15,7 +15,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+from packaging.version import Version
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -902,3 +906,57 @@ def test_gitleaks_is_documented_as_a_local_hook() -> None:
         re.search(r"\bCI\b|GitHub Actions|workflow", paragraph) and re.search(r"trufflehog", paragraph, re.IGNORECASE)
         for paragraph in paragraphs
     ), f"{SECURITY_DOC} names TruffleHog but never in a paragraph saying it runs in CI"
+
+
+# PUB-088: the five packages whose pip-audit advisories have a released fix.
+# Floors are the first fixed version for every advisory open on 2026-11-28.
+UV_LOCK = "uv.lock"
+PYPROJECT = "pyproject.toml"
+PUB088_ADVISORY_FLOORS = {
+    "authlib": "1.9.1",
+    "joserfc": "1.7.6",
+    "certifi": "2026.10.18",
+    "filelock": "4.2.1",
+    "virtualenv": "21.14.10",
+}
+
+
+def _locked_versions() -> dict[str, list[str]]:
+    lock = tomllib.loads(_read(UV_LOCK))
+    versions: dict[str, list[str]] = {}
+    for package in lock.get("package") or []:
+        name = package.get("name")
+        version = package.get("version")
+        if isinstance(name, str) and isinstance(version, str):
+            versions.setdefault(str(canonicalize_name(name)), []).append(version)
+    return versions
+
+
+@pytest.mark.parametrize(("package", "floor"), sorted(PUB088_ADVISORY_FLOORS.items()))
+def test_pub088_locked_versions_meet_advisory_floors(package: str, floor: str) -> None:
+    """AC1: every locked copy of each advisory package is at or above its first fixed version."""
+    locked = _locked_versions().get(package)
+    assert locked, f"{package} is missing from {UV_LOCK}; expected a locked version >= {floor}"
+    below = [version for version in locked if Version(version) < Version(floor)]
+    assert not below, f"{UV_LOCK} locks {package} {', '.join(below)}, below the advisory floor {floor}"
+
+
+def test_pub088_pyproject_authlib_floor_covers_advisories() -> None:
+    """AC2: the declared authlib requirement cannot resolve to a version with an open advisory."""
+    dependencies = tomllib.loads(_read(PYPROJECT)).get("project", {}).get("dependencies") or []
+    matches = [
+        requirement
+        for requirement in (Requirement(entry) for entry in dependencies)
+        if canonicalize_name(requirement.name) == "authlib"
+    ]
+    assert len(matches) == 1, f"expected exactly one authlib entry in [project].dependencies, found {len(matches)}"
+    specifier = matches[0].specifier
+    floor = Version(PUB088_ADVISORY_FLOORS["authlib"])
+
+    assert not specifier.contains("1.9.0", prereleases=True), (
+        f"authlib specifier '{specifier}' still accepts 1.9.0, which has open advisories"
+    )
+    low_bounds = [spec for spec in specifier if spec.operator in {">=", "==", "~="}]
+    assert low_bounds, f"authlib specifier '{specifier}' has no >=, == or ~= lower bound"
+    for spec in low_bounds:
+        assert Version(spec.version) >= floor, f"authlib bound '{spec}' is below the advisory floor {floor}"

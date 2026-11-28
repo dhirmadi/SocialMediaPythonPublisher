@@ -1,0 +1,50 @@
+version: 1
+roadmap_id: PUB-088
+summary: >-
+  Upgrade the five locked dependencies with published advisory fixes (authlib, joserfc, certifi,
+  filelock, virtualenv), raise the authlib floor, and pin the floors with tests.
+repo_constraints:
+  allowed_paths:
+    - pyproject.toml
+    - uv.lock
+    - publisher_v2/tests/test_ci_security_gates.py
+    - docs_v2/roadmap/PUB-088_*
+    - docs_v2/roadmap/README.md
+  excluded_paths:
+    - publisher_v2/src/**          # no runtime code change
+    - .github/pip-audit-ignore.toml  # no ignore entries
+    - code_v1/**
+    - docs_v1/**
+acceptance_criteria:
+  AC1: uv.lock floors — authlib>=1.9.1, joserfc>=1.7.6, certifi>=2026.10.18, filelock>=4.2.1, virtualenv>=21.14.10
+  AC2: pyproject authlib lower bound >= 1.9.1 (rejects 1.9.0)
+  AC3: gate report names none of the five packages (manual + CI artifact)
+  AC4: full suite + e2e pass, incl. web/test_auth0.py
+  AC5: fresh PRE_COMMIT_HOME `pre-commit install-hooks` exits 0
+  AC6: no Closes #N; comment on Dependabot #336 after merge
+tasks:
+  - id: red
+    owner: test-engineer
+    files: [publisher_v2/tests/test_ci_security_gates.py]
+    tests:
+      - test_pub088_locked_versions_meet_advisory_floors
+      - test_pub088_pyproject_authlib_floor_covers_advisories
+  - id: green
+    owner: developer
+    steps:
+      - edit pyproject.toml authlib>=1.9.1
+      - uvx --from uv uv lock --upgrade-package authlib --upgrade-package joserfc --upgrade-package certifi --upgrade-package filelock --upgrade-package virtualenv
+      - uvx --from uv uv lock --check
+      - uvx --from uv uv sync --group dev
+  - id: verify-manual
+    owner: lead
+    steps:
+      - local pip-audit gate run (AC3)
+      - PRE_COMMIT_HOME fresh install-hooks (AC5)
+  - id: review
+    owner: code-reviewer + security-auditor (authlib backs Auth0 login)
+quality_gates:
+  - ruff format --check, ruff check, mypy: zero issues
+  - full pytest suite green; coverage >= 85% overall
+  - uv.lock diff ~50 lines (7 package blocks + authlib requires-dist); hundreds => wrong uv
+  - authlib 1.9 changelog behaviour notes recorded in summary

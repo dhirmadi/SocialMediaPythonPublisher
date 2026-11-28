@@ -6,7 +6,7 @@
 | **Category** | Ops |
 | **Priority** | P1 |
 | **Effort** | S |
-| **Status** | Not Started |
+| **Status** | In Progress |
 | **Dependencies** | — (PUB-089 clears the remaining pillow advisories) |
 
 ## User Story
