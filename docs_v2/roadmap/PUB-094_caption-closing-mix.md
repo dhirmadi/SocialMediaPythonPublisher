@@ -66,7 +66,7 @@ that brings the formula back fails the harness.
 - `ends_with_question(caption) -> bool` and `closing_question_share(captions) -> float` in
   `utils/caption_metrics.py`. A caption ends with a question when, after removing emoji and hashtags
   (`strip_emoji_and_hashtags` in `utils/captions.py`), stripping trailing whitespace, and then stripping
-  trailing closing quotes and brackets (`"`, `'`, `”`, `’`, `»`, `)`), its last character is `?`. The
+  trailing closing quotes and brackets (`"`, `'`, `”`, `’`, `»`, `)`), it ends with `?` or `?!` (so `!?` counts too). The
   share is the fraction of captions for which this holds; empty strings count as not ending with a
   question.
 - The caption eval (`scripts/caption_eval.py`) scores it as a "max" metric with a fixed bar of 0.50 in
