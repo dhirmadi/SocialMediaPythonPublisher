@@ -6,8 +6,11 @@
 | **Category** | AI |
 | **Priority** | P1 |
 | **Effort** | S |
-| **Status** | Not Started |
+| **Status** | Done |
+| **Shipped date** | 2026-11-29 |
 | **Dependencies** | PUB-049 (Done), PUB-051 (Done) |
+
+**Verified:** PR [#356](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/356), merge commit `66fa418`, deployed as v52; follow-up PR [#357](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/357) (merge commit `252b7df`, deployed as v53) counts `?!` endings as questions. 2153 passed / 2 skipped, coverage 93.96% overall; ruff check + ruff format --check clean; mypy clean; caption eval `closing_question_share` 0.10 against bar 0.50. AC8 (question share on the next 20 posts per platform) is deferred until the operator edits the tenant `role_prompt` in the orchestrator; it is a production observation, not a code gate.
 
 ## User Story
 

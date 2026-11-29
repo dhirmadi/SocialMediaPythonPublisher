@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - PUB-094: Break the Caption Closing Formula
+- **Closing nudge:** when a platform's three most recent captions all ended with a question, its prompt block asks for a plain statement instead (`needs_closing_nudge`; skipped when the platform mandates a closing)
+- **Observability:** one `caption_closing_nudge` INFO event per caption call lists the nudged platforms, never caption text
+- **Eval guard:** the caption eval scores `closing_question_share` as a max metric with a hand-set bar of 0.50 (committed snapshot 0.10)
+- **Question test:** `ends_with_question` strips emoji, hashtags and closing quotes/brackets; `?`, `?!` and `!?` endings all count (#357)
+- **Still open:** the tenant `role_prompt` that orders a question ending must be edited in the orchestrator; the nudge is only a guard
+
 ### Changed - PUB-093: Web Worker Thread Pool Sized for Storage I/O
 - **Thread pool:** the web app's default `asyncio.to_thread` pool is now a `pv2-io` pool of `WEB_IO_THREADS` threads (default 32, range 4–64; was Python's default of 12 on the Eco dyno), installed at startup and logged as `io_executor_installed`
 - **Boto pool:** managed storage's S3 connection pool is `max(32, WEB_IO_THREADS)`, so threads never wait on a connection
