@@ -1,8 +1,8 @@
 # PUB-092 — Store Thumbnails in R2 by Photo Fingerprint: Implementation Summary
 
-**Status:** Implementation Complete (AC19 production check pending deploy)
+**Status:** Done (shipped in v46, 2026-11-29)
 **Date:** 2026-11-29
-**Spec:** [PUB-092_r2-thumbnail-store.md](PUB-092_r2-thumbnail-store.md) · **Handoff:** [PUB-092_handoff.md](PUB-092_handoff.md) · **Plan:** [PUB-092_plan.yaml](PUB-092_plan.yaml)
+**Spec:** [PUB-092_r2-thumbnail-store.md](PUB-092_r2-thumbnail-store.md) · **Plan:** [PUB-092_plan.yaml](PUB-092_plan.yaml)
 
 ## Files Changed
 
@@ -41,10 +41,10 @@
 - [x] AC16 — backfill (`test_backfill_skips_existing_and_builds_missing`, `test_backfill_dry_run_writes_nothing`, `test_backfill_counts_failed_when_store_write_does_not_land`)
 - [x] AC17 — observability (`test_thumbnail_source_is_logged_once`)
 - [x] AC18 — default concurrency 6 (`test_thumbnail_max_concurrency_defaults_to_6`, `test_thumbnail_max_concurrency_invalid_falls_back_to_6`; renamed from the PUB-091 `_to_3` tests)
-- [ ] AC19 — production measurement: pending deploy and backfill
-- [ ] AC20 — no linked issue; PR body states it
+- [x] AC19 — production measurement (v46): backfill built 2,938 thumbnails, 0 failed; grid test 273/273 store hits, 0 renders, grid thumbnail median 749 ms / max 1.6 s (was 8.0 s), preview median 135 ms, peak memory 152 MB (was 203 MB), no errors
+- [x] AC20 — no linked issue; PR #347 body states it
 
-All handoff test names exist exactly once (checked by script).
+All handoff test names existed exactly once (checked by script before the handoff was deleted on archive).
 
 ## Test Results
 
@@ -74,3 +74,5 @@ All handoff test names exist exactly once (checked by script).
 - Backfill counts are per thumbnail (image × size) and cover only images directly in the image folder.
 - Deferred nits: store writes still use the tenacity retry (up to ~3 s inside a render slot, per spec); backfill does not call `setup_logging`, so its per-thumbnail INFO lines don't print during an operator run (the JSON summary does).
 - Existing test changed by the Lead: `test_storage_ops_metering_wiring.py` gained a `list_images_with_hashes` stub, assertions unchanged.
+- Production backfill: production has no `R2_*` config vars (tenant R2 credentials come from the orchestrator), so the CLI's `main()` cannot run there as-is. The backfill ran in a one-off dyno that resolves the tenant config through `get_config_source()` and calls `backfill()` directly (345 s for 2,938 thumbnails).
+- Follow-up candidate (unmeasured): a stored thumbnail takes ~100–130 ms alone but the grid median is 749 ms with ~90 concurrent requests per page; the likely cause is queueing on the default `asyncio.to_thread` executor.
