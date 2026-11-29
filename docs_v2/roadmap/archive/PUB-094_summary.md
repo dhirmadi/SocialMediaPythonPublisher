@@ -1,6 +1,6 @@
 # PUB-094 — Break the Caption Closing Formula: Implementation Summary
 
-**Status:** Implementation Complete
+**Status:** Done (archived 2026-11-29)
 **Date:** 2026-11-29
 
 ## Files Changed
@@ -24,7 +24,7 @@
 - [x] AC5 — only the three newest captions count (test: `test_closing_line_uses_three_most_recent_captions`)
 - [x] AC6 — one `caption_closing_nudge` event per call, sorted platforms, no caption text, not repeated on retry (test: `test_caption_log_reports_closing_nudge_platforms`)
 - [x] AC7 — block unchanged when endings already vary (test: `test_prompt_unchanged_when_endings_already_vary`; passes before and after by design)
-- [ ] AC8 — manual: after deploy and the operator's `role_prompt` edit, report question share on the next 20 posts per platform
+- [ ] AC8 — deferred (owner observation after the `role_prompt` edit) — manual: after deploy and the operator's `role_prompt` edit, report question share on the next 20 posts per platform
 - [x] AC9 — no GitHub issue exists; nothing to close
 
 ## Test Results
