@@ -7,17 +7,20 @@ missing key, and records every call so a test can pin the exact R2 operations a 
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
 import logging
 import threading
+import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, EndpointConnectionError
 from PIL import Image
 
 from publisher_v2.config.runtime_settings import RuntimeSettings
@@ -61,13 +64,15 @@ class _CountingS3:
 
     Pattern of ``_CountingS3`` in ``test_managed_thumbnail_cache.py`` (copied, not imported),
     extended to a per-key bucket with real 32-hex ETags. ``errors[(operation, key)]`` makes that
-    call raise; ``on_put`` runs inside every ``put_object``.
+    call raise; ``once_errors[(operation, key)]`` makes only the next such call raise (PUB-093 AC2);
+    ``on_put`` runs inside every ``put_object``.
     """
 
     def __init__(self) -> None:
         self.objects: dict[str, tuple[bytes, str]] = {}
         self.calls: list[tuple[str, str]] = []
         self.errors: dict[tuple[str, str], BaseException] = {}
+        self.once_errors: dict[tuple[str, str], BaseException] = {}
         self.puts: list[dict[str, Any]] = []
         self.on_put: Callable[[str], None] | None = None
         self._lock = threading.Lock()
@@ -91,6 +96,9 @@ class _CountingS3:
     def _record(self, operation: str, key: str) -> None:
         with self._lock:
             self.calls.append((operation, key))
+            once = self.once_errors.pop((operation, key), None)
+        if once is not None:
+            raise once
         err = self.errors.get((operation, key))
         if err is not None:
             raise err
@@ -558,3 +566,93 @@ async def test_render_labels_memory_and_store_with_downloaded_etag_not_head(s3, 
     cache_key = ("https://example.r2.local", "bucket-a", ORIGINAL, "w256h256")
     stored_bytes, _stored_at, memory_etag = storage._thumb_cache[cache_key]
     assert (stored_bytes, memory_etag) == (data, etag_y)
+
+
+# --- PUB-093: thread-wait and store-get timings on the store-hit line ---------------------------
+
+
+def _store_hits(caplog: pytest.LogCaptureFixture) -> list[dict[str, Any]]:
+    return [p for _lvl, p in _payloads(caplog) if p.get("message") == "thumbnail_store_hit"]
+
+
+async def test_store_hit_log_carries_thread_wait_and_get_timings(s3, build, renders, caplog) -> None:  # type: ignore[no-untyped-def]
+    """PUB-093 AC1: with the only worker busy for 50 ms and a 30 ms GET, both waits are on the line.
+
+    Real delays, no patched clock: asyncio and tenacity read the same ``time.monotonic``.
+    """
+    caplog.set_level(logging.DEBUG, logger=_LOGGER)
+    etag = s3.add(ORIGINAL, _png("red"))
+    s3.add(_store_key(etag), b"\xff\xd8stored-thumbnail-bytes")
+    real_get = s3.get_object
+
+    def _slow_get(**kwargs: Any) -> dict[str, Any]:
+        time.sleep(0.03)
+        return real_get(**kwargs)
+
+    s3.get_object = _slow_get
+    storage = build()
+
+    loop = asyncio.get_running_loop()
+    previous = getattr(loop, "_default_executor", None)
+    if previous is not None:
+        previous.shutdown(wait=False)
+    # Function-scoped loop: this one-worker pool dies with the test's loop.
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+    busy = loop.run_in_executor(None, time.sleep, 0.05)
+    try:
+        data = await storage.get_thumbnail(FOLDER, "img.jpg", size=W256, version=etag)
+    finally:
+        await busy
+
+    assert data == b"\xff\xd8stored-thumbnail-bytes"
+    assert renders == []
+    [payload] = _store_hits(caplog)
+    assert isinstance(payload["thread_wait_ms"], int)
+    assert isinstance(payload["store_get_ms"], int)
+    assert payload["thread_wait_ms"] >= 40, payload
+    assert payload["store_get_ms"] >= 25, payload
+
+
+async def test_store_hit_timings_describe_successful_retry_attempt(s3, build, renders, caplog) -> None:  # type: ignore[no-untyped-def]
+    """PUB-093 AC2: a 60 ms failed attempt is not counted; ``store_get_ms`` is the retry's own value."""
+    caplog.set_level(logging.DEBUG, logger=_LOGGER)
+    etag = s3.add(ORIGINAL, _png("red"))
+    key = _store_key(etag)
+    s3.add(key, b"\xff\xd8stored-thumbnail-bytes")
+    s3.once_errors[("get_object", key)] = EndpointConnectionError(endpoint_url="https://example.r2.local")
+    real_get = s3.get_object
+    attempts: list[int] = []
+
+    def _slow_first_get(**kwargs: Any) -> dict[str, Any]:
+        attempts.append(1)
+        if len(attempts) == 1:
+            time.sleep(0.06)  # then the one-shot error raises inside real_get
+        return real_get(**kwargs)
+
+    s3.get_object = _slow_first_get
+    storage = build()
+
+    data = await storage.get_thumbnail(FOLDER, "img.jpg", size=W256, version=etag)
+
+    assert data == b"\xff\xd8stored-thumbnail-bytes"
+    assert s3.count("get_object", key) == 2, "setup: the first GET must fail and be retried once"
+    assert renders == []
+    [payload] = _store_hits(caplog)
+    assert isinstance(payload["store_get_ms"], int)
+    assert payload["store_get_ms"] < 50, payload
+
+
+async def test_store_hit_log_fields_are_exactly_key_size_and_timings(s3, build, renders, caplog) -> None:  # type: ignore[no-untyped-def]
+    """PUB-093 AC3: the store-hit line carries only these fields; no credential, URL or body."""
+    caplog.set_level(logging.DEBUG, logger=_LOGGER)
+    etag = s3.add(ORIGINAL, _png("red"))
+    stored = b"\xff\xd8stored-thumbnail-bytes"
+    s3.add(_store_key(etag), stored)
+
+    await build().get_thumbnail(FOLDER, "img.jpg", size=W256, version=etag)
+
+    [payload] = _store_hits(caplog)
+    assert set(payload) == {"timestamp", "message", "key", "size", "thread_wait_ms", "store_get_ms"}
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert ACCESS_KEY not in text and SECRET_KEY not in text
+    assert "X-Amz-" not in text

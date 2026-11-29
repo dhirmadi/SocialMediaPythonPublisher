@@ -1,0 +1,55 @@
+version: 1
+roadmap_id: PUB-093
+summary: >-
+  Measure thread wait on R2 store-hit thumbnail reads, size the web loop's default thread pool from
+  WEB_IO_THREADS (default 32, range 4-64) with a startup log, and keep the boto pool >= the thread pool.
+repo_constraints:
+  allowed:
+    - publisher_v2/src/publisher_v2/config/runtime_settings.py
+    - publisher_v2/src/publisher_v2/web/io_executor.py
+    - publisher_v2/src/publisher_v2/web/app.py
+    - publisher_v2/src/publisher_v2/services/managed_storage.py
+    - publisher_v2/tests/test_r2_thumbnail_store.py
+    - publisher_v2/tests/test_runtime_settings.py
+    - publisher_v2/tests/test_managed_thumbnail_concurrency.py
+    - publisher_v2/tests/test_app_cli.py
+    - publisher_v2/tests/web/test_io_executor.py
+    - docs_v2/05_Configuration/CONFIGURATION.md
+    - docs_v2/roadmap/PUB-093_summary.md
+  excluded:
+    - code_v1/
+    - docs_v1/
+acceptance_criteria: [AC1, AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14-manual, AC15-pr-body]
+tasks:
+  - id: T1
+    title: Red phase - failing tests per handoff Test-first targets
+    files: [publisher_v2/tests/test_r2_thumbnail_store.py, publisher_v2/tests/test_runtime_settings.py,
+            publisher_v2/tests/test_managed_thumbnail_concurrency.py, publisher_v2/tests/test_app_cli.py,
+            publisher_v2/tests/web/test_io_executor.py]
+  - id: T2
+    title: RuntimeSettings.io_threads + WEB_IO_THREADS parse (AC4)
+    files: [publisher_v2/src/publisher_v2/config/runtime_settings.py]
+  - id: T3
+    title: install_io_executor helper (AC5, AC6)
+    files: [publisher_v2/src/publisher_v2/web/io_executor.py]
+  - id: T4
+    title: Lifespan installs executor first and logs size (AC9, AC10, AC11)
+    files: [publisher_v2/src/publisher_v2/web/app.py]
+  - id: T5
+    title: Store-read timings on thumbnail_store_hit; boto pool max(32, N); PUB-091 comment (AC1-3, AC7, AC8)
+    files: [publisher_v2/src/publisher_v2/services/managed_storage.py]
+  - id: T6
+    title: CONFIGURATION.md row for WEB_IO_THREADS
+    files: [docs_v2/05_Configuration/CONFIGURATION.md]
+  - id: T7
+    title: Review, summary, PR (AC15 - no issue closed)
+quality_gates:
+  format: uv run ruff format --check .
+  lint: uv run ruff check .
+  types: uv run mypy publisher_v2/src --ignore-missing-imports
+  tests: uv run pytest -v --tb=short
+  coverage: ">=80% affected modules, >=85% overall"
+  safety:
+    - preview/CLI never installs the executor
+    - no secrets in new log fields
+    - request paths read io_threads from the settings snapshot (#143)
