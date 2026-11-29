@@ -69,7 +69,7 @@ For a model whose id starts with `gpt-5`, `gpt-6`, `o1`, `o3` or `o4`:
 | AC5 | The condense pass on `gpt-6-luna` sends `reasoning_effort="none"`, `max_completion_tokens=80`, `temperature=0.3`, no `max_tokens` | red |
 | AC6 | A reasoning model without `none` support (`gpt-6.1-sol`, `o3`) gets caption effort `low`, no `temperature`, no penalties, and the cap plus 2048 | red |
 | AC7 | `gpt-4o-mini` requests are unchanged: `temperature`, penalties and `max_tokens` as today, no `reasoning_effort`, no `max_completion_tokens` | pin |
-| AC8 | Prefix detection: `gpt-5`, `gpt-6-luna`, `gpt-6.1-sol`, `o1-mini`, `o3`, `o4-mini` are reasoning; `gpt-4o-mini`, `gpt-4.1`, `gpt-4o` are not | red |
+| AC8 | Prefix detection: `gpt-5`, `gpt-6-luna`, `gpt-6.1-sol`, `o1-mini`, `o3`, `o4-mini` are reasoning; `gpt-4o-mini`, `gpt-4.1`, `gpt-4o` and `-chat` aliases (`gpt-5-chat-latest`) are not | red |
 | AC9 | Quality gates green: ruff check + format, mypy, full pytest, coverage ≥85% | n/a |
 
 Live verification (not a code gate), done 2026-11-30 before merge: the branch's `ai.py` was copied

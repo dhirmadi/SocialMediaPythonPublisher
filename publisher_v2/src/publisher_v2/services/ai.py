@@ -146,8 +146,8 @@ def _is_short_limit_value(max_length: int) -> bool:
 
 
 def _is_reasoning_model(model: str) -> bool:
-    """True for OpenAI reasoning model families (PUB-095)."""
-    return model.startswith(REASONING_MODEL_PREFIXES)
+    """True for OpenAI reasoning model families (PUB-095); ``-chat`` aliases are non-reasoning."""
+    return model.startswith(REASONING_MODEL_PREFIXES) and "-chat" not in model
 
 
 def _reasoning_request(kwargs: dict[str, Any], *, stage: Literal["vision", "caption"]) -> dict[str, Any]:

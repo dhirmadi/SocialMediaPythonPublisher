@@ -55,7 +55,7 @@ def test_reasoning_models_detected(model: str) -> None:
     assert _is_reasoning_model(model)
 
 
-@pytest.mark.parametrize("model", ["gpt-4o-mini", "gpt-4.1", "gpt-4o", "gpt-4.1-mini", ""])
+@pytest.mark.parametrize("model", ["gpt-4o-mini", "gpt-4.1", "gpt-4o", "gpt-4.1-mini", "gpt-5-chat-latest", ""])
 def test_non_reasoning_models_not_detected(model: str) -> None:
     assert not _is_reasoning_model(model)
 
@@ -69,7 +69,8 @@ async def test_vision_on_luna_uses_low_effort_and_completion_cap(fake_openai) ->
     await analyzer.analyze("http://tmp-url")
     call = fake.calls[0]
     assert call["reasoning_effort"] == "low"
-    assert call["max_completion_tokens"] == analyzer.max_completion_tokens + REASONING_TOKEN_HEADROOM
+    assert REASONING_TOKEN_HEADROOM == 2048
+    assert call["max_completion_tokens"] == analyzer.max_completion_tokens + 2048
     assert call["response_format"] == {"type": "json_object"}
     assert "max_tokens" not in call
     assert "temperature" not in call
@@ -95,9 +96,10 @@ async def test_generate_multi_on_luna_uses_none_effort_keeps_temperature(fake_op
 # ---------- AC3: generate (single platform) ----------
 
 
-async def test_generate_email_on_luna(fake_openai) -> None:
+@pytest.mark.parametrize("model", [LUNA, "gpt-6-sol", "gpt-6.1-terra"])
+async def test_generate_email_on_effort_none_models(fake_openai, model: str) -> None:
     fake = fake_openai(script=["Rope by the window."])
-    gen = CaptionGeneratorOpenAI(openai_config(caption_model=LUNA))
+    gen = CaptionGeneratorOpenAI(openai_config(caption_model=model))
     await gen.generate(_analysis(), _email())
     call = fake.calls[0]
     assert call["reasoning_effort"] == "none"
@@ -147,7 +149,7 @@ async def test_caption_on_model_without_none_effort_uses_low(fake_openai, model:
     await gen.generate(_analysis(), _email())
     call = fake.calls[0]
     assert call["reasoning_effort"] == "low"
-    assert call["max_completion_tokens"] == SHORT_LIMIT_MAX_TOKENS_SINGLE + REASONING_TOKEN_HEADROOM
+    assert call["max_completion_tokens"] == SHORT_LIMIT_MAX_TOKENS_SINGLE + 2048
     assert "temperature" not in call
     assert "max_tokens" not in call
     _no_penalties(call)
@@ -176,6 +178,24 @@ async def test_gpt_4o_mini_requests_unchanged(fake_openai) -> None:
     assert "frequency_penalty" in call and "presence_penalty" in call
     assert "reasoning_effort" not in call
     assert "max_completion_tokens" not in call
+
+
+async def test_gpt_4o_mini_single_platform_request_keys_unchanged(fake_openai) -> None:
+    """generate, generate_with_sd and the condense pass send exactly the pre-PUB-095 keys."""
+    fake = fake_openai(
+        script=[
+            "word " * 70,  # generate: overshoots 240, so the condense pass runs
+            "Rope by the window.",  # condense
+            json.dumps({"caption": "Rope by the window.", "sd_caption": "rope"}),  # generate_with_sd
+        ]
+    )
+    gen = CaptionGeneratorOpenAI(openai_config(caption_model="gpt-4o-mini"))
+    await gen.generate(_analysis(), _email())
+    await gen.generate_with_sd(_analysis(), _email())
+    generate, condense, with_sd = fake.calls
+    assert set(generate) == {"model", "messages", "temperature", "presence_penalty", "max_tokens"}
+    assert set(condense) == {"model", "messages", "temperature", "max_tokens"}
+    assert set(with_sd) == {"model", "messages", "response_format", "temperature", "presence_penalty", "max_tokens"}
 
 
 async def test_gpt_4o_mini_vision_unchanged(fake_openai) -> None:
