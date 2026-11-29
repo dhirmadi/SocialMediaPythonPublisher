@@ -52,6 +52,7 @@ MAX_METRICS = {
     "tells_lexicon_hit_rate",
     "tfidf_bigram_cosine",
     "vision_field_overlap",
+    "closing_question_share",  # PUB-094
 }
 MIN_METRICS = {
     "sentence_count_variance",
@@ -890,3 +891,58 @@ def test_nightly_report_includes_angle_distribution(tmp_path: Path, monkeypatch:
             assert any(angle in line and str(count) in line for line in lines), (
                 f"{platform}: no line in the angle distribution names {angle!r} with its count {count}\n{section}"
             )
+
+
+# --- PUB-094 AC2: the harness scores how many captions end with a question ---
+
+
+def test_offline_eval_reports_closing_question_share(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``closing_question_share`` is a "max" metric with a committed bar of 0.50.
+
+    The committed snapshot scores under the bar and passes; a snapshot whose
+    captions all end with a question crosses it and fails the gate the same way
+    the other max metrics do (exit non-zero, metric named).
+    """
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    mod = _module()
+
+    assert "closing_question_share" in mod.MAX_METRICS
+    assert mod.direction_for("closing_question_share") == "max"
+
+    committed = json.loads((FIXTURES / "caption_eval_thresholds.json").read_text())
+    assert committed.get("closing_question_share") == {"direction": "max", "value": 0.5}
+
+    # The committed snapshot: reported in the table against the 0.50 bar, and within it.
+    code = mod.main(["--offline"])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    rows = [line for line in out.splitlines() if line.startswith("| closing_question_share |")]
+    assert len(rows) == 1, out
+    cells = [c.strip() for c in rows[0].strip("|").split("|")]
+    assert cells[1] == "max"
+    assert cells[3] == "0.5000"
+    assert float(cells[2]) <= 0.5
+
+    # A snapshot where every caption ends with a question crosses the bar.
+    snapshot = tmp_path / "snapshot.json"
+    thresholds = tmp_path / "thresholds.json"
+    _write_snapshot(
+        snapshot,
+        {"telegram": "Rope, then quiet. Would you stay?", "email": "A cold floor and a warm lamp. Ready? \U0001f525"},
+    )
+    _write_permissive_thresholds(thresholds)
+    bars = json.loads(thresholds.read_text())
+    bars["closing_question_share"] = {"direction": "max", "value": 0.5}
+    thresholds.write_text(json.dumps(bars, indent=2))
+
+    assert mod.score_snapshot(json.loads(snapshot.read_text()), FIXTURES)["closing_question_share"] == 1.0
+
+    code = mod.main(
+        ["--offline", "--fixtures", str(FIXTURES), "--snapshot", str(snapshot), "--thresholds", str(thresholds)]
+    )
+    output = capsys.readouterr()
+    assert code != 0, "a closing_question_share over its bar must fail the build"
+    regression = [line for line in output.out.splitlines() if line.startswith("REGRESSION:")]
+    assert regression and "closing_question_share" in regression[0]

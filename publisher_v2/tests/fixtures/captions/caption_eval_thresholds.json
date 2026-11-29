@@ -19,6 +19,10 @@
     "direction": "max",
     "value": 0.171276
   },
+  "closing_question_share": {
+    "direction": "max",
+    "value": 0.5
+  },
   "sentence_count_variance": {
     "direction": "min",
     "value": 0.359

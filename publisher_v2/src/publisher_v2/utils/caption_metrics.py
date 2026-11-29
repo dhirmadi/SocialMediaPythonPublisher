@@ -25,7 +25,13 @@ from collections import Counter
 from dataclasses import fields as dataclass_fields
 
 from publisher_v2.core.models import ImageAnalysis
-from publisher_v2.utils.captions import EMOJI_BASE_CHARS, EMOJI_VARIATION_SELECTORS, word_ngrams, words
+from publisher_v2.utils.captions import (
+    EMOJI_BASE_CHARS,
+    EMOJI_VARIATION_SELECTORS,
+    strip_emoji_and_hashtags,
+    word_ngrams,
+    words,
+)
 
 # --- shared text helpers -----------------------------------------------------
 
@@ -343,3 +349,27 @@ def vision_field_overlap(caption: str, analysis: ImageAnalysis) -> float:
             for item in value:
                 vision_tokens.update(words(str(item)))
     return len(content & vision_tokens) / len(content)
+
+
+# --- PUB-094: closing shape ---------------------------------------------------
+
+# Closing quotes and brackets stripped before the last character is checked.
+_TRAILING_CLOSERS = "\"'\u201d\u2019\u00bb)"
+
+
+def ends_with_question(caption: str) -> bool:
+    """PUB-094: True when the caption's last character is ``?``.
+
+    Emoji and hashtags are removed first (``strip_emoji_and_hashtags``), then
+    trailing whitespace, then trailing closing quotes and brackets. The prompt
+    builder's closing line uses this same test, so metric and prompt agree.
+    """
+    text = strip_emoji_and_hashtags(caption).rstrip().rstrip(_TRAILING_CLOSERS)
+    return text.endswith("?")
+
+
+def closing_question_share(captions: list[str]) -> float:
+    """PUB-094: fraction of captions ending with a question (0.0 for an empty list)."""
+    if not captions:
+        return 0.0
+    return sum(1 for caption in captions if ends_with_question(caption)) / len(captions)

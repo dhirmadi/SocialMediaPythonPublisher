@@ -28,6 +28,7 @@ from publisher_v2.config.schema import OpenAIConfig
 from publisher_v2.config.static_loader import get_static_config
 from publisher_v2.core.exceptions import AIServiceError
 from publisher_v2.core.models import AIUsage, CaptionSpec, ImageAnalysis
+from publisher_v2.utils.caption_metrics import ends_with_question
 from publisher_v2.utils.captions import (
     CONTENT_ANGLES,
     caption_opening,
@@ -876,6 +877,20 @@ def hashtag_topics(analysis: ImageAnalysis) -> list[str]:
     return topics
 
 
+# PUB-094: added to a platform block after three question endings in a row.
+CLOSING_NUDGE_LINE = "   Recent captions all ended with a question. End this one with a plain statement."
+
+
+def needs_closing_nudge(spec: CaptionSpec, platform_history: list[str] | None) -> bool:
+    """PUB-094: True when a free-closing platform's 3 most recent captions all end with a question.
+
+    ``platform_history`` is most-recent-first. Fewer than 3 captions never qualify.
+    """
+    if spec.closing != "any" or not platform_history or len(platform_history) < 3:
+        return False
+    return all(ends_with_question(caption) for caption in platform_history[:3])
+
+
 def build_platform_block(
     index: int,
     name: str,
@@ -923,9 +938,13 @@ def build_platform_block(
     if directive:
         lines.append(f"   Angle: {directive}")
 
+    if needs_closing_nudge(spec, platform_history):
+        lines.append(CLOSING_NUDGE_LINE)
+
     # #82: history is rendered as CONSTRAINTS, never as full quoted captions —
-    # few-shot examples of the model's own output anchor its style. PUB-051: no
-    # closing-pattern line (it pushed plain sentences toward questions).
+    # few-shot examples of the model's own output anchor its style. PUB-051
+    # removed a closing-pattern line (it pushed plain sentences toward questions);
+    # PUB-094's line above names the shape to write and only follows 3 questions.
     openings = recent_openings(platform_history)
     if openings:
         lines.append("   Recent openings to avoid: " + "; ".join(f'"{o}"' for o in openings))
@@ -1722,6 +1741,15 @@ class AIService:
         usages: list[AIUsage] = []
         stored_angles = history_angles or {}
         angles = _assign_angles(specs, stored_angles)
+        # PUB-094: same specs and history the prompt uses; logged once, not on the retry.
+        log_json(
+            logger,
+            logging.INFO,
+            "caption_closing_nudge",
+            platforms=sorted(
+                name for name, spec in specs.items() if needs_closing_nudge(spec, (history or {}).get(name))
+            ),
+        )
 
         async def _generate_once(
             diversity_clause: str | None, directives: dict[str, str] | None = None

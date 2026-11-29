@@ -73,6 +73,7 @@ MAX_METRICS: tuple[str, ...] = (
     "tells_lexicon_hit_rate",
     "tfidf_bigram_cosine",
     "vision_field_overlap",
+    "closing_question_share",  # PUB-094
 )
 MIN_METRICS: tuple[str, ...] = (
     "sentence_count_variance",
@@ -193,7 +194,7 @@ def role_prompt() -> str:
 
 
 def score_snapshot(snapshot: dict[str, Any], fixtures: Path) -> dict[str, float]:
-    """Score a snapshot into the nine-metric table the thresholds file mirrors.
+    """Score a snapshot into the ten-metric table the thresholds file mirrors.
 
     Set-level metrics run over every caption in the snapshot; the two
     per-caption metrics (TF-IDF cosine to that platform's history, overlap with
@@ -223,6 +224,7 @@ def score_snapshot(snapshot: dict[str, Any], fixtures: Path) -> dict[str, float]
         "tells_lexicon_hit_rate": metrics.tells_lexicon_hit_rate(captions),
         "tfidf_bigram_cosine": (sum(cosines) / len(cosines)) if cosines else 0.0,
         "vision_field_overlap": (sum(overlaps) / len(overlaps)) if overlaps else 0.0,
+        "closing_question_share": metrics.closing_question_share(captions),
         "sentence_count_variance": variance["sentence_count_variance"],
         "word_count_variance": variance["word_count_variance"],
         "distinct_1": metrics.distinct_n(captions, 1),

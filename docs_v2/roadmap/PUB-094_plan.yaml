@@ -1,0 +1,70 @@
+version: 1
+roadmap_id: PUB-094
+summary: >
+  Count captions that end with a question (metric + harness bar), and when a platform's three most
+  recent captions all ended with a question, add one line to that platform's prompt block asking for a
+  plain statement. Log which platforms got the line.
+repo_constraints:
+  allowed_paths:
+    - publisher_v2/src/publisher_v2/utils/caption_metrics.py
+    - publisher_v2/src/publisher_v2/services/ai.py
+    - scripts/caption_eval.py
+    - publisher_v2/tests/fixtures/captions/caption_eval_thresholds.json
+    - publisher_v2/tests/test_caption_metrics.py
+    - publisher_v2/tests/test_caption_eval_script.py
+    - publisher_v2/tests/test_caption_closing_nudge.py
+    - docs_v2/07_AI/AI_PROMPTS_AND_MODELS.md
+    - docs_v2/roadmap/PUB-094_*
+    - docs_v2/roadmap/README.md
+  excluded_paths:
+    - code_v1/**
+    - docs_v1/**
+    - publisher_v2/src/publisher_v2/config/static/ai_prompts.yaml  # caption.rules and styles stay as they are
+acceptance_criteria:
+  - id: AC1
+    test: test_closing_question_share_counts_trailing_questions
+  - id: AC2
+    test: test_offline_eval_reports_closing_question_share
+  - id: AC3
+    test: test_platform_block_asks_for_statement_after_three_questions
+  - id: AC4
+    test: test_platform_block_omits_closing_line_otherwise
+  - id: AC5
+    test: test_closing_line_uses_three_most_recent_captions
+  - id: AC6
+    test: test_caption_log_reports_closing_nudge_platforms
+  - id: AC7
+    test: test_prompt_unchanged_when_endings_already_vary
+  - id: AC8
+    test: null  # manual production check after deploy and the operator's role_prompt edit
+  - id: AC9
+    test: null  # no GitHub issue exists
+tasks:
+  - id: T1
+    role: test-engineer
+    description: Failing tests for AC1-AC7 with the handoff's exact names; add closing_question_share to the test file's MAX_METRICS set.
+  - id: T2
+    role: developer
+    description: ends_with_question + closing_question_share in caption_metrics.py.
+  - id: T3
+    role: developer
+    description: needs_closing_nudge helper and the closing line in build_platform_block (services/ai.py).
+  - id: T4
+    role: developer
+    description: caption_closing_nudge INFO log once per create_multi_caption_pair_from_analysis call.
+  - id: T5
+    role: developer
+    description: Harness wiring in scripts/caption_eval.py and the 0.50 bar in caption_eval_thresholds.json.
+  - id: T6
+    role: developer
+    description: One paragraph in docs_v2/07_AI/AI_PROMPTS_AND_MODELS.md.
+  - id: T7
+    role: code-reviewer
+    description: Quality gates, spec/test-name traceability, prompt-stability check.
+quality_gates:
+  format: uv run ruff format --check .
+  lint: uv run ruff check .
+  types: uv run mypy publisher_v2/src --ignore-missing-imports
+  tests: uv run pytest -v --tb=short
+  coverage: "≥80% affected modules, ≥85% overall"
+  harness: uv run python scripts/caption_eval.py --offline exits 0

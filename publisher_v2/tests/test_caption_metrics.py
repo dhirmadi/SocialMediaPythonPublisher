@@ -332,3 +332,38 @@ def test_caption_metrics_emoji_count_pins_current_class(text: str, share: float)
     does not either. Sharing one emoji class must keep these values (or change them on
     purpose, with this table updated and the reason recorded)."""
     assert two_sentence_emoji_rhythm_share([text]) == share
+
+
+# --- PUB-094 AC1: the share of captions that end with a question ------------------------
+
+
+def test_closing_question_share_counts_trailing_questions() -> None:
+    """PUB-094 AC1. A caption ends with a question when, after emoji and hashtags are removed,
+    trailing whitespace is stripped and trailing closing quotes/brackets are stripped, its
+    last character is ``?``. Empty strings never count.
+
+    Imported here, not at module top, so a missing helper fails only this test.
+    """
+    from publisher_v2.utils.caption_metrics import closing_question_share, ends_with_question
+
+    captions = [
+        "Rope on the floor and the lamp still warm. Will you stay tonight?",
+        "Rope on the floor and the lamp still warm. Will you stay tonight? \U0001f525",
+        "Rope on the floor and the lamp still warm. Will you stay tonight? #rope",
+        "Rope on the floor and the lamp still warm tonight.",
+        "Tell me where.",
+    ]
+    # 3 of 5 end with a question once emoji/hashtags are gone.
+    assert closing_question_share(captions) == pytest.approx(0.6)
+    assert closing_question_share([]) == 0.0
+
+    assert ends_with_question("She asked, “now?”") is True
+    assert ends_with_question("") is False
+    assert ends_with_question("Is it? No.") is False
+
+    # Each trailing closer named in the spec is stripped before the check.
+    for closer in ('"', "'", "”", "’", "»", ")"):
+        assert ends_with_question(f"Ready?{closer}") is True, closer
+    assert ends_with_question("Ready?   \n") is True
+    # An empty string inside the list counts as not ending with a question.
+    assert closing_question_share(["Ready?", ""]) == pytest.approx(0.5)
