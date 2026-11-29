@@ -6,8 +6,11 @@
 | **Category** | Ops |
 | **Priority** | P1 |
 | **Effort** | L |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-11-29 |
 | **Dependencies** | PUB-091 (shipped in v44) |
+
+**Verified:** PR [#347](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/347), merge commit `d64412c`, deployed as v46; 2116 passed / 2 skipped, coverage 94% overall, e2e 29 passed; ruff + mypy clean. AC19 measured in production ([PR comment](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/347#issuecomment-7255180657)): 0 renders (273/273 store hits), grid thumbnail max 1.6 s (was 8.0 s), peak memory 152 MB (was 203 MB). No linked issue.
 
 ## User Story
 

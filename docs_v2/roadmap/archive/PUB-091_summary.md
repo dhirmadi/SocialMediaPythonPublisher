@@ -1,7 +1,7 @@
 # PUB-091 Summary: Bound Thumbnail Rendering Memory
 
 **Spec:** [PUB-091_bounded-thumbnail-rendering.md](PUB-091_bounded-thumbnail-rendering.md)
-**Branch:** `feat/pub-091-bounded-thumbnails`
+**Branch:** `feat/pub-091-bounded-thumbnails` · **Status:** Done (v44, cap 6 set in v45, 2026-11-29)
 
 ## Files changed
 
@@ -27,7 +27,7 @@
 | AC6 render log | `test_render_logs_queue_wait_and_render_time`, `test_cache_hit_logs_no_render` | PASS |
 | AC7 boto pool | `test_boto_pool_matches_thread_pool_ceiling` | PASS |
 | AC8 reduced decode | `test_large_jpeg_is_decoded_at_reduced_scale`, `test_draft_preserves_exact_output_dimensions_for_odd_sizes`, `test_grayscale_and_cmyk_jpegs_resize_to_rgb` | PASS. The reviewer also compared old and new output on 636 inputs: identical size and mode |
-| AC9 production | manual, after deploy | Pending |
+| AC9 production | manual, after deploy | PASS at cap 6 (v45): max thumbnail 8.0 s, peak memory 203 MB, no R14. Cap 3 (v44) failed the wait criterion |
 | AC10 closes #345 | PR body | `Closes #345` |
 
 ## Test results

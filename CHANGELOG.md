@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - PUB-092: Thumbnails Stored in R2 by Photo Fingerprint
+- **Thumbnail store:** managed-storage thumbnails are saved at `<image_folder>/_thumbs/<size>/<etag>.jpg`; a later request costs one small GET instead of downloading and re-rendering the original, and survives restarts
+- **Browser caching:** grid and preview thumbnail URLs carry a verified `?v=<etag>`; such responses are `private, max-age=31536000, immutable` with an `ETag`, and a matching `If-None-Match` gets a 304 after the permission check. Unversioned requests and Dropbox keep today's behaviour
+- **Config:** `_thumbs` is rejected as a keep, remove or archive folder name; `WEB_THUMBNAIL_MAX_CONCURRENCY` defaults to 6 (was 3)
+- **Tooling:** `python -m publisher_v2.tools.backfill_thumbnails --prefix <image_folder> [--dry-run]` pre-builds the store
+- **Measured in production (v46):** grid thumbnail max 1.6 s (was 8.0 s), zero renders, peak memory 152 MB (was 203 MB)
+
+### Fixed - PUB-091: Bounded Thumbnail Rendering Memory
+- **Memory:** opening the admin grid no longer exhausts the 512 MB dyno: managed-storage thumbnail renders (download + Pillow) are capped process-wide by `WEB_THUMBNAIL_MAX_CONCURRENCY`, cache hits bypass the cap, and JPEGs are decoded at reduced scale (`draft`) before resizing (#345)
+- **Observability:** each render logs `queue_wait_ms` and `render_ms`; the boto connection pool is sized to the thread-pool ceiling
+- **Docs:** small-dyno memory settings (`WEB_CONCURRENCY=1`, `MALLOC_ARENA_MAX=2`, `log-runtime-metrics`)
+
 ### Removed - PUB-089: Instagram Publisher Removed, Pillow Upgraded to 13
 - **Instagram removed:** the descoped Instagram publisher, its session store, `instagrapi`, the
   Instagram config surface (`InstagramConfig`, `PlatformsConfig.instagram_enabled`,

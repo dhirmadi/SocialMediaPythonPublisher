@@ -6,8 +6,11 @@
 | **Category** | Ops |
 | **Priority** | P1 |
 | **Effort** | S |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-11-29 |
 | **Dependencies** | — |
+
+**Verified:** PR [#346](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/346), merge commit `8dbe0ca`, deployed as v44; #345 closed; 2073 passed / 2 skipped, coverage 93.70% overall; ruff + mypy clean. AC9 in production: cap 3 (v44) kept memory low but failed the wait criterion, so `WEB_THUMBNAIL_MAX_CONCURRENCY=6` was set (v45) and passed: max thumbnail 8.0 s, peak memory 203 MB, no R14. PUB-092 later made 6 the default.
 
 ## User Story
 
