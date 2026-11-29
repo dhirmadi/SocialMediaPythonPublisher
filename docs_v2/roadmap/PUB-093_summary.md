@@ -1,6 +1,6 @@
 # PUB-093 — Size the Web Worker Thread Pool for Storage I/O: Implementation Summary
 
-**Status:** Implementation Complete (AC14 production A/B pending deploy)
+**Status:** Implementation Complete; deployed v47, AC14 A/B run 2026-11-29 (queueing confirmed)
 **Date:** 2026-11-29
 
 ## Files Changed
@@ -35,7 +35,7 @@
 - [x] AC11 — pool lives through lifespan shutdown and after (test: `test_to_thread_works_during_and_after_lifespan_shutdown`; stricter than the handoff recipe — it also asserts both calls run on `pv2-io` threads, so it fails without the install)
 - [x] AC12 — existing PUB-091 render-cap tests pass unchanged
 - [x] AC13 — CLI never installs the executor (test: `test_cli_never_installs_io_executor`; static check, passes by construction)
-- [ ] AC14 — production A/B (manual): to be run after deploy and recorded below
+- [x] AC14 — production A/B (manual): run 2026-11-29 on v47 (config releases v48–v51), recorded below
 - [x] AC15 — no linked issue; PR body says so
 
 ## Test Results
@@ -62,9 +62,49 @@ Also green with `-p no:randomly`. The 25 new or changed tests passed 5 further r
 - None. No issue is closed by this item (AC15).
 
 ## AC14 — Production A/B record
-To be filled in after deploy: per run and per arm, the request count, median, p90 and max
-`web_thumbnail_ms` (`w256h256`), median `thread_wait_ms` and `store_get_ms`, peak `memory_total`, any R14,
-and the decision-rule outcome.
+Run 2026-11-29, 16:21–16:36 UTC, on `fetlife-production-org` (v47 code; config releases v48–v51), in
+ABBA order: 12, 32, 32, 12 threads. Every restart was checked against its `io_executor_installed`
+line before the run. Production was left on the code default (`WEB_IO_THREADS` unset, 32 threads).
+
+**Method, and how it differs from the spec's grid test.** The runs were driven from one Chrome tab
+(the admin grid, page size 100) by a script that loaded pages 1–4 and waited for every thumbnail
+on a page before moving to the next. Page 1 was the warm-up and is discarded. Two differences:
+- Instead of DevTools "Disable cache", each run appended a unique `&_ab=<run>` to the thumbnail
+  URLs (the server ignores it). Every request was therefore a cache miss with no `If-None-Match`,
+  so none returned `not_modified`.
+- Instead of scrolling, `loading="eager"` was forced, so each page asks for all 100 thumbnails at
+  once. Both arms got exactly the same load. It is a harsher burst than a human scrolling through.
+
+Windows run from the end of page 1 to the end of page 4. Runs 1 and 2 picked up 1 and 5 extra lines
+at the window edges. No `thumbnail_render` line fell in any window, so no keys were dropped.
+
+| Run | Threads | Requests | Median ms | p90 ms | Max ms | Median `thread_wait_ms` | Median `store_get_ms` | Peak `memory_total` | R14 |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 12 | 301 | 745 | 1287 | 1515 | 446 | 89 | 127.3 MB | none |
+| 2 | 32 | 305 | 241 | 298 | 1392 | 94 | 72 | 135.6 MB | none |
+| 3 | 32 | 300 | 418 | 667 | 760 | 132.5 | 96.5 | 128.9 MB | none |
+| 4 | 12 | 300 | 341 | 549 | 633 | 237 | 63 | 126.7 MB | none |
+| **12-thread arm (1+4)** | 12 | 601 | **476** | **1063** | 1515 | **320** | 79 | 127.3 MB | none |
+| **32-thread arm (2+3)** | 32 | 605 | **289** | **656** | 1392 | **114** | 82 | 135.6 MB | none |
+
+**Decision rule** (checked in order):
+1. Regression: no. At 32 threads the median is 39% lower and the p90 38% lower, peak memory is
+   135.6 MB (limit 203 MB), and no R14 appeared.
+2. Queueing confirmed: **yes.** The 12-thread median wait is 320 ms (≥ 100). The 32-thread median
+   wait is 114 ms (≤ 160, half of 320). The median `web_thumbnail_ms` fell 187 ms, which is at least
+   half of the 206 ms drop in wait (103 ms).
+
+**Outcome: keep the default at 32.** The p90 target (≤ 1.0 s) is met: 656 ms.
+
+**Caveats.**
+- The two pairs disagree. Pair 1 (runs 1 and 2) favours 32 threads by a wide margin. Pair 2 (runs 4
+  and 3) has 32 threads slower overall (418 vs 341 ms), even though its wait is lower (132 vs
+  237 ms) and its R2 read is slower (96.5 vs 63 ms). That fits the spec's risk that the
+  remaining time grows with concurrency. The pooled figures satisfy the rule, but run 1 carries much
+  of the gain.
+- Thread wait was lower at 32 threads in both pairs.
+- The leftover time (median minus wait minus R2 read) is about 77 ms at 12 threads and about 93 ms
+  at 32. The spec's estimate of about 300 ms unexplained does not hold for this load.
 
 ## Notes
 - `io_executor_replaced` also carries `threads=n` (extra context beyond the spec's named message).
