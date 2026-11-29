@@ -118,6 +118,14 @@ VISION_TEMPERATURE = 0.4
 MULTI_CALL_MAX_TOKENS_CAP = 4000
 CONDENSE_TEMPERATURE = 0.3
 CONDENSE_TIMEOUT_SECONDS = 10.0
+# PUB-095: reasoning models (gpt-6-luna replaces gpt-4o-mini on 2027-01-14) reject parts of the
+# request shape above. Measured live 2026-11-29: ``max_tokens`` is rejected; at effort "low" so are
+# ``temperature`` and both penalties; at effort "none" the penalties return a 500.
+REASONING_MODEL_PREFIXES = ("gpt-5", "gpt-6", "o1", "o3", "o4")
+# OpenAI's GPT-6 guide: these accept reasoning_effort="none"; GPT-6 Astra and GPT-6.1 Sol do not.
+EFFORT_NONE_MODEL_PREFIXES = ("gpt-6-luna", "gpt-6-sol", "gpt-6.1-terra")
+# Reasoning tokens share the completion cap; measured 210-450 on gpt-6-luna at effort "low".
+REASONING_TOKEN_HEADROOM = 2048
 # #82: similarity gate — regenerate once when a caption's word-trigram Jaccard
 # similarity against that platform's history exceeds this threshold.
 CAPTION_SIMILARITY_THRESHOLD = 0.45
@@ -135,6 +143,33 @@ CONDENSE_SYSTEM_PROMPT = (
 
 def _is_short_limit_value(max_length: int) -> bool:
     return max_length <= SHORT_LIMIT_THRESHOLD
+
+
+def _is_reasoning_model(model: str) -> bool:
+    """True for OpenAI reasoning model families (PUB-095)."""
+    return model.startswith(REASONING_MODEL_PREFIXES)
+
+
+def _reasoning_request(kwargs: dict[str, Any], *, stage: Literal["vision", "caption"]) -> dict[str, Any]:
+    """Adapt one ``chat.completions.create`` request for a reasoning model (PUB-095).
+
+    Non-reasoning models get ``kwargs`` back unchanged. Otherwise: ``max_tokens`` becomes
+    ``max_completion_tokens``; vision runs at effort "low", caption calls at "none" where the
+    model supports it, else "low"; the penalties are dropped; ``temperature`` survives only at
+    "none"; at "low" the cap gains ``REASONING_TOKEN_HEADROOM``. An uncapped call stays uncapped.
+    """
+    model = str(kwargs.get("model") or "")
+    if not _is_reasoning_model(model):
+        return kwargs
+    effort = "none" if stage == "caption" and model.startswith(EFFORT_NONE_MODEL_PREFIXES) else "low"
+    adapted = {k: v for k, v in kwargs.items() if k not in ("frequency_penalty", "presence_penalty")}
+    adapted["reasoning_effort"] = effort
+    if effort != "none":
+        adapted.pop("temperature", None)
+    cap = adapted.pop("max_tokens", None)
+    if cap is not None:
+        adapted["max_completion_tokens"] = cap if effort == "none" else cap + REASONING_TOKEN_HEADROOM
+    return adapted
 
 
 # PUB-051 AC9 follow-up: the email caption sometimes came back as a whole email
@@ -401,13 +436,14 @@ class VisionAnalyzerOpenAI:
         """One vision ``chat.completions.create`` call, pacing on the shared limiter when one is wired in."""
         if self._rate_limiter is not None:
             await self._rate_limiter.acquire()
-        return await self.client.chat.completions.create(
-            model=self.model,
-            messages=messages,
-            response_format={"type": "json_object"},
-            temperature=VISION_TEMPERATURE,
-            max_tokens=self.max_completion_tokens,
-        )
+        request: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "response_format": {"type": "json_object"},
+            "temperature": VISION_TEMPERATURE,
+            "max_tokens": self.max_completion_tokens,
+        }
+        return await self.client.chat.completions.create(**_reasoning_request(request, stage="vision"))
 
     @staticmethod
     def _opt_str(v: object) -> str | None:
@@ -1250,7 +1286,7 @@ class CaptionGeneratorOpenAI:
             }
             if short:
                 create_kwargs["max_tokens"] = SHORT_LIMIT_MAX_TOKENS_SINGLE
-            resp = await self.client.chat.completions.create(**create_kwargs)
+            resp = await self.client.chat.completions.create(**_reasoning_request(create_kwargs, stage="caption"))
             content = _clean_caption(resp.choices[0].message.content or "", spec.max_length)
             if not content:
                 raise AIServiceError("Empty caption generated")
@@ -1313,7 +1349,7 @@ class CaptionGeneratorOpenAI:
                 # SD variant returns a JSON object with both caption + sd_caption,
                 # so needs a larger token budget than the bare-caption path.
                 create_kwargs["max_tokens"] = SHORT_LIMIT_MAX_TOKENS_SINGLE_SD
-            resp = await self.client.chat.completions.create(**create_kwargs)
+            resp = await self.client.chat.completions.create(**_reasoning_request(create_kwargs, stage="caption"))
             content = (resp.choices[0].message.content or "{}").strip()
             data = json.loads(content)
             caption = _clean_caption(str(data.get("caption", "")), spec.max_length)
@@ -1541,15 +1577,16 @@ class CaptionGeneratorOpenAI:
         )
         if self._rate_limiter is not None:
             await self._rate_limiter.acquire()
-        resp = await self.client.chat.completions.create(
-            model=self.model,
-            messages=[
+        request: dict[str, Any] = {
+            "model": self.model,
+            "messages": [
                 {"role": "system", "content": CONDENSE_SYSTEM_PROMPT},
                 {"role": "user", "content": condense_prompt},
             ],
-            temperature=CONDENSE_TEMPERATURE,
-            max_tokens=SHORT_LIMIT_MAX_TOKENS_SINGLE,
-        )
+            "temperature": CONDENSE_TEMPERATURE,
+            "max_tokens": SHORT_LIMIT_MAX_TOKENS_SINGLE,
+        }
+        resp = await self.client.chat.completions.create(**_reasoning_request(request, stage="caption"))
         return (resp.choices[0].message.content or "").strip()
 
     @_ai_retry
@@ -1593,7 +1630,7 @@ class CaptionGeneratorOpenAI:
                 "presence_penalty": CAPTION_PRESENCE_PENALTY,
                 "max_tokens": _multi_call_max_tokens(specs),
             }
-            resp = await self.client.chat.completions.create(**create_kwargs)
+            resp = await self.client.chat.completions.create(**_reasoning_request(create_kwargs, stage="caption"))
             data = json.loads((resp.choices[0].message.content or "{}").strip())
             parsed = await self._parse_platform_captions(data, specs)
             return parsed, _extract_usage(resp)
