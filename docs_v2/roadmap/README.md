@@ -111,7 +111,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-089 | Publishing | [Remove the Descoped Instagram Publisher and Upgrade Pillow to 13](PUB-089_remove-instagram-unblock-pillow.md) | P1 | L | PUB-088 | In Progress |
 | PUB-090 | Testing | [Fix the Auto-Hide Race in the Enqueue e2e Test](PUB-090_e2e-auto-hide-race.md) | P1 | XS | — | In Progress |
 | PUB-091 | Ops | [Bound Thumbnail Rendering Memory](PUB-091_bounded-thumbnail-rendering.md) | P1 | S | — | In Progress |
-| PUB-092 | Ops | [Store Thumbnails in R2 by Photo Fingerprint](PUB-092_r2-thumbnail-store.md) | P1 | L | PUB-091 | Not Started |
+| PUB-092 | Ops | [Store Thumbnails in R2 by Photo Fingerprint](PUB-092_r2-thumbnail-store.md) | P1 | L | PUB-091 | In Progress |
 | **New Platforms** ||||||
 | PUB-027 | Publishing | [Bluesky Publisher](PUB-027_bluesky-publisher.md) | P1 | S | PUB-059 | Not Started |
 | PUB-030 | Publishing | [Mastodon / Fediverse Publisher](PUB-030_mastodon-fediverse-publisher.md) | P1 | S | PUB-059 | Not Started |

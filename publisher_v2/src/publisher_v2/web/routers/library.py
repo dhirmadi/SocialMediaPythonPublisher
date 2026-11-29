@@ -139,6 +139,8 @@ class LibraryObject(BaseModel):
     key: str
     size: int
     last_modified: str
+    # PUB-092 AC1: the listing's ETag without quotes ("" when unknown).
+    etag: str = ""
 
 
 class LibraryListResponse(BaseModel):
@@ -352,6 +354,7 @@ async def _list_objects_buffered(
                     "size": obj.get("size", 0),
                     "last_modified_raw": obj.get("last_modified") or "",
                     "last_modified": str(obj.get("last_modified") or ""),
+                    "etag": obj.get("etag") or "",
                 }
             )
             if len(items) >= scan_budget:
@@ -388,7 +391,10 @@ async def _list_objects_buffered(
     page_items = items[effective_offset : effective_offset + limit]
 
     # Build response objects (drop last_modified_raw)
-    objects = [{"key": it["key"], "size": it["size"], "last_modified": it["last_modified"]} for it in page_items]
+    objects = [
+        {"key": it["key"], "size": it["size"], "last_modified": it["last_modified"], "etag": it["etag"]}
+        for it in page_items
+    ]
 
     return {
         "objects": objects,
@@ -431,6 +437,7 @@ async def _list_objects_from_storage(
                     "key": fname,
                     "size": obj.get("size", 0),
                     "last_modified": str(obj.get("last_modified") or ""),
+                    "etag": obj.get("etag") or "",
                 }
             )
             if len(objects) >= limit:

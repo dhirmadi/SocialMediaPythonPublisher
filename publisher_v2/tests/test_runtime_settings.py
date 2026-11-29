@@ -49,7 +49,7 @@ class TestDefaults:
         assert s.tenant_service_ttl_seconds == 600
         assert s.library_max_upload_mb == 20
         assert s.library_scan_budget == 5000
-        assert s.thumbnail_max_concurrency == 3
+        assert s.thumbnail_max_concurrency == 6  # PUB-092 AC18: default raised from 3
 
 
 class TestEnvParsing:

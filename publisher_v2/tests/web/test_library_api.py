@@ -113,10 +113,12 @@ class TestListObjectsFromStorageImpl:
     async def test_list_returns_basename_keys(self) -> None:
         from publisher_v2.web.routers.library import _list_objects_from_storage
 
-        service = self._service([{"key": "tenant/root/a.jpg", "size": 10, "last_modified": "2026-01-01"}])
+        # PUB-092 AC1: storage pages carry each object's unquoted ETag, and the router passes it on.
+        etag = "0123456789abcdef0123456789abcdef"  # pragma: allowlist secret
+        service = self._service([{"key": "tenant/root/a.jpg", "size": 10, "last_modified": "2026-01-01", "etag": etag}])
         result = await _list_objects_from_storage(service, "tenant/root/", None, 50)
         assert result == {
-            "objects": [{"key": "a.jpg", "size": 10, "last_modified": "2026-01-01"}],
+            "objects": [{"key": "a.jpg", "size": 10, "last_modified": "2026-01-01", "etag": etag}],
             "cursor": None,
         }
         service.storage.list_objects.assert_awaited_once_with("tenant/root/", cursor=None, limit=50)
@@ -353,3 +355,38 @@ class TestLibraryListPrefixResolution:
             archive_folder="archive",
         )
         assert _library_list_prefix(paths, "archive") == "tenant/root/archive/"
+
+
+# ---------------------------------------------------------------------------
+# PUB-092 AC1: the listing carries each object's fingerprint
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("query", ["", "?cursor=tok"], ids=["buffered", "legacy_cursor"])
+async def test_library_objects_include_etag(managed_real_app, admin_asgi_client, query: str) -> None:
+    """Each object has ``etag`` = the listing's ETag without quotes, at no extra storage call.
+
+    Real app, real ``ManagedStorage``; only the boto3 client is faked (``FakeS3``), which gives
+    every object the MD5 ETag S3 would. One object carries a multipart ETag, which must pass
+    through unchanged apart from the quotes. Both listing paths (buffered and storage cursor)
+    are covered.
+    """
+    from .conftest import MANAGED_KEY_PREFIX
+
+    s3 = managed_real_app()
+    s3.add(f"{MANAGED_KEY_PREFIX}/a.jpg", b"alpha-bytes")
+    s3.add(f"{MANAGED_KEY_PREFIX}/b.jpg", b"bravo-bytes", etag='"0123456789abcdef0123456789abcdef-3"')
+    s3.add(f"{MANAGED_KEY_PREFIX}/archive/old.jpg", b"archived")  # nested: never listed at the root
+    client = admin_asgi_client()
+
+    s3.calls.clear()
+    response = await client.get(f"/api/library/objects{query}")
+
+    assert response.status_code == 200, response.text
+    # The same storage traffic as before PUB-092: one listing page, no per-object HEAD/GET.
+    assert dict(s3.calls) == {"list_objects_v2": 1}
+    objects = {obj["key"]: obj for obj in response.json()["objects"]}
+    assert set(objects) == {"a.jpg", "b.jpg"}
+    assert objects["a.jpg"].get("etag") == s3.etag(f"{MANAGED_KEY_PREFIX}/a.jpg")
+    assert objects["b.jpg"].get("etag") == "0123456789abcdef0123456789abcdef-3"
+    assert all('"' not in obj["etag"] for obj in objects.values())

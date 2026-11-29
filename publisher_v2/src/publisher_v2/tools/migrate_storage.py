@@ -255,8 +255,11 @@ def _build_source_storage(args: argparse.Namespace) -> Any:
     return DropboxStorage(config)
 
 
-def _build_target_storage() -> Any:
-    """Construct ManagedStorage from env vars (bypasses ApplicationConfig)."""
+def build_managed_storage_from_env() -> Any:
+    """Construct ManagedStorage from the R2_* env vars (bypasses ApplicationConfig).
+
+    Shared with ``tools/backfill_thumbnails.py`` (PUB-092) so the R2 env contract lives here only.
+    """
     from publisher_v2.config.schema import ManagedStorageConfig
     from publisher_v2.services.managed_storage import ManagedStorage
 
@@ -269,6 +272,10 @@ def _build_target_storage() -> Any:
     )
 
     return ManagedStorage(config)
+
+
+# Kept for existing callers and tests.
+_build_target_storage = build_managed_storage_from_env
 
 
 async def async_main() -> int:

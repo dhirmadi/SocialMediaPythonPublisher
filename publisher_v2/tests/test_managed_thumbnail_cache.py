@@ -20,6 +20,30 @@ def _png(color: str) -> bytes:
     return buf.getvalue()
 
 
+def _offline_empty_store(storage: ManagedStorage) -> None:
+    """Keep the real boto client offline: the R2 thumbnail store (PUB-092) is empty and writes vanish.
+
+    These tests stub ``download_image``/``get_file_metadata``; since PUB-092 the thumbnail path
+    also reads and writes ``<folder>/_thumbs/...`` through the client itself, which would
+    otherwise try to reach the fake endpoint over the network. An empty store keeps every
+    assertion below about downloads and renders exactly as it was.
+    """
+    from botocore.exceptions import ClientError
+
+    def _missing(code: str, operation: str):  # type: ignore[no-untyped-def]
+        def _raise(**_kwargs: object) -> None:
+            raise ClientError(
+                {"Error": {"Code": code, "Message": "Not Found"}, "ResponseMetadata": {"HTTPStatusCode": 404}},
+                operation,
+            )
+
+        return _raise
+
+    storage.client.get_object = _missing("NoSuchKey", "GetObject")
+    storage.client.head_object = _missing("404", "HeadObject")
+    storage.client.put_object = lambda **_kwargs: {}
+
+
 def _storage(bucket: str, image: bytes, etag: str = "etag-1") -> ManagedStorage:
     cfg = ManagedStorageConfig(
         access_key_id="k",
@@ -29,6 +53,7 @@ def _storage(bucket: str, image: bytes, etag: str = "etag-1") -> ManagedStorage:
         region="auto",
     )
     storage = ManagedStorage(cfg)
+    _offline_empty_store(storage)
     storage.download_image = AsyncMock(return_value=image)  # type: ignore[method-assign]
     storage.get_file_metadata = AsyncMock(
         return_value=FileMetadata(file_id="k", revision=etag, modified_at=None, size=None)
@@ -121,19 +146,37 @@ async def test_byte_budget_evicts_oldest(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 class _CountingS3:
-    """Counts the boto3 calls ManagedStorage makes (the billed R2 ops)."""
+    """Counts the boto3 calls ManagedStorage makes (the billed R2 ops).
+
+    ``head_calls``/``get_calls`` count operations on the photo itself, which is what these #140
+    tests pin. PUB-092's thumbnail store (``.../_thumbs/...``) is empty here: its reads miss with
+    ``NoSuchKey`` and are counted separately in ``store_get_calls``; its writes are discarded.
+    """
 
     def __init__(self, body: bytes, etag: str = '"etag-1"') -> None:
         self.body = body
         self.etag = etag
         self.head_calls = 0
         self.get_calls = 0
+        self.store_get_calls = 0
+
+    @staticmethod
+    def _is_store_key(kwargs: dict[str, object]) -> bool:
+        return "/_thumbs/" in str(kwargs.get("Key", ""))
 
     def head_object(self, **_kwargs: object) -> dict[str, object]:
         self.head_calls += 1
         return {"ETag": self.etag, "ContentLength": len(self.body), "LastModified": None}
 
-    def get_object(self, **_kwargs: object) -> dict[str, object]:
+    def get_object(self, **kwargs: object) -> dict[str, object]:
+        if self._is_store_key(kwargs):
+            from botocore.exceptions import ClientError
+
+            self.store_get_calls += 1
+            raise ClientError(
+                {"Error": {"Code": "NoSuchKey", "Message": "Not Found"}, "ResponseMetadata": {"HTTPStatusCode": 404}},
+                "GetObject",
+            )
         self.get_calls += 1
         return {"Body": io.BytesIO(self.body), "ETag": self.etag}
 

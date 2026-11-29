@@ -883,3 +883,78 @@ def test_password_auth_mode_never_shows_a_password_prompt(live_app: LiveApp, pag
     expect(page.locator("#status")).to_have_text(re.compile(r"^Ready\. "))
     expect(page.locator("input[type=password]")).to_have_count(0)
     assert dialogs == []
+
+
+# --- PUB-092 AC2: versioned grid thumbnail URLs ------------------------------------------------------
+
+_FINGERPRINT = re.compile(r"^[0-9a-fA-F]{32}(-[0-9]+)?$")
+
+
+def _grid_srcs(page: Page, count: int) -> dict[str, str]:
+    """Wait for ``count`` grid tiles and return each tile's ``img`` ``src`` attribute, by filename."""
+    tiles = page.locator(GRID_TILES)
+    expect(tiles).to_have_count(count)
+    srcs: dict[str, str] = {}
+    for i in range(count):
+        tile = tiles.nth(i)
+        name = tile.get_attribute("data-filename")
+        src = tile.locator("img").get_attribute("src")
+        assert name and src is not None
+        srcs[name] = src
+    return srcs
+
+
+@pytest.mark.parametrize("provider", ["managed", "dropbox"])
+def test_grid_thumbnail_url_carries_version(live_app: LiveApp, page: Page, provider: str) -> None:
+    """AC2: grid thumbnails carry ``&v=<etag>`` when the listing object has a valid fingerprint.
+
+    Managed: the real listing gives each object the MD5 ETag of its bytes. delta.jpg carries an
+    ETag that is not a fingerprint and echo.jpg's ``etag`` is removed in the browser; both keep
+    today's URL. Dropbox: the features answer is rewritten in the browser to ``dropbox``, so the
+    grid is built from ``/api/images/list`` and every URL stays as today.
+    """
+    from urllib.parse import quote
+
+    live_app.s3.add(image_key("my photo.jpg"), jpeg_bytes((1, 2, 3)))
+    live_app.s3.add(image_key("delta.jpg"), jpeg_bytes((4, 5, 6)), etag='"e"')
+    live_app.s3.add(image_key("echo.jpg"), jpeg_bytes((7, 8, 9)))
+    names = sorted([*SEED_IMAGES, "my photo.jpg", "delta.jpg", "echo.jpg"])
+
+    def today(name: str) -> str:
+        return f"/api/images/{quote(name, safe='')}/thumbnail?size=w256h256"
+
+    if provider == "dropbox":
+
+        def _as_dropbox(route: Route) -> None:
+            response = route.fetch()
+            route.fulfill(response=response, json={**response.json(), "storage_provider": "dropbox"})
+
+        page.route("**/api/config/features", _as_dropbox)
+        open_admin_page(live_app, page)
+        page.locator("#btn-back-to-grid").click()
+        assert _grid_srcs(page, len(names)) == {name: today(name) for name in names}
+        return
+
+    def _drop_echo_etag(route: Route) -> None:
+        response = route.fetch()
+        data = response.json()
+        for obj in data.get("objects", []):
+            if obj.get("key") == "echo.jpg":
+                obj.pop("etag", None)
+        route.fulfill(response=response, json=data)
+
+    page.route(re.compile(r"/api/library/objects(\?|$)"), _drop_echo_etag)
+    open_admin_page(live_app, page)
+    open_grid(page)
+
+    srcs = _grid_srcs(page, len(names))
+
+    expected: dict[str, str] = {}
+    for name in names:
+        etag = live_app.s3.etag(image_key(name))
+        if name in ("delta.jpg", "echo.jpg"):
+            expected[name] = today(name)
+        else:
+            assert _FINGERPRINT.match(etag), etag
+            expected[name] = f"{today(name)}&v={etag}"
+    assert srcs == expected

@@ -157,12 +157,15 @@ class StorageProtocol(Protocol):
         filename: str,
         size: ThumbnailSize = ThumbnailSize.W960H640,
         format: ThumbnailFormat = ThumbnailFormat.JPEG,
+        version: str | None = None,
     ) -> bytes:
         """Return encoded thumbnail bytes for the image in the requested size and format.
 
         The size is an upper bound, not an exact output dimension. Backends may
         serve this from a cache that must be invalidated whenever the underlying
-        object is written, moved or deleted. Raises ``StorageError`` on failure.
+        object is written, moved or deleted. ``version`` is the photo's expected
+        fingerprint (ETag) when the caller knows it (PUB-092); backends without a
+        fingerprinted store ignore it. Raises ``StorageError`` on failure.
         """
         ...
 

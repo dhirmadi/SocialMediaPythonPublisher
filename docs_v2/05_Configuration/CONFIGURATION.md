@@ -142,7 +142,7 @@ Runtime tunables below the web/auth bootstrap layer are parsed centrally in `pub
 | `DB_COMMAND_TIMEOUT_SECONDS` | asyncpg per-statement timeout passed as `connect_args["command_timeout"]` (PUB-047). Bounds every DB call, including `CaptionStore` calls that are not covered by `PUBLISH_CLAIM_TIMEOUT_SECONDS` | 30.0 |
 | `WEB_IMAGE_CACHE_TTL_SECONDS` | Override web image-listing cache TTL | (from static config) |
 | `WEB_THUMBNAIL_CACHE_TTL_SECONDS` | Managed-storage thumbnail cache TTL. A hit inside the TTL costs zero storage ops; past it the object's ETag is re-checked (#140). The cache is **per process** and is invalidated by writes made through that same process — run a single web worker, or lower the TTL, if you scale out | 900 |
-| `WEB_THUMBNAIL_MAX_CONCURRENCY` | Process-wide cap on managed-storage thumbnail renders (download + Pillow) in flight at once, shared by all tenants. Cache hits are not counted. Each render logs `queue_wait_ms`/`render_ms` (`thumbnail_render`): raise the cap if waits approach the 30 s router timeout, lower it if memory nears the dyno quota (#345) | 3 |
+| `WEB_THUMBNAIL_MAX_CONCURRENCY` | Process-wide cap on managed-storage thumbnail renders (download + Pillow) in flight at once, shared by all tenants. Cache hits are not counted. Each render logs `queue_wait_ms`/`render_ms` (`thumbnail_render`): raise the cap if waits approach the 30 s router timeout, lower it if memory nears the dyno quota (#345). Default raised from 3 to 6 in PUB-092, matching production (v45) | 6 |
 | `PV2_CAPTION_HISTORY_RETENTION_DAYS` | Caption history retention window | 90 |
 | `TENANT_SERVICE_CACHE_MAX_SIZE` | Max cached tenant services (orchestrator mode) | 1000 |
 | `TENANT_SERVICE_TTL_SECONDS` | Tenant service cache TTL | 600 |
@@ -164,6 +164,22 @@ any 512 MB dyno that serves the admin grid. All three have been live on `fetlife
 - Heroku `log-runtime-metrics` (`heroku labs:enable log-runtime-metrics`): logs `sample#memory_total`
   every 20 s, even under quota. Read it together with the `thumbnail_render` log when tuning
   `WEB_THUMBNAIL_MAX_CONCURRENCY`.
+
+**Thumbnail store (PUB-092).** Managed storage keeps every rendered thumbnail in R2 at
+`<image_folder>/_thumbs/<size>/<etag>.jpg`, so `_thumbs` cannot be used as a keep, remove or archive
+folder name. To pre-build a tenant's store (the `w256h256` grid and `w960h640` preview sizes) run the
+backfill with the same `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT_URL`, `R2_BUCKET_NAME`
+(and optional `R2_REGION`) as `tools/migrate_storage.py`:
+
+```bash
+uv run python -m publisher_v2.tools.backfill_thumbnails --prefix <image_folder> --dry-run  # report only
+uv run python -m publisher_v2.tools.backfill_thumbnails --prefix <image_folder>
+```
+
+It skips thumbnails already stored, renders at most `WEB_THUMBNAIL_MAX_CONCURRENCY` at once and prints a
+JSON summary (`built`, `skipped`, `failed`; `would_build` with `--dry-run`, which writes nothing).
+Stored thumbnails are not deleted when a photo is deleted or moved (a move reuses them, since the copy keeps
+its ETag); orphans are about 9 KB each.
 
 ### Removed
 

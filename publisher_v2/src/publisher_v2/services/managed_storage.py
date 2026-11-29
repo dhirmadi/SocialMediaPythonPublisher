@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import io
 import logging
 import os
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -45,6 +47,10 @@ _BOTO_MAX_POOL_CONNECTIONS = 32
 # PUB-091 #345: one render gate per event loop, shared by every ManagedStorage
 # instance (every tenant), so the cap bounds the process, not each tenant.
 _RENDER_GATE: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+# PUB-092: the ETag the calling task's last download_image GET returned. The per-key
+# ``_last_get_etags`` map is shared by every size of a photo, so two sizes rendering at
+# once could read each other's entry; the store key must name the bytes just downloaded.
+_DOWNLOAD_ETAG: contextvars.ContextVar[str | None] = contextvars.ContextVar("pv2_download_etag", default=None)
 
 # Map protocol ThumbnailSize values to (width, height) for Pillow resize
 _SIZE_MAP: dict[str, tuple[int, int]] = {
@@ -56,6 +62,23 @@ _SIZE_MAP: dict[str, tuple[int, int]] = {
 }
 
 _IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
+
+# PUB-092: an S3 ETag without quotes (multipart included). Only such a value names a
+# stored thumbnail, so nothing else can shape a store key.
+_FINGERPRINT_RE = re.compile(r"[0-9a-fA-F]{32}(-[0-9]+)?")
+# PUB-092: rendered thumbnails persist under <image_folder>/_thumbs/<size>/<etag>.jpg.
+_THUMB_STORE_DIR = "_thumbs"
+
+
+def is_fingerprint(value: str | None) -> bool:
+    """True when ``value`` is a valid fingerprint (PUB-092 Definitions)."""
+    return isinstance(value, str) and _FINGERPRINT_RE.fullmatch(value) is not None
+
+
+def _is_missing_key_error(exc: ClientError) -> bool:
+    """True for the 404 answers that only mean "no such object"."""
+    code = str((exc.response or {}).get("Error", {}).get("Code", ""))
+    return code in ("NoSuchKey", "404", "NotFound")
 
 
 def _is_transient_s3_error(exc: BaseException) -> bool:
@@ -296,7 +319,7 @@ class ManagedStorage:
         key = self._key(folder, filename)
         try:
 
-            def _download() -> bytes:
+            def _download() -> tuple[bytes, str]:
                 self._count_ops()  # PUB-045: one count per get_object call (boto's internal retries are NOT counted)
                 resp = self.client.get_object(Bucket=self._bucket, Key=key)
                 expected_length = resp.get("ContentLength")
@@ -310,13 +333,16 @@ class ManagedStorage:
                 # the thumbnail cache label an entry whose HEAD failed, instead of
                 # storing it unlabelled and re-downloading at every expiry for the
                 # rest of its life. No extra request.
-                self._last_get_etags[key] = (resp.get("ETag") or "").strip('"')
+                etag = (resp.get("ETag") or "").strip('"')
+                self._last_get_etags[key] = etag
                 self._last_get_etags.move_to_end(key)
                 while len(self._last_get_etags) > _LAST_GET_ETAG_MAX_KEYS:
                     self._last_get_etags.popitem(last=False)
-                return cast(bytes, body)
+                return cast(bytes, body), etag
 
-            return await asyncio.to_thread(_download)
+            body, etag = await asyncio.to_thread(_download)
+            _DOWNLOAD_ETAG.set(etag)
+            return body
         except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
             raise StorageError(f"Failed to download {filename}: {exc}") from exc
 
@@ -553,6 +579,8 @@ class ManagedStorage:
                     "key": obj["Key"],
                     "size": obj.get("Size", 0),
                     "last_modified": obj.get("LastModified"),
+                    # PUB-092 AC1: the fingerprint rides along at no extra request.
+                    "etag": (obj.get("ETag") or "").strip('"'),
                 }
                 for obj in resp.get("Contents", [])
             ]
@@ -690,16 +718,51 @@ class ManagedStorage:
         filename: str,
         size: ThumbnailSize = ThumbnailSize.W960H640,
         format: ThumbnailFormat = ThumbnailFormat.JPEG,
+        version: str | None = None,
     ) -> bytes:
-        """Generate thumbnail via Pillow with a tenant-safe, TTL-bounded cache (#86, #140)."""
+        """Generate thumbnail via Pillow with a tenant-safe, TTL-bounded cache (#86, #140).
+
+        See :meth:`get_thumbnail_with_etag` for ``version`` and the R2 store (PUB-092).
+        """
+        data, _etag = await self.get_thumbnail_with_etag(folder, filename, size=size, format=format, version=version)
+        return data
+
+    async def get_thumbnail_with_etag(
+        self,
+        folder: str,
+        filename: str,
+        size: ThumbnailSize = ThumbnailSize.W960H640,
+        format: ThumbnailFormat = ThumbnailFormat.JPEG,
+        version: str | None = None,
+    ) -> tuple[bytes, str]:
+        """Return the thumbnail bytes and the effective ETag they were rendered from (PUB-092).
+
+        Lookup order: the in-memory cache, then the R2 store at
+        ``<folder>/_thumbs/<size>/<etag>.jpg``, then a render from the original (which is
+        written to the store). With ``version`` (the photo's expected ETag) a memory entry
+        counts only when its ETag equals ``version``, and the store is read for ``version``
+        without a HEAD. Without it, a HEAD of the original supplies the ETag. The effective
+        ETag is ``""`` when it could not be determined.
+        """
         key = self._key(folder, filename)
         cache_key = (self.config.endpoint_url, self._bucket, key, str(size))
+        wanted = version if is_fingerprint(version) else None
 
         # #140: N concurrent misses on one key would each pay HEAD + GET + Pillow.
         # The first caller through does the work; the rest wait and then find the
         # entry in the cache.
         async with self._thumb_lock(cache_key):
-            return await self._get_thumbnail_locked(folder, filename, cache_key, size, format)
+            return await self._get_thumbnail_locked(folder, filename, cache_key, size, format, wanted)
+
+    def _thumb_store_key(self, folder: str, size: str, etag: str) -> str:
+        """The R2 store key of a thumbnail rendered from the original with ``etag`` (PUB-092)."""
+        return self._key(folder, f"{_THUMB_STORE_DIR}/{size}/{etag}.jpg")
+
+    async def has_stored_thumbnail(self, folder: str, size: str, etag: str) -> bool:
+        """True when the store holds the ``size`` thumbnail for ``etag`` (one HeadObject; PUB-092)."""
+        if not is_fingerprint(etag):
+            return False
+        return await self.exists(self._thumb_store_key(folder, str(size), etag))
 
     def _thumb_lock(self, cache_key: _ThumbKey) -> asyncio.Lock:
         """One lock per cache key, rebuilt if the running loop changed.
@@ -730,15 +793,25 @@ class ManagedStorage:
         cache_key: _ThumbKey,
         size: ThumbnailSize,
         format: ThumbnailFormat,
-    ) -> bytes:
+        version: str | None,
+    ) -> tuple[bytes, str]:
         now = time.time()
         entry = self._thumb_cache.get(cache_key)
-        if entry is not None:
+        if version is not None:
+            # PUB-092 AC8: a memory entry for another ETag is never served for
+            # ``version``, whatever its age; a matching one costs nothing.
+            if entry is not None and entry[2] == version:
+                self._thumb_cache.move_to_end(cache_key)
+                self._log_memory_hit(cache_key)
+                return entry[0], version
+            etag = version
+        elif entry is not None:
             data, stored_at, etag = entry
             if now - stored_at <= self._settings.thumbnail_cache_ttl_seconds:
                 # #140: a fresh entry costs nothing — no head_object, no download.
                 self._thumb_cache.move_to_end(cache_key)
-                return data
+                self._log_memory_hit(cache_key)
+                return data, etag
             current_etag = ""
             with contextlib.suppress(Exception):
                 meta = await self.get_file_metadata(folder, filename)
@@ -747,16 +820,107 @@ class ManagedStorage:
                 # Object unchanged: renew the entry instead of downloading again.
                 self._thumb_cache[cache_key] = (data, now, etag)
                 self._thumb_cache.move_to_end(cache_key)
-                return data
+                self._log_memory_hit(cache_key)
+                return data, etag
             self._evict_thumb(cache_key)
             # The HEAD above already produced the new ETag — don't pay for it twice.
-            return await self._regenerate_thumbnail(folder, filename, cache_key, size, format, now, current_etag)
+            etag = current_etag
+        else:
+            etag = ""
+            with contextlib.suppress(Exception):
+                meta = await self.get_file_metadata(folder, filename)
+                etag = meta.revision or ""
 
-        etag = ""
-        with contextlib.suppress(Exception):
-            meta = await self.get_file_metadata(folder, filename)
-            etag = meta.revision or ""
-        return await self._regenerate_thumbnail(folder, filename, cache_key, size, format, now, etag)
+        if format == ThumbnailFormat.JPEG:
+            stored = await self._read_stored_thumbnail(folder, cache_key, etag, now)
+            if stored is not None:
+                return stored, etag
+        # With a version, the label comes from the download, never from ``version`` (AC7).
+        return await self._regenerate_thumbnail(
+            folder, filename, cache_key, size, format, now, "" if version is not None else etag
+        )
+
+    def _log_memory_hit(self, cache_key: _ThumbKey) -> None:
+        log_json(logger, logging.DEBUG, "thumbnail_memory_hit", key=cache_key[2], size=cache_key[3])
+
+    async def _read_stored_thumbnail(self, folder: str, cache_key: _ThumbKey, etag: str, now: float) -> bytes | None:
+        """Read the stored thumbnail for ``etag`` (PUB-092); None on a miss or any store error.
+
+        A miss is silent. Any other error is logged once and the caller renders as before.
+        The result enters the memory cache only if no write hit the key meanwhile (#140).
+        """
+        if not is_fingerprint(etag):
+            return None
+        generation = self._thumb_generation.get(cache_key[2], 0)
+        try:
+            data = await self._get_stored_object(self._thumb_store_key(folder, cache_key[3], etag))
+        except Exception as exc:
+            self._log_store_error(cache_key, "read", exc)
+            return None
+        if data is None:
+            return None
+        log_json(logger, logging.INFO, "thumbnail_store_hit", key=cache_key[2], size=cache_key[3])
+        if self._thumb_generation.get(cache_key[2], 0) == generation:
+            self._store_thumb(cache_key, data, now, etag)
+        return data
+
+    async def _write_stored_thumbnail(self, folder: str, cache_key: _ThumbKey, etag: str, data: bytes) -> None:
+        """Persist a render under the ETag of the original it came from (PUB-092); never raises."""
+        try:
+            await self._put_stored_object(self._thumb_store_key(folder, cache_key[3], etag), data)
+        except Exception as exc:
+            self._log_store_error(cache_key, "write", exc)
+            return
+        log_json(logger, logging.INFO, "thumbnail_store_write", key=cache_key[2], size=cache_key[3], bytes=len(data))
+
+    @staticmethod
+    def _log_store_error(cache_key: _ThumbKey, op: str, exc: BaseException) -> None:
+        cause = exc.__cause__ if isinstance(exc, StorageError) and exc.__cause__ is not None else exc
+        code = ""
+        if isinstance(cause, ClientError):
+            code = str((cause.response or {}).get("Error", {}).get("Code", ""))
+        log_json(
+            logger,
+            logging.WARNING,
+            "thumbnail_store_error",
+            key=cache_key[2],
+            size=cache_key[3],
+            op=op,
+            error=type(cause).__name__,
+            code=code or None,
+        )
+
+    @_managed_retry
+    async def _get_stored_object(self, key: str) -> bytes | None:
+        """GET one store object; None when it is absent (a miss is not retried)."""
+
+        def _get() -> bytes | None:
+            self._count_ops()
+            try:
+                resp = self.client.get_object(Bucket=self._bucket, Key=key)
+            except ClientError as exc:
+                if _is_missing_key_error(exc):
+                    return None
+                raise
+            return cast(bytes, resp["Body"].read())
+
+        try:
+            return await asyncio.to_thread(_get)
+        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
+            raise StorageError(f"Failed to read stored thumbnail: {exc}") from exc
+
+    @_managed_retry
+    async def _put_stored_object(self, key: str, data: bytes) -> None:
+        """PUT one store object as ``image/jpeg``."""
+
+        def _put() -> None:
+            self._count_ops()
+            self.client.put_object(Bucket=self._bucket, Key=key, Body=data, ContentType="image/jpeg")
+
+        try:
+            await asyncio.to_thread(_put)
+        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
+            raise StorageError(f"Failed to write stored thumbnail: {exc}") from exc
 
     async def _regenerate_thumbnail(
         self,
@@ -767,8 +931,13 @@ class ManagedStorage:
         format: ThumbnailFormat,
         now: float,
         etag: str,
-    ) -> bytes:
-        """Download and render one thumbnail, caching it unless the object changed meanwhile."""
+    ) -> tuple[bytes, str]:
+        """Download and render one thumbnail, caching it unless the object changed meanwhile.
+
+        Returns the bytes and the effective ETag. The render is written to the R2 store
+        under the ETag the GET of the original returned (PUB-092 AC6/AC7), inside the
+        render gate so PUB-091's cap still bounds memory.
+        """
         generation = self._thumb_generation.get(cache_key[2], 0)
         # PUB-091 #345: each render holds a full original in memory, and the admin
         # grid asks for ~40 distinct keys at once, so cap renders process-wide.
@@ -777,15 +946,25 @@ class ManagedStorage:
         queued_at = time.monotonic()
         async with _render_gate(self._settings.thumbnail_max_concurrency):
             started_at = time.monotonic()
-            image_bytes = await self.download_image(folder, filename)
+            token = _DOWNLOAD_ETAG.set(None)
+            try:
+                image_bytes = await self.download_image(folder, filename)
+                from_get = _DOWNLOAD_ETAG.get()
+            finally:
+                _DOWNLOAD_ETAG.reset(token)
             # #140: a HEAD that failed leaves etag empty, and an entry stored without
             # one can never be revalidated. The GET above already carried the ETag,
-            # so take it from there rather than buying a second HEAD.
-            recorded = self._last_get_etags.pop(cache_key[2], "")
-            etag = etag or recorded
+            # so take it from there rather than buying a second HEAD. PUB-092: the
+            # GET's ETag names these bytes, so it wins over the earlier HEAD.
+            popped = self._last_get_etags.pop(cache_key[2], "")
+            recorded = from_get if from_get is not None else popped
+            etag = recorded or etag
             thumb_bytes = await asyncio.to_thread(_generate_thumbnail, image_bytes, str(size), str(format))
             del image_bytes
-        finished_at = time.monotonic()
+            finished_at = time.monotonic()
+            # PUB-092: content-addressed, so no generation guard is needed for the store.
+            if format == ThumbnailFormat.JPEG and is_fingerprint(recorded):
+                await self._write_stored_thumbnail(folder, cache_key, recorded, thumb_bytes)
         log_json(
             logger,
             logging.INFO,
@@ -800,7 +979,7 @@ class ManagedStorage:
         # this caller and nowhere else.
         if self._thumb_generation.get(cache_key[2], 0) == generation:
             self._store_thumb(cache_key, thumb_bytes, now, etag)
-        return thumb_bytes
+        return thumb_bytes, etag
 
     def invalidate_thumbnail(self, *keys: str) -> None:
         """Drop every cached thumbnail for these object keys (#140).
@@ -836,6 +1015,9 @@ class ManagedStorage:
         budget = self._settings.thumbnail_cache_max_bytes
         if len(data) > budget:
             return
+        # Replacing an entry (PUB-092: a version miss leaves the old one in place)
+        # must not count its bytes twice.
+        self._evict_thumb(cache_key)
         while self._thumb_cache and self._thumb_cache_bytes + len(data) > budget:
             oldest_key = next(iter(self._thumb_cache))
             self._evict_thumb(oldest_key)

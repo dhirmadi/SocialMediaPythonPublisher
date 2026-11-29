@@ -153,6 +153,8 @@ class TestWebServiceWiring:
         svc.storage.download_sidecar_if_exists = AsyncMock(return_value=None)
         # #91 (SEC-11): analyze validates against the image listing.
         svc.storage.list_images = AsyncMock(return_value=["img.jpg"])
+        # PUB-092: managed storage fills the listing and its ETag map from one call.
+        svc.storage.list_images_with_hashes = AsyncMock(return_value=[("img.jpg", "")])
         svc.storage.download_image = AsyncMock(return_value=b"image-bytes")
 
         # Disable analyze feature path so we exit early but still hit the flush.

@@ -477,12 +477,14 @@ class DropboxStorage:
         filename: str,
         size: ThumbnailSize | DbxThumbnailSize = ThumbnailSize.W960H640,
         format: ThumbnailFormat | DbxThumbnailFormat = ThumbnailFormat.JPEG,
+        version: str | None = None,
     ) -> bytes:
         """Return a thumbnail of the specified image using Dropbox's thumbnail API.
 
         Accepts protocol-level ThumbnailSize/ThumbnailFormat enums and maps
         them to Dropbox SDK enums internally. Also accepts Dropbox SDK enums
-        directly for backward compatibility.
+        directly for backward compatibility. ``version`` is accepted for the
+        protocol (PUB-092) and ignored: Dropbox renders thumbnails server-side.
         """
         if isinstance(size, DbxThumbnailSize):
             dbx_size = size

@@ -31,6 +31,10 @@
 | AC17 | `publisher_v2/tests/test_r2_thumbnail_store.py` | `test_thumbnail_source_is_logged_once` |
 | AC18 | `publisher_v2/tests/test_runtime_settings_injection.py` | `test_thumbnail_max_concurrency_defaults_to_6` |
 | AC18 | `publisher_v2/tests/test_runtime_settings_injection.py` | `test_thumbnail_max_concurrency_invalid_falls_back_to_6` |
+| AC5/AC8 (review fix) | `publisher_v2/tests/test_r2_thumbnail_store.py` | `test_replacing_memory_entry_keeps_byte_budget_exact` |
+| AC7 (review fix) | `publisher_v2/tests/test_r2_thumbnail_store.py` | `test_render_labels_memory_and_store_with_downloaded_etag_not_head` |
+| AC16 (review fix) | `publisher_v2/tests/test_backfill_thumbnails.py` | `test_backfill_counts_failed_when_store_write_does_not_land` |
+| AC10 (security fix) | `publisher_v2/tests/test_web_thumbnail_endpoint.py` | `test_curation_invalidates_listing_so_moved_photo_is_untrusted` |
 | AC19 | manual, production | — |
 | AC20 | PR body | — |
 
@@ -49,6 +53,14 @@ PUB-091 tests; record the rename in the summary doc.
   `storage.list_images_with_hashes`. Existing test mocks of `storage.list_images` will need the new method
   mocked too; update them, do not weaken their assertions.
 - `/api/library/objects` objects gain `etag: str`.
+
+**Lead decisions (2026-11-29), binding for tests and code:**
+- `ManagedStorage.get_thumbnail_with_etag(folder, filename, size=ThumbnailSize.W960H640, format=ThumbnailFormat.JPEG, version: str | None = None) -> tuple[bytes, str]` returns the bytes and the effective ETag. `ManagedStorage.get_thumbnail(..., version=None) -> bytes` returns `get_thumbnail_with_etag(...)[0]`.
+- `ObjectStorageProtocol.get_thumbnail` gains `version: str | None = None`; `DropboxStorage.get_thumbnail` accepts and ignores it.
+- `WebImageService.get_thumbnail_with_etag(filename: str, size: str = "w960h640", version: str | None = None) -> tuple[bytes, str]` (managed: delegates to storage; Dropbox: `(bytes, "")`). The existing `WebImageService.get_thumbnail(filename, size)` keeps working.
+- `WebImageService.trusted_thumbnail_version(filename: str, v: str | None) -> str | None` is async (it may refresh the cached listing).
+- Store key helper: `ManagedStorage._thumb_store_key(folder: str, size: str, etag: str) -> str` returning `f"{folder}/_thumbs/{size}/{etag}.jpg"` (folder stripped of slashes). Public `ManagedStorage.has_stored_thumbnail(folder, size, etag) -> bool` for the CLI (layering rule).
+- Backfill CLI: `publisher_v2.tools.backfill_thumbnails` with `async def backfill(storage: ManagedStorage, prefix: str, *, dry_run: bool = False) -> dict[str, int]` (keys `built`, `skipped`, `failed`, and `would_build` when `dry_run`) and `main(argv: list[str] | None = None) -> int`. Credentials from `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT_URL`, `R2_BUCKET_NAME`, optional `R2_REGION` (same as `tools/migrate_storage.py`).
 
 ### Mock boundaries
 
