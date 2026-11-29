@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Copy to ~/Library/LaunchAgents/ and replace YOUR_USER with your macOS user name.
+  Runs the sync when the outbox changes, plus every 2 minutes: the script skips files
+  younger than 1 minute (still being written), so the timer picks those up.
+  No secrets here: rclone reads its keys from ~/.config/rclone/rclone.conf.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.publisher.r2-outbox-sync</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/YOUR_USER/bin/r2-outbox-sync.sh</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/Users/YOUR_USER/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+  </dict>
+
+  <key>WatchPaths</key>
+  <array>
+    <string>/Users/YOUR_USER/Pictures/r2-outbox</string>
+  </array>
+
+  <key>StartInterval</key>
+  <integer>120</integer>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+
+  <key>StandardOutPath</key>
+  <string>/Users/YOUR_USER/Library/Logs/r2-outbox-sync.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/YOUR_USER/Library/Logs/r2-outbox-sync.log</string>
+</dict>
+</plist>
