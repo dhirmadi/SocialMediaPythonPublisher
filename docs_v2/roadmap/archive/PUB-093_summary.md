@@ -1,7 +1,8 @@
 # PUB-093 — Size the Web Worker Thread Pool for Storage I/O: Implementation Summary
 
-**Status:** Implementation Complete; deployed v47, AC14 A/B run 2026-11-29 (queueing confirmed)
+**Status:** Done (shipped in v47, 2026-11-29; AC14 A/B queueing confirmed)
 **Date:** 2026-11-29
+**Spec:** [PUB-093_io-thread-pool-sizing.md](PUB-093_io-thread-pool-sizing.md) · **Plan:** [PUB-093_plan.yaml](PUB-093_plan.yaml)
 
 ## Files Changed
 - `publisher_v2/src/publisher_v2/web/io_executor.py` (new) — `install_io_executor(loop, n)`: shuts down
@@ -57,6 +58,8 @@ Also green with `-p no:randomly`. The 25 new or changed tests passed 5 further r
 - `security-auditor`: PASS WITH NITS — no secrets or bodies logged, setting bounded to 64, CLI/preview
   untouched, shutdown order safe under uvicorn's `asyncio.Runner`. Nits: `loop._default_executor` reads
   `None` under uvloop (not installed today); the replaced warning may be louder than needed.
+
+All 16 handoff test names existed exactly once (checked by script before the handoff was deleted on archive).
 
 ## Linked Issues
 - None. No issue is closed by this item (AC15).
