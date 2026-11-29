@@ -358,14 +358,15 @@ _TRAILING_CLOSERS = "\"'\u201d\u2019\u00bb)"
 
 
 def ends_with_question(caption: str) -> bool:
-    """PUB-094: True when the caption's last character is ``?``.
+    """PUB-094: True when the caption ends with ``?`` (or ``?!``).
 
     Emoji and hashtags are removed first (``strip_emoji_and_hashtags``), then
-    trailing whitespace, then trailing closing quotes and brackets. The prompt
+    trailing whitespace, then trailing closing quotes and brackets. A ``!`` right
+    after a ``?`` is still a question, so ``?!`` and ``!?`` both count. The prompt
     builder's closing line uses this same test, so metric and prompt agree.
     """
     text = strip_emoji_and_hashtags(caption).rstrip().rstrip(_TRAILING_CLOSERS)
-    return text.endswith("?")
+    return text.endswith(("?", "?!"))
 
 
 def closing_question_share(captions: list[str]) -> float:

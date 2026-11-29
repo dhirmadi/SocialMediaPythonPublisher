@@ -340,7 +340,7 @@ def test_caption_metrics_emoji_count_pins_current_class(text: str, share: float)
 def test_closing_question_share_counts_trailing_questions() -> None:
     """PUB-094 AC1. A caption ends with a question when, after emoji and hashtags are removed,
     trailing whitespace is stripped and trailing closing quotes/brackets are stripped, its
-    last character is ``?``. Empty strings never count.
+    text ends with ``?`` or ``?!``. Empty strings never count.
 
     Imported here, not at module top, so a missing helper fails only this test.
     """
@@ -365,5 +365,10 @@ def test_closing_question_share_counts_trailing_questions() -> None:
     for closer in ('"', "'", "”", "’", "»", ")"):
         assert ends_with_question(f"Ready?{closer}") is True, closer
     assert ends_with_question("Ready?   \n") is True
+    # Interrobang-style endings count both ways round; trailing "!" after "?" is not a statement.
+    assert ends_with_question("Ready?!") is True
+    assert ends_with_question("Ready!?") is True
+    assert ends_with_question("Ready?!\u201d") is True
+    assert ends_with_question("Ready!") is False
     # An empty string inside the list counts as not ending with a question.
     assert closing_question_share(["Ready?", ""]) == pytest.approx(0.5)
