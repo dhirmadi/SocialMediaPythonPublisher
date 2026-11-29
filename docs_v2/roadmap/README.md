@@ -112,6 +112,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-090 | Testing | [Fix the Auto-Hide Race in the Enqueue e2e Test](PUB-090_e2e-auto-hide-race.md) | P1 | XS | — | In Progress |
 | PUB-091 | Ops | [Bound Thumbnail Rendering Memory](archive/PUB-091_bounded-thumbnail-rendering.md) | P1 | S | — | Done |
 | PUB-092 | Ops | [Store Thumbnails in R2 by Photo Fingerprint](archive/PUB-092_r2-thumbnail-store.md) | P1 | L | PUB-091 | Done |
+| PUB-093 | Ops | [Size the Web Worker Thread Pool for Storage I/O](PUB-093_io-thread-pool-sizing.md) | P2 | S | PUB-092 | Proposal |
 | **New Platforms** ||||||
 | PUB-027 | Publishing | [Bluesky Publisher](PUB-027_bluesky-publisher.md) | P1 | S | PUB-059 | Not Started |
 | PUB-030 | Publishing | [Mastodon / Fediverse Publisher](PUB-030_mastodon-fediverse-publisher.md) | P1 | S | PUB-059 | Not Started |
