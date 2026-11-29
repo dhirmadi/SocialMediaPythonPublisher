@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - PUB-093: Web Worker Thread Pool Sized for Storage I/O
+- **Thread pool:** the web app's default `asyncio.to_thread` pool is now a `pv2-io` pool of `WEB_IO_THREADS` threads (default 32, range 4–64; was Python's default of 12 on the Eco dyno), installed at startup and logged as `io_executor_installed`
+- **Boto pool:** managed storage's S3 connection pool is `max(32, WEB_IO_THREADS)`, so threads never wait on a connection
+- **Observability:** `thumbnail_store_hit` logs `thread_wait_ms` and `store_get_ms` for the successful attempt
+- **Measured in production (v47, ABBA A/B):** grid thumbnail median 289 ms (was 476 ms at 12 threads), p90 656 ms (was 1063 ms), thread wait 114 ms (was 320 ms), peak memory 136 MB
+
 ### Changed - PUB-092: Thumbnails Stored in R2 by Photo Fingerprint
 - **Thumbnail store:** managed-storage thumbnails are saved at `<image_folder>/_thumbs/<size>/<etag>.jpg`; a later request costs one small GET instead of downloading and re-rendering the original, and survives restarts
 - **Browser caching:** grid and preview thumbnail URLs carry a verified `?v=<etag>`; such responses are `private, max-age=31536000, immutable` with an `ETag`, and a matching `If-None-Match` gets a 304 after the permission check. Unversioned requests and Dropbox keep today's behaviour

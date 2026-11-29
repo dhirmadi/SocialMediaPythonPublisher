@@ -6,8 +6,11 @@
 | **Category** | Ops |
 | **Priority** | P2 |
 | **Effort** | S |
-| **Status** | Not Started |
+| **Status** | Done |
+| **Shipped date** | 2026-11-29 |
 | **Dependencies** | PUB-092 (shipped in v46) |
+
+**Verified:** PR [#351](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/351), merge commit `cb8d061`, deployed as v47; 2140 passed / 2 skipped, coverage 94% overall; ruff check + ruff format --check clean; mypy clean. AC14 production A/B recorded in PR [#352](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/352) (merge commit `e442cb3`): queueing confirmed, default kept at 32; grid thumbnail median 476 → 289 ms, p90 1063 → 656 ms, thread wait 320 → 114 ms, peak memory 136 MB, no R14. The second ABBA pair ran the other way; see the summary.
 
 ## User Story
 
