@@ -185,8 +185,18 @@ Post‑Processing:
   non-empty**; an explicit value in config always wins.
 - Caption history reaches the prompt as **constraints, not examples**: the first six words of
   the **two most recent** captions ("openings to avoid"), after emoji and hashtags are stripped.
-  There is no closing-pattern line (PUB-051: "avoid: statement" pushed plain sentences toward
-  questions). Full historical captions are never quoted into a prompt.
+  There is no "closing patterns to avoid" line (PUB-051: "avoid: statement" pushed plain sentences
+  toward questions). Full historical captions are never quoted into a prompt.
+- **Closing line after three questions (PUB-094).** When a platform has `closing: any` and the
+  three most recent captions in its history all end with a question (after emoji and hashtags are
+  stripped, then trailing whitespace and closing quotes/brackets), its block gets one extra line,
+  right after the `Angle:` line (or just before `Recent openings to avoid:` when there is no angle):
+  "Recent captions all ended with a question. End this one with a plain statement." On the
+  multi-platform path, each `create_multi_caption_pair_from_analysis` call logs one
+  `caption_closing_nudge` INFO event listing the platforms that got it (no caption text). The
+  caption eval scores `closing_question_share` (`utils/caption_metrics.py`), the share of captions
+  ending with a question, as a "max" metric with a bar of 0.50. A tenant whose
+  `caption_history.window_size` is below 3 never gets the line.
 - Every platform block carries exactly one **content angle** (PUB-051, `utils/captions.CONTENT_ANGLES`:
   sensation, moment, detail, craft, atmosphere, direct_address) naming what the caption dwells on.
   The angle is stored with each history row (`pv2_caption_history.angle`, migration 004) and
