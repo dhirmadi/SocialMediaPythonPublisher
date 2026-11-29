@@ -43,6 +43,7 @@ from publisher_v2.web.auth import (
     revoke_admin_request,
 )
 from publisher_v2.web.dependencies import get_request_service, get_service
+from publisher_v2.web.io_executor import install_io_executor
 from publisher_v2.web.middleware import tenant_middleware
 from publisher_v2.web.middleware_csrf import CSRFMiddleware
 from publisher_v2.web.middleware_security import SecurityHeadersMiddleware
@@ -111,6 +112,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # #143: parse the runtime tunables once per process; request paths read
     # them from app.state instead of re-parsing the environment.
     app.state.runtime_settings = load_runtime_settings()
+    # PUB-093: size the loop's default thread pool before anything calls to_thread.
+    # No shutdown at lifespan exit: asyncio.run / Runner shut the default executor down,
+    # and the shutdown block below (ManagedStorage.aclose) still needs it.
+    install_io_executor(asyncio.get_running_loop(), app.state.runtime_settings.io_threads)
 
     # Auth0 is configured lazily on first auth route call.
     # Avoid forcing a full ApplicationConfig load here because orchestrator mode

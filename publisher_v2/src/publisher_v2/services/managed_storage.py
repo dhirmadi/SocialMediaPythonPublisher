@@ -16,6 +16,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from typing import Any, cast
 
 import boto3
@@ -40,9 +41,10 @@ _THUMB_GENERATION_MAX_KEYS = 4096
 # Same for the single-flight lock map and the recorded-ETag map.
 _THUMB_LOCK_MAX_KEYS = 4096
 _LAST_GET_ETAG_MAX_KEYS = 256
-# PUB-091 #345: the default thread pool runs up to min(32, cpu+4) boto calls at once.
-# A smaller urllib3 pool (boto's default is 10) discards and reopens connections
-# under load ("Connection pool is full").
+# PUB-091 #345 / PUB-093: the boto connection pool is never smaller than the configured
+# web thread pool (WEB_IO_THREADS), which runs that many boto calls at once. A smaller
+# urllib3 pool (boto's default is 10) discards and reopens connections under load
+# ("Connection pool is full"). 32 is the floor.
 _BOTO_MAX_POOL_CONNECTIONS = 32
 # PUB-091 #345: one render gate per event loop, shared by every ManagedStorage
 # instance (every tenant), so the cap bounds the process, not each tenant.
@@ -68,6 +70,15 @@ _IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
 _FINGERPRINT_RE = re.compile(r"[0-9a-fA-F]{32}(-[0-9]+)?")
 # PUB-092: rendered thumbnails persist under <image_folder>/_thumbs/<size>/<etag>.jpg.
 _THUMB_STORE_DIR = "_thumbs"
+
+
+@dataclass(frozen=True, slots=True)
+class _StoredRead:
+    """One store GET (PUB-093): the body, or None on a miss, and the attempt's timings in seconds."""
+
+    data: bytes | None
+    thread_wait_s: float
+    store_get_s: float
 
 
 def is_fingerprint(value: str | None) -> bool:
@@ -155,7 +166,7 @@ class ManagedStorage:
             read_timeout=60,
             # #93: tenacity is the single retry layer (mirrors #84/#88).
             retries={"max_attempts": 1, "mode": "standard"},
-            max_pool_connections=_BOTO_MAX_POOL_CONNECTIONS,
+            max_pool_connections=max(_BOTO_MAX_POOL_CONNECTIONS, self._settings.io_threads),
         )
         self.client: Any = boto3.client(
             "s3",
@@ -853,13 +864,22 @@ class ManagedStorage:
             return None
         generation = self._thumb_generation.get(cache_key[2], 0)
         try:
-            data = await self._get_stored_object(self._thumb_store_key(folder, cache_key[3], etag))
+            read = await self._get_stored_object(self._thumb_store_key(folder, cache_key[3], etag))
         except Exception as exc:
             self._log_store_error(cache_key, "read", exc)
             return None
-        if data is None:
+        if read.data is None:
             return None
-        log_json(logger, logging.INFO, "thumbnail_store_hit", key=cache_key[2], size=cache_key[3])
+        data = read.data
+        log_json(
+            logger,
+            logging.INFO,
+            "thumbnail_store_hit",
+            key=cache_key[2],
+            size=cache_key[3],
+            thread_wait_ms=int(read.thread_wait_s * 1000),
+            store_get_ms=int(read.store_get_s * 1000),
+        )
         if self._thumb_generation.get(cache_key[2], 0) == generation:
             self._store_thumb(cache_key, data, now, etag)
         return data
@@ -891,18 +911,25 @@ class ManagedStorage:
         )
 
     @_managed_retry
-    async def _get_stored_object(self, key: str) -> bytes | None:
-        """GET one store object; None when it is absent (a miss is not retried)."""
+    async def _get_stored_object(self, key: str) -> _StoredRead:
+        """GET one store object; ``data`` is None when it is absent (a miss is not retried).
 
-        def _get() -> bytes | None:
+        PUB-093: also times this attempt's wait for a pool thread and its GET plus body read.
+        A contextvar cannot carry them back: ``to_thread`` runs ``_get`` in a copied context.
+        """
+        queued_at = time.monotonic()
+
+        def _get() -> _StoredRead:
+            started_at = time.monotonic()
             self._count_ops()
             try:
                 resp = self.client.get_object(Bucket=self._bucket, Key=key)
             except ClientError as exc:
-                if _is_missing_key_error(exc):
-                    return None
-                raise
-            return cast(bytes, resp["Body"].read())
+                if not _is_missing_key_error(exc):
+                    raise
+                return _StoredRead(None, started_at - queued_at, time.monotonic() - started_at)
+            data = cast(bytes, resp["Body"].read())
+            return _StoredRead(data, started_at - queued_at, time.monotonic() - started_at)
 
         try:
             return await asyncio.to_thread(_get)

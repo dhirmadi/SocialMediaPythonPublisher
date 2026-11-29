@@ -11,6 +11,7 @@ This module tests:
 
 from __future__ import annotations
 
+import inspect
 import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -767,3 +768,12 @@ class TestSDCaptionPreviewPath:
 
         assert len(rendered) == 1, "setup: the sidecar preview was not rendered"
         assert rendered[0].get("model_version") == "vision-model-under-test", rendered[0]
+
+
+def test_cli_never_installs_io_executor() -> None:
+    """PUB-093 AC13: only the web lifespan sizes the thread pool; the CLI keeps Python's default."""
+    import publisher_v2.app as cli
+
+    source = inspect.getsource(cli)
+    assert "install_io_executor" not in source
+    assert "set_default_executor" not in source

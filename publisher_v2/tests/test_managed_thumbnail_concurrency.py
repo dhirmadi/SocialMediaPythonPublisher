@@ -106,7 +106,7 @@ def _offline_empty_store(storage: ManagedStorage) -> None:
     storage.client.put_object = lambda **_kwargs: {}
 
 
-def _storage(renders: _Renders, cap: int, bucket: str = "bucket-a") -> ManagedStorage:
+def _storage(renders: _Renders, cap: int, bucket: str = "bucket-a", io_threads: int = 12) -> ManagedStorage:
     cfg = ManagedStorageConfig(
         access_key_id="k",
         secret_access_key="s",
@@ -114,7 +114,7 @@ def _storage(renders: _Renders, cap: int, bucket: str = "bucket-a") -> ManagedSt
         bucket=bucket,
         region="auto",
     )
-    storage = ManagedStorage(cfg, settings=RuntimeSettings(thumbnail_max_concurrency=cap))
+    storage = ManagedStorage(cfg, settings=RuntimeSettings(thumbnail_max_concurrency=cap, io_threads=io_threads))
     _offline_empty_store(storage)
     image = _png()
 
@@ -251,6 +251,61 @@ async def test_cache_hit_logs_no_render(renders: _Renders, caplog: pytest.LogCap
     assert len(_render_logs(caplog)) == 1
 
 
-def test_boto_pool_matches_thread_pool_ceiling(renders: _Renders) -> None:
+@pytest.mark.parametrize(("io_threads", "pool"), [(12, 32), (64, 64)])
+def test_boto_pool_matches_thread_pool_ceiling(renders: _Renders, io_threads: int, pool: int) -> None:
+    """PUB-093 AC8: the boto connection pool is never smaller than the thread pool: ``max(32, N)``."""
+    storage = _storage(renders, cap=2, io_threads=io_threads)
+    assert storage.client.meta.config.max_pool_connections == pool
+
+
+# --- PUB-093 AC7: store reads in flight follow the installed thread pool -------------------------
+
+
+async def test_concurrent_store_reads_bounded_by_io_threads(renders: _Renders) -> None:
+    """PUB-093 AC7: with N threads, N store reads run in ``get_object`` at once, never N + 1.
+
+    Distinct keys (the per-key single-flight lock would serialise one key) and trusted versions,
+    so no HEAD runs and each read is exactly one blocking GET in the thread pool.
+    """
+    from publisher_v2.web.io_executor import install_io_executor
+
+    n = 4
+    install_io_executor(asyncio.get_running_loop(), n)
     storage = _storage(renders, cap=2)
-    assert storage.client.meta.config.max_pool_connections == 32
+
+    release = threading.Event()
+    lock = threading.Lock()
+    state = {"in_flight": 0, "peak": 0}
+
+    def _blocking_get(**_kwargs: object) -> dict[str, object]:
+        with lock:
+            state["in_flight"] += 1
+            state["peak"] = max(state["peak"], state["in_flight"])
+        try:
+            release.wait(timeout=5)
+        finally:
+            with lock:
+                state["in_flight"] -= 1
+        return {"Body": io.BytesIO(b"\xff\xd8stored"), "ETag": '"x"', "ContentLength": 8}
+
+    storage.client.get_object = _blocking_get
+    versions = [f"{i:032x}" for i in range(n + 2)]
+    tasks: list[asyncio.Task[bytes]] = []
+    try:
+        tasks = [
+            asyncio.create_task(storage.get_thumbnail("/Photos", f"img{i}.jpg", version=versions[i]))
+            for i in range(n + 2)
+        ]
+        for _ in range(1000):
+            if state["in_flight"] >= n:
+                break
+            await asyncio.sleep(0.002)
+        assert state["in_flight"] == n, f"expected {n} reads in get_object, saw {state['in_flight']}"
+        await asyncio.sleep(0.05)
+        assert state["in_flight"] == n, f"an N+1th read entered get_object: {state['in_flight']}"
+    finally:
+        release.set()
+    results = await asyncio.wait_for(asyncio.gather(*tasks), timeout=5)
+    assert len(results) == n + 2 and all(r == b"\xff\xd8stored" for r in results)
+    assert state["peak"] == n
+    assert renders.peak == 0, "a store hit must not render"

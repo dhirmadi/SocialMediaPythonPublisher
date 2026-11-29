@@ -6,7 +6,10 @@ Every remaining ad-hoc ``os.environ`` tunable moves behind
 
 from __future__ import annotations
 
+import logging
+
 import pytest
+from pydantic import ValidationError
 
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings
 from publisher_v2.core.exceptions import ConfigurationError
@@ -28,6 +31,8 @@ _ENV_KEYS = [
     "PUBLISH_CLAIM_TIMEOUT_SECONDS",
     # PUB-091 #345: process-wide thumbnail render cap.
     "WEB_THUMBNAIL_MAX_CONCURRENCY",
+    # PUB-093: web worker thread-pool size.
+    "WEB_IO_THREADS",
 ]
 
 
@@ -181,3 +186,39 @@ class TestDbAndClaimTimeouts:
         assert s.db_connect_timeout_seconds == 0.001
         assert s.db_command_timeout_seconds == 0.001
         assert s.publish_claim_timeout_seconds == 0.001
+
+
+# --- PUB-093 AC4: WEB_IO_THREADS sizes the web worker thread pool -------------------------------
+
+
+@pytest.mark.parametrize("raw", [None, ""], ids=["unset", "empty"])
+def test_io_threads_defaults_to_32_when_unset_or_empty(raw: str | None, monkeypatch: pytest.MonkeyPatch) -> None:
+    if raw is not None:
+        monkeypatch.setenv("WEB_IO_THREADS", raw)
+    assert RuntimeSettings().io_threads == 32
+    assert load_runtime_settings().io_threads == 32
+
+
+@pytest.mark.parametrize("raw", ["4", "12", "64"])
+def test_io_threads_accepts_values_in_range(raw: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WEB_IO_THREADS", raw)
+    assert load_runtime_settings().io_threads == int(raw)
+
+
+@pytest.mark.parametrize("raw", ["abc", "3", "65", "0", "-1"])
+def test_io_threads_falls_back_silently_when_invalid_or_out_of_range(
+    raw: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("WEB_IO_THREADS", raw)
+    caplog.set_level(logging.DEBUG)
+
+    settings = load_runtime_settings()
+
+    assert settings.io_threads == 32
+    assert caplog.records == [], "the fallback must be silent"
+
+
+@pytest.mark.parametrize("bad", [3, 65])
+def test_io_threads_rejects_out_of_range_direct_construction(bad: int) -> None:
+    with pytest.raises(ValidationError):
+        RuntimeSettings(io_threads=bad)

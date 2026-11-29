@@ -27,7 +27,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
-from pydantic import BaseModel, ConfigDict, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from publisher_v2.core.exceptions import ConfigurationError
 
@@ -104,6 +104,8 @@ class RuntimeSettings(BaseModel):
     # PUB-091 #345: process-wide cap on thumbnail renders (download + Pillow) in flight.
     # PUB-092: default 6, matching production (v45).
     thumbnail_max_concurrency: int = 6
+    # PUB-093: size of the web event loop's default thread pool (every ``to_thread`` call).
+    io_threads: int = Field(default=32, ge=4, le=64)
     trust_forwarded_for: bool = False
     secure_cookies: bool = True
     config_source: str = ""
@@ -184,6 +186,10 @@ def load_runtime_settings() -> RuntimeSettings:
     thumb_concurrency = _int_env("WEB_THUMBNAIL_MAX_CONCURRENCY", None)
     if thumb_concurrency is None or thumb_concurrency <= 0:
         thumb_concurrency = defaults.thumbnail_max_concurrency
+    # PUB-093: outside 4-64 (or not an integer) falls back silently to the default.
+    io_threads = _int_env("WEB_IO_THREADS", None)
+    if io_threads is None or not 4 <= io_threads <= 64:
+        io_threads = defaults.io_threads
 
     overrides: dict[str, float] = {}
     prefix, suffix = "PUBLISH_TIMEOUT_", "_SECONDS"
@@ -229,6 +235,7 @@ def load_runtime_settings() -> RuntimeSettings:
         thumbnail_cache_ttl_seconds=defaults.thumbnail_cache_ttl_seconds if thumb_ttl is None else thumb_ttl,
         thumbnail_cache_max_bytes=defaults.thumbnail_cache_max_bytes if thumb_max is None else thumb_max,
         thumbnail_max_concurrency=thumb_concurrency,
+        io_threads=io_threads,
         # WEB_TRUST_FORWARDED_FOR historically did not accept "on"; keep it that way.
         trust_forwarded_for=_bool_env("WEB_TRUST_FORWARDED_FOR", "", ("1", "true", "yes")),
         # set_admin_cookie read this through web/auth.py::_get_env, which stripped:
