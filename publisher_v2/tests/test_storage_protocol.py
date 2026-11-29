@@ -251,13 +251,28 @@ class TestManagedObjectOps:
     async def test_list_objects_page_shape_and_delimiter(self, managed) -> None:
         storage, client = managed
         client.list_objects_v2.return_value = {
-            "Contents": [{"Key": "t/root/a.jpg", "Size": 10, "LastModified": "2026-01-01"}],
+            "Contents": [
+                {
+                    "Key": "t/root/a.jpg",
+                    "Size": 10,
+                    "LastModified": "2026-01-01",
+                    "ETag": '"0123456789abcdef0123456789abcdef"',  # pragma: allowlist secret
+                }
+            ],
             "IsTruncated": True,
             "NextContinuationToken": "tok",
         }
         page = await storage.list_objects("t/root/", limit=50)
+        # PUB-092 AC1: each item carries the listing's ETag, quotes stripped, at no extra request.
         assert page == {
-            "items": [{"key": "t/root/a.jpg", "size": 10, "last_modified": "2026-01-01"}],
+            "items": [
+                {
+                    "key": "t/root/a.jpg",
+                    "size": 10,
+                    "last_modified": "2026-01-01",
+                    "etag": "0123456789abcdef0123456789abcdef",  # pragma: allowlist secret
+                }
+            ],
             "cursor": "tok",
             "is_truncated": True,
         }

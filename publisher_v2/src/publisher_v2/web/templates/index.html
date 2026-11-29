@@ -973,6 +973,8 @@
     let gridOrderValue = "asc";
     let gridQ = "";
     let gridImages = [];           // current page filenames (for rendering)
+    let gridEtags = {};            // PUB-092: filename -> listing ETag (managed storage only)
+    const FINGERPRINT_RE = /^[0-9a-fA-F]{32}(-[0-9]+)?$/;
     let gridTotal = 0;             // total in current window
     let gridTruncated = false;
     let browseImageList = null;    // Dropbox client-side cache
@@ -1652,6 +1654,10 @@
           }
           const data = await res.json();
           gridImages = (data.objects || []).map((o) => o.key);
+          gridEtags = {};
+          for (const o of data.objects || []) {
+            if (typeof o.etag === "string" && FINGERPRINT_RE.test(o.etag)) gridEtags[o.key] = o.etag;
+          }
           gridTotal = data.total_in_window || 0;
           gridTruncated = !!data.truncated;
           if (data.anchor_offset != null) {
@@ -1662,6 +1668,7 @@
           gridTotal = browseImageList.length;
           gridTruncated = false;
           gridImages = browseImageList.slice(gridOffset, gridOffset + gridPageSize);
+          gridEtags = {};
         }
         renderGrid();
       } catch (e) {
@@ -1710,7 +1717,8 @@
         const img = document.createElement("img");
         img.loading = "lazy";
         img.alt = fname;
-        img.src = `/api/images/${encodeURIComponent(fname)}/thumbnail?size=w256h256`;
+        const etag = Object.prototype.hasOwnProperty.call(gridEtags, fname) ? gridEtags[fname] : null;
+        img.src = `/api/images/${encodeURIComponent(fname)}/thumbnail?size=w256h256` + (etag ? `&v=${etag}` : "");
         img.addEventListener("load", () => img.classList.add("loaded"));
         item.appendChild(img);
 

@@ -92,14 +92,16 @@ class TestTunablesLiveInRuntimeSettings:
         monkeypatch.setenv("WEB_THUMBNAIL_MAX_CONCURRENCY", "5")
         assert load_runtime_settings().thumbnail_max_concurrency == 5
 
-    def test_thumbnail_max_concurrency_defaults_to_3(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_thumbnail_max_concurrency_defaults_to_6(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """PUB-092 AC18: the default matches production (v45); renamed from ..._defaults_to_3 (PUB-091)."""
         monkeypatch.delenv("WEB_THUMBNAIL_MAX_CONCURRENCY", raising=False)
-        assert load_runtime_settings().thumbnail_max_concurrency == 3
+        assert load_runtime_settings().thumbnail_max_concurrency == 6
 
     @pytest.mark.parametrize("raw", ["0", "-2", "abc", ""])
-    def test_thumbnail_max_concurrency_invalid_falls_back_to_3(self, monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+    def test_thumbnail_max_concurrency_invalid_falls_back_to_6(self, monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+        """PUB-092 AC18: renamed from ..._invalid_falls_back_to_3 (PUB-091)."""
         monkeypatch.setenv("WEB_THUMBNAIL_MAX_CONCURRENCY", raw)
-        assert load_runtime_settings().thumbnail_max_concurrency == 3
+        assert load_runtime_settings().thumbnail_max_concurrency == 6
 
     def test_proxy_and_cookie_settings(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("WEB_TRUST_FORWARDED_FOR", "true")

@@ -102,7 +102,8 @@ class RuntimeSettings(BaseModel):
     thumbnail_cache_ttl_seconds: float = 900.0
     thumbnail_cache_max_bytes: int = 50 * 1024 * 1024
     # PUB-091 #345: process-wide cap on thumbnail renders (download + Pillow) in flight.
-    thumbnail_max_concurrency: int = 3
+    # PUB-092: default 6, matching production (v45).
+    thumbnail_max_concurrency: int = 6
     trust_forwarded_for: bool = False
     secure_cookies: bool = True
     config_source: str = ""

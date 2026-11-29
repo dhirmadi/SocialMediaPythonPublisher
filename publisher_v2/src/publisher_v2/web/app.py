@@ -749,6 +749,24 @@ class ThumbnailSizeParam(StrEnum):
     w1024h768 = "w1024h768"
 
 
+# PUB-092 AC12: only bytes whose effective ETag equals a trusted ``v`` get these.
+_THUMBNAIL_IMMUTABLE_CACHE = "private, max-age=31536000, immutable"
+_THUMBNAIL_SHORT_CACHE = "private, max-age=3600"
+
+
+def _if_none_match_has(header: str | None, tag: str) -> bool:
+    """True when ``tag`` (quoted) is in an If-None-Match list, with or without ``W/`` (AC13)."""
+    if not header:
+        return False
+    for item in header.split(","):
+        candidate = item.strip()
+        if candidate.startswith("W/"):
+            candidate = candidate[2:]
+        if candidate == tag:
+            return True
+    return False
+
+
 @app.get(
     "/api/images/{filename}/thumbnail",
     responses={
@@ -762,6 +780,7 @@ async def api_get_thumbnail(
     request: Request,
     response: Response,
     size: ThumbnailSizeParam = ThumbnailSizeParam.w960h640,
+    v: str | None = None,
     service: WebImageService = Depends(get_request_service),
     telemetry: RequestTelemetry = Depends(get_request_telemetry),
 ) -> Response:
@@ -777,11 +796,31 @@ async def api_get_thumbnail(
     - w640h480: Tablet preview (640×480)
     - w960h640: Desktop preview (960×640, default)
     - w1024h768: High-quality preview (1024×768)
+
+    PUB-092: ``v`` is the photo's fingerprint. When the service trusts it and the served
+    bytes come from that version, the response is cacheable for a year and a matching
+    ``If-None-Match`` gets a 304 without reading the thumbnail.
     """
-    # Permissions checked by dependency
+    # Permissions checked by dependency (before any 304, AC13).
 
     try:
-        thumb_bytes = await service.get_thumbnail(filename, size=size.value)
+        trusted = await service.trusted_thumbnail_version(filename, v)
+        headers = {
+            # #87 (SEC-7): the route is permission-gated — a shared cache
+            # must never serve one viewer's thumbnail to another.
+            "Cache-Control": _THUMBNAIL_SHORT_CACHE,
+            "Vary": "Cookie",
+            "X-Correlation-ID": telemetry.correlation_id,
+        }
+        long_lived = {**headers, "Cache-Control": _THUMBNAIL_IMMUTABLE_CACHE}
+        if trusted is not None:
+            long_lived["ETag"] = f'"{trusted}-{size.value}"'
+            if _if_none_match_has(request.headers.get("if-none-match"), long_lived["ETag"]):
+                await endpoint_telemetry(
+                    "web_thumbnail", response, telemetry, filename=filename, size=size.value, not_modified=True
+                )
+                return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=long_lived)
+        thumb_bytes, effective_etag = await service.get_thumbnail_with_etag(filename, size=size.value, version=trusted)
         await endpoint_telemetry(
             "web_thumbnail",
             response,
@@ -793,13 +832,7 @@ async def api_get_thumbnail(
         return Response(
             content=thumb_bytes,
             media_type="image/jpeg",
-            headers={
-                # #87 (SEC-7): the route is permission-gated — a shared cache
-                # must never serve one viewer's thumbnail to another.
-                "Cache-Control": "private, max-age=3600",
-                "Vary": "Cookie",
-                "X-Correlation-ID": telemetry.correlation_id,
-            },
+            headers=long_lived if trusted is not None and effective_etag == trusted else headers,
         )
     except Exception as exc:
         from PIL import Image as _PILImage

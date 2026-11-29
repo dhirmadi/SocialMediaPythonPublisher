@@ -83,6 +83,29 @@ def renders(monkeypatch: pytest.MonkeyPatch) -> _Renders:
     return state
 
 
+def _offline_empty_store(storage: ManagedStorage) -> None:
+    """Keep the real boto client offline: the R2 thumbnail store (PUB-092) is empty and writes vanish.
+
+    Downloads and HEADs are stubbed below; since PUB-092 the thumbnail path also reads and writes
+    ``<folder>/_thumbs/...`` through the client, which would otherwise try the fake endpoint over
+    the network. The client object itself stays real (``test_boto_pool_matches_thread_pool_ceiling``).
+    """
+    from botocore.exceptions import ClientError
+
+    def _missing(code: str, operation: str):  # type: ignore[no-untyped-def]
+        def _raise(**_kwargs: object) -> None:
+            raise ClientError(
+                {"Error": {"Code": code, "Message": "Not Found"}, "ResponseMetadata": {"HTTPStatusCode": 404}},
+                operation,
+            )
+
+        return _raise
+
+    storage.client.get_object = _missing("NoSuchKey", "GetObject")
+    storage.client.head_object = _missing("404", "HeadObject")
+    storage.client.put_object = lambda **_kwargs: {}
+
+
 def _storage(renders: _Renders, cap: int, bucket: str = "bucket-a") -> ManagedStorage:
     cfg = ManagedStorageConfig(
         access_key_id="k",
@@ -92,6 +115,7 @@ def _storage(renders: _Renders, cap: int, bucket: str = "bucket-a") -> ManagedSt
         region="auto",
     )
     storage = ManagedStorage(cfg, settings=RuntimeSettings(thumbnail_max_concurrency=cap))
+    _offline_empty_store(storage)
     image = _png()
 
     async def download(folder: str, filename: str) -> bytes:

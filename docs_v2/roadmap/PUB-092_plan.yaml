@@ -1,0 +1,67 @@
+version: 1
+roadmap_id: PUB-092
+summary: >-
+  Persist rendered managed-storage thumbnails in R2 at <image_folder>/_thumbs/<size>/<etag>.jpg,
+  carry a verified ?v=<etag> on thumbnail URLs, and send long-lived cache headers / 304 only when the
+  served bytes match a trusted version. Plus a backfill CLI, a reserved folder name and default
+  render concurrency 6.
+repo_constraints:
+  allowed:
+    - publisher_v2/src/publisher_v2/services/managed_storage.py
+    - publisher_v2/src/publisher_v2/services/storage_protocol.py
+    - publisher_v2/src/publisher_v2/services/storage.py
+    - publisher_v2/src/publisher_v2/web/service.py
+    - publisher_v2/src/publisher_v2/web/app.py
+    - publisher_v2/src/publisher_v2/web/routers/library.py
+    - publisher_v2/src/publisher_v2/web/templates/index.html
+    - publisher_v2/src/publisher_v2/config/schema.py
+    - publisher_v2/src/publisher_v2/config/runtime_settings.py
+    - publisher_v2/src/publisher_v2/tools/backfill_thumbnails.py
+    - publisher_v2/tests/**
+    - docs_v2/05_Configuration/CONFIGURATION.md
+    - docs_v2/roadmap/PUB-092_*
+  excluded:
+    - code_v1/**
+    - docs_v1/**
+    - publisher_v2/src/publisher_v2/web/auth.py
+acceptance_criteria: [AC1, AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14, AC15, AC16, AC17, AC18, AC19, AC20]
+tasks:
+  - id: T1
+    title: Test doubles emit real fingerprints
+    files: [publisher_v2/tests/web/conftest.py]
+    acs: [AC1, AC2, AC3, AC12, AC13]
+  - id: T2
+    title: Storage store path (version, effective ETag, store read/write, NoSuchKey miss, logs)
+    files: [publisher_v2/src/publisher_v2/services/managed_storage.py, publisher_v2/src/publisher_v2/services/storage_protocol.py, publisher_v2/src/publisher_v2/services/storage.py]
+    acs: [AC5, AC6, AC7, AC8, AC9, AC11, AC15, AC17]
+  - id: T3
+    title: Listing etag + service ETag map + trust decision + versioned thumbnail_url
+    files: [publisher_v2/src/publisher_v2/web/routers/library.py, publisher_v2/src/publisher_v2/web/service.py]
+    acs: [AC1, AC3, AC4, AC10]
+  - id: T4
+    title: Endpoint v param, cache headers, 304
+    files: [publisher_v2/src/publisher_v2/web/app.py]
+    acs: [AC12, AC13]
+  - id: T5
+    title: Grid filename->etag map and versioned img.src
+    files: [publisher_v2/src/publisher_v2/web/templates/index.html]
+    acs: [AC2]
+  - id: T6
+    title: Reserved _thumbs folder names; default concurrency 6
+    files: [publisher_v2/src/publisher_v2/config/schema.py, publisher_v2/src/publisher_v2/config/runtime_settings.py, docs_v2/05_Configuration/CONFIGURATION.md]
+    acs: [AC14, AC18]
+  - id: T7
+    title: Backfill CLI
+    files: [publisher_v2/src/publisher_v2/tools/backfill_thumbnails.py]
+    acs: [AC16]
+quality_gates:
+  coverage_affected_min: 80
+  coverage_overall_min: 85
+  safety:
+    - verify_view_permissions runs before any 304
+    - Cache-Control private and Vary Cookie on every thumbnail response
+    - long-lived headers only when effective ETag equals trusted v
+    - store key always the downloaded ETag
+    - backfill --dry-run makes zero writes
+    - Dropbox thumbnail_url and headers unchanged
+    - security-auditor run on web/cache-header changes

@@ -449,6 +449,10 @@ class _StubService:
         self.get_random_image = AsyncMock(return_value=image)
         self.get_image_details = AsyncMock(return_value=image)
         self.get_thumbnail = AsyncMock(return_value=b"\xff\xd8thumb")
+        # PUB-092: the thumbnail endpoint consults the trust decision and reads bytes plus the
+        # effective ETag (Lead decision). Nothing is trusted here, so today's path is taken.
+        self.get_thumbnail_with_etag = AsyncMock(return_value=(b"\xff\xd8thumb", ""))
+        self.trusted_thumbnail_version = AsyncMock(return_value=None)
         self.analyze_and_caption = AsyncMock(
             return_value=AnalysisResponse(
                 filename="img.jpg", description="d", mood="m", tags=["t"], nsfw=False, caption="c"

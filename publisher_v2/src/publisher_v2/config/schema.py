@@ -37,6 +37,14 @@ class StoragePathConfig(BaseModel):
     folder_keep: str | None = Field(default="keep", description="Keep subfolder")
     folder_remove: str | None = Field(default="reject", description="Remove subfolder")
 
+    @field_validator("archive_folder", "folder_keep", "folder_remove")
+    @classmethod
+    def reject_thumbnail_store_name(cls, v: str | None) -> str | None:
+        """Reject ``_thumbs`` (any case) as a folder name: it holds the R2 thumbnail store (PUB-092)."""
+        if v is not None and v.strip("/").rsplit("/", 1)[-1].lower() == "_thumbs":
+            raise ValueError("'_thumbs' is reserved for the thumbnail store and cannot be a curation folder")
+        return v
+
 
 class ManagedStorageConfig(BaseModel):
     """S3-compatible managed storage configuration (Cloudflare R2, AWS S3, MinIO)."""

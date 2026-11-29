@@ -16,6 +16,7 @@ import email
 import hashlib
 import io
 import json
+from collections import Counter
 from collections.abc import AsyncIterator, Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack
 from email.header import decode_header, make_header
@@ -353,13 +354,24 @@ def _s3_error(code: str, operation: str) -> ClientError:
     return ClientError({"Error": {"Code": code, "Message": "Not Found"}}, operation)
 
 
+def _md5_etag(body: bytes) -> str:
+    """The quoted ETag S3 returns for a single-part upload: the MD5 hex of the bytes."""
+    return f'"{hashlib.md5(body, usedforsecurity=False).hexdigest()}"'
+
+
 class FakeS3:
     """The boto3 S3 client, in memory, answering per key.
 
     ``head_object``/``get_object`` answer from the objects this fake holds (seeded with
     ``add``, written with ``put_object``/``copy_object``, removed with ``delete_object``);
     anything else is a 404 (PUB-048 AC9/AC11). Listings honour ``Prefix`` and ``Delimiter``
-    as S3 does. ``puts``, ``copied`` and ``deleted`` record what the app asked for.
+    as S3 does. ``puts``, ``copied`` and ``deleted`` record what the app asked for;
+    ``calls`` counts every boto3 operation by name.
+
+    PUB-092: every object carries the ETag S3 gives a single-part upload, the quoted MD5 hex
+    of its bytes, returned consistently by ``put_object``, ``head_object``, ``get_object``
+    and the listings (a copy keeps its source's ETag). The constant ``'"e"'`` used before
+    is not a valid fingerprint, so it could never drive the thumbnail store.
     """
 
     # Above this, a body is kept by size only: keeping a copy would add to the
@@ -371,12 +383,30 @@ class FakeS3:
         self.puts: list[dict[str, Any]] = []
         self.copied: list[tuple[str, str]] = []
         self.deleted: list[str] = []
+        self.calls: Counter[str] = Counter()
+        # Key -> quoted ETag. Kept beside ``objects`` so a body stored by size only still
+        # has the ETag of the bytes that were actually uploaded.
+        self._etags: dict[str, str] = {}
 
     # -- seeding and inspection --
 
-    def add(self, key: str, body: bytes = b"0123456789") -> None:
-        """Place an object as if another writer had put it (not recorded in ``puts``)."""
+    def add(self, key: str, body: bytes = b"0123456789", etag: str | None = None) -> None:
+        """Place an object as if another writer had put it (not recorded in ``puts``).
+
+        ``etag`` (quoted, as S3 sends it) overrides the MD5 default, e.g. a multipart ETag.
+        """
         self.objects[key] = (body, len(body))
+        self._etags[key] = etag if etag is not None else _md5_etag(body)
+
+    def etag(self, key: str) -> str:
+        """The object's ETag without quotes (what the app strips it to)."""
+        return self._etag(key).strip('"')
+
+    def _etag(self, key: str) -> str:
+        etag = self._etags.get(key)
+        if etag is None:  # a test assigned ``objects[key]`` directly
+            etag = _md5_etag(self.objects[key][0])
+        return etag
 
     def body(self, index: int = 0) -> bytes:
         """The bytes of put number ``index`` (empty for a body kept by size only)."""
@@ -388,7 +418,9 @@ class FakeS3:
         # Consume a file-like Body inside the call, the way botocore does: the caller
         # is entitled to close it on return, and a fake that read it afterwards would
         # fail against correct code.
+        self.calls["put_object"] += 1
         body = kwargs["Body"]
+        digest = hashlib.md5(usedforsecurity=False)
         if hasattr(body, "read"):
             body.seek(0)
             # 64 KiB at a time, keeping the copy only while it stays under the threshold:
@@ -398,6 +430,7 @@ class FakeS3:
             size = 0
             while chunk := body.read(64 * 1024):
                 size += len(chunk)
+                digest.update(chunk)
                 if kept is not None:
                     if size <= self._KEEP_BODY_UNDER:
                         kept.extend(chunk)
@@ -407,34 +440,42 @@ class FakeS3:
         else:
             data = bytes(body)
             size = len(data)
+            digest.update(data)
             if size > self._KEEP_BODY_UNDER:
                 data = b""
         self.puts.append({**kwargs, "Body": data, "Size": size})
+        etag = f'"{digest.hexdigest()}"'
         self.objects[kwargs["Key"]] = (data, size)
-        return {}
+        self._etags[kwargs["Key"]] = etag
+        return {"ETag": etag}
 
     def head_object(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls["head_object"] += 1
         key = kwargs["Key"]
         if key not in self.objects:
             raise _s3_error("404", "HeadObject")
-        return {"ContentLength": self.objects[key][1], "ETag": '"e"', "LastModified": None}
+        return {"ContentLength": self.objects[key][1], "ETag": self._etag(key), "LastModified": None}
 
     def get_object(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls["get_object"] += 1
         key = kwargs["Key"]
         if key not in self.objects:
             raise _s3_error("NoSuchKey", "GetObject")
         data, size = self.objects[key]
-        return {"Body": io.BytesIO(data), "ContentLength": len(data), "ETag": '"e"', "Size": size}
+        return {"Body": io.BytesIO(data), "ContentLength": len(data), "ETag": self._etag(key), "Size": size}
 
     def copy_object(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls["copy_object"] += 1
         src = kwargs["CopySource"]["Key"]
         if src not in self.objects:
             raise _s3_error("NoSuchKey", "CopyObject")
         self.copied.append((src, kwargs["Key"]))
         self.objects[kwargs["Key"]] = self.objects[src]
+        self._etags[kwargs["Key"]] = self._etag(src)
         return {}
 
     def delete_object(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls["delete_object"] += 1
         self.deleted.append(kwargs["Key"])
         self.objects.pop(kwargs["Key"], None)
         return {}
@@ -449,7 +490,7 @@ class FakeS3:
             if delimiter and delimiter in rest:
                 common.add(prefix + rest.split(delimiter, 1)[0] + delimiter)
                 continue
-            contents.append({"Key": key, "Size": self.objects[key][1], "LastModified": None, "ETag": '"e"'})
+            contents.append({"Key": key, "Size": self.objects[key][1], "LastModified": None, "ETag": self._etag(key)})
         return {
             "Contents": contents,
             "CommonPrefixes": [{"Prefix": p} for p in sorted(common)],
@@ -457,6 +498,7 @@ class FakeS3:
         }
 
     def list_objects_v2(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls["list_objects_v2"] += 1
         return self._page(kwargs.get("Prefix", ""), kwargs.get("Delimiter"))
 
     def get_paginator(self, _name: str) -> Any:
@@ -464,6 +506,7 @@ class FakeS3:
 
         class _Paginator:
             def paginate(self, **kwargs: Any) -> list[dict[str, Any]]:
+                fake.calls["list_objects_v2"] += 1
                 return [fake._page(kwargs.get("Prefix", ""), kwargs.get("Delimiter"))]
 
         return _Paginator()

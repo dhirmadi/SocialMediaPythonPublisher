@@ -57,7 +57,7 @@ from publisher_v2.services.ai import (  # noqa: E402
     VisionAnalyzerOpenAI,
     sample_voice_examples,
 )
-from publisher_v2.services.managed_storage import ManagedStorage  # noqa: E402
+from publisher_v2.services.managed_storage import ManagedStorage, is_fingerprint  # noqa: E402
 from publisher_v2.services.publishers import build_publishers  # noqa: E402
 from publisher_v2.services.publishers.base import Publisher  # noqa: E402
 from publisher_v2.services.sidecar_parser import rehydrate_sidecar_view  # noqa: E402
@@ -307,6 +307,8 @@ class WebImageService:
         # repeated list_images calls on hot paths (see CR 005-004).
         self._image_cache: list[str] | None = None
         self._image_cache_expiry: float | None = None
+        # PUB-092: filename -> ETag from the same listing (managed storage only).
+        self._image_etags: dict[str, str] = {}
         limits = get_static_config().service_limits
         # #97 stage 2: env override parsed centrally; None -> static-config default.
         env_ttl = self._settings.web_image_cache_ttl_seconds
@@ -545,6 +547,7 @@ class WebImageService:
         """
         self._image_cache = None
         self._image_cache_expiry = None
+        self._image_etags = {}
 
     async def _get_cached_images(self) -> list[str]:
         """Return a cached list of images when within TTL, otherwise refresh from Dropbox.
@@ -573,7 +576,14 @@ class WebImageService:
                 and now < self._image_cache_expiry
             ):
                 return list(self._image_cache)
-            images = await self.storage.list_images(self.config.storage_paths.image_folder)
+            folder = self.config.storage_paths.image_folder
+            if isinstance(self.storage, ManagedStorage):
+                # PUB-092: the same single listing, now keeping each ETag beside the name.
+                pairs = await self.storage.list_images_with_hashes(folder)
+                images = [name for name, _etag in pairs]
+                self._image_etags = dict(pairs)
+            else:
+                images = await self.storage.list_images(folder)
             self._image_cache = list(images)
             self._image_cache_expiry = now + self._image_cache_ttl_seconds
             return images
@@ -603,6 +613,10 @@ class WebImageService:
             caption_generated = _generated_captions(view)
 
         thumbnail_url = f"/api/images/{urllib.parse.quote(filename, safe='')}/thumbnail"
+        etag = self._image_etags.get(filename) if isinstance(self.storage, ManagedStorage) else None
+        if is_fingerprint(etag):
+            # PUB-092 AC3: the preview URL names the photo version it shows.
+            thumbnail_url = f"{thumbnail_url}?v={etag}"
 
         return ImageResponse(
             filename=filename,
@@ -698,6 +712,14 @@ class WebImageService:
         sorted_images = sorted(images)
         return {"filenames": sorted_images, "count": len(sorted_images)}
 
+    _THUMBNAIL_SIZES = {
+        "w256h256": ThumbnailSize.W256H256,
+        "w480h320": ThumbnailSize.W480H320,
+        "w640h480": ThumbnailSize.W640H480,
+        "w960h640": ThumbnailSize.W960H640,
+        "w1024h768": ThumbnailSize.W1024H768,
+    }
+
     async def get_thumbnail(
         self,
         filename: str,
@@ -712,18 +734,37 @@ class WebImageService:
         Returns:
             JPEG thumbnail bytes
         """
-        await self.ensure_known_image(filename)
-        size_map = {
-            "w256h256": ThumbnailSize.W256H256,
-            "w480h320": ThumbnailSize.W480H320,
-            "w640h480": ThumbnailSize.W640H480,
-            "w960h640": ThumbnailSize.W960H640,
-            "w1024h768": ThumbnailSize.W1024H768,
-        }
-        thumb_size = size_map.get(size, ThumbnailSize.W960H640)
+        data, _etag = await self.get_thumbnail_with_etag(filename, size)
+        return data
 
+    async def get_thumbnail_with_etag(
+        self,
+        filename: str,
+        size: str = "w960h640",
+        version: str | None = None,
+    ) -> tuple[bytes, str]:
+        """Return thumbnail bytes and the effective ETag they were rendered from (PUB-092).
+
+        Managed storage reports the ETag of the original behind the bytes; Dropbox reports
+        ``""`` and ignores ``version``.
+        """
+        await self.ensure_known_image(filename)
+        thumb_size = self._THUMBNAIL_SIZES.get(size, ThumbnailSize.W960H640)
         folder = self.config.storage_paths.image_folder
-        return await self.storage.get_thumbnail(folder, filename, size=thumb_size)
+        if isinstance(self.storage, ManagedStorage):
+            return await self.storage.get_thumbnail_with_etag(folder, filename, size=thumb_size, version=version)
+        return await self.storage.get_thumbnail(folder, filename, size=thumb_size), ""
+
+    async def trusted_thumbnail_version(self, filename: str, v: str | None) -> str | None:
+        """Return ``v`` when it is this tenant's current fingerprint for ``filename``, else None (PUB-092).
+
+        The single trust decision: managed storage only, ``v`` must be a valid fingerprint
+        and equal the ETag in the (possibly refreshed) cached listing.
+        """
+        if not isinstance(self.storage, ManagedStorage) or not is_fingerprint(v):
+            return None
+        await self._get_cached_images()
+        return v if self._image_etags.get(filename) == v else None
 
     async def analyze_and_caption(
         self, filename: str, correlation_id: str | None = None, force_refresh: bool = False
@@ -1185,6 +1226,8 @@ class WebImageService:
             preview_mode=False,
             dry_run=False,
         )
+        # PUB-092: the photo left the folder; it must not stay in the listing (or keep a trusted v).
+        self.invalidate_image_listing()
 
         dest = self.config.storage_paths.folder_keep or ""
         return CurationResponse(
@@ -1212,6 +1255,8 @@ class WebImageService:
             preview_mode=False,
             dry_run=False,
         )
+        # PUB-092: the photo left the folder; it must not stay in the listing (or keep a trusted v).
+        self.invalidate_image_listing()
 
         dest = self.config.storage_paths.folder_remove or ""
         return CurationResponse(
@@ -1242,6 +1287,8 @@ class WebImageService:
             preview_mode=False,
             dry_run=False,
         )
+        # PUB-092: the photo left the folder; it must not stay in the listing (or keep a trusted v).
+        self.invalidate_image_listing()
 
         return CurationResponse(
             filename=filename,
