@@ -6,7 +6,7 @@
 | **Category** | AI |
 | **Priority** | P1 |
 | **Effort** | S |
-| **Status** | Not Started |
+| **Status** | In Progress |
 | **Issue** | [#361](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/361) |
 | **Dependencies** | PUB-051 (Done), PUB-094 (Done) |
 

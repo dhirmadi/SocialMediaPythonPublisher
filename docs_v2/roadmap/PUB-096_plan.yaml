@@ -1,0 +1,73 @@
+version: 1
+roadmap_id: PUB-096
+summary: >
+  Raise the caption prompt's analysis paragraph from 260 to 600 characters with description and pose ahead
+  of the third sensory detail; cut the vision owner persona at a sentence or word boundary after sanitizing
+  it whole; fix the tense and ending/sentence-count conflicts in caption.rules and caption.system; move the
+  PUB-051 prompt-budget bounds to 600 / 700 tokens.
+repo_constraints:
+  allowed_paths:
+    - publisher_v2/src/publisher_v2/services/ai.py
+    - publisher_v2/src/publisher_v2/config/static/ai_prompts.yaml
+    - publisher_v2/tests/test_ai_caption_prompt_limits.py
+    - publisher_v2/tests/test_ai_prompt_payload.py  # the three budget tests only
+    - docs_v2/07_AI/AI_PROMPTS_AND_MODELS.md
+    - docs_v2/roadmap/PUB-096_*
+    - docs_v2/roadmap/README.md
+  excluded_paths:
+    - code_v1/**
+    - docs_v1/**
+acceptance_criteria:
+  - id: AC1
+    test: test_analysis_prose_includes_description_and_pose
+  - id: AC2
+    test: test_pub051_fixture_prose_carries_description
+  - id: AC3
+    test: test_analysis_prose_skips_whole_candidates_at_the_cap
+  - id: AC4
+    test: test_owner_persona_cut_ends_on_a_whole_sentence
+  - id: AC5
+    test: test_owner_persona_cut_falls_back_to_a_word_boundary
+  - id: AC6
+    test: test_owner_persona_short_or_redacted_is_preserved
+  - id: AC7
+    test: test_cut_at_boundary_cases
+  - id: AC8
+    test: test_caption_rules_do_not_mix_tenses
+  - id: AC9
+    test: test_caption_rules_defer_sentence_count_and_ending_mix_to_role
+  - id: AC10
+    test: [test_a_tenant_persona_still_carries_the_banned_list, test_the_default_persona_carries_them_once]
+  - id: AC11
+    test:
+      - test_user_message_under_600_tokens_with_history_and_six_examples
+      - test_ac3_holds_with_pub050_sampled_voice_examples
+      - test_heavy_tenant_user_message_stays_under_700_tokens
+  - id: AC12
+    test: null  # Definition of Done: PR body notes no rendered-prompt snapshot exists
+  - id: AC13
+    test: null  # Definition of Done: no new log/setting/state; reviewer checks the diff
+  - id: AC14
+    test: null  # Closes #361 in the PR body
+tasks:
+  - id: T1
+    role: test-engineer
+    what: Write AC1-AC9 in the new test file; rename and re-bound the three AC11 budget tests.
+  - id: T2
+    role: developer
+    what: >
+      cut_at_boundary + PERSONA_SANITIZE_MAX_CHARS + owner_persona_text; ANALYSIS_PROSE_MAX_CHARS and the
+      candidate order; caption.rules and caption.system wording; docs update.
+  - id: T3
+    role: code-reviewer + security-auditor
+    what: Quality gates, spec/test-name traceability, persona sanitization order.
+quality_gates:
+  coverage_affected_min: 80
+  coverage_overall_min: 85
+  safety:
+    - Persona sanitized over its whole length before the cut (never len(collapsed) as the bound)
+    - caption.rules appended exactly once to every persona
+    - No color_palette, tags or aesthetic_terms in the prose paragraph
+    - Preview renders the same prompt; no new writes or log events
+linked_issues:
+  - 361
