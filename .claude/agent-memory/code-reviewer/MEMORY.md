@@ -31,3 +31,7 @@
 - [Secret-scan docs review traps](secret-scan-docs-review-traps.md) - PUB-085: GitGuardian always skipped (no key), \bcommit matches pre-commit, two-gates undercount
 - [uv lock bump review traps](uv-lock-bump-review-traps.md) - PUB-088: revision 3 vs uv 0.13 rev 5, grep-filtered lock diff, _read-swap mutation recipe
 - [Platform removal review traps](platform-removal-review-traps.md) - PUB-089: generic-as-third-spec is synthetic, opaque test labels OK, alembic subprocess tests, scope grep
+- [Render gate review traps](render-gate-review-traps.md) - PUB-091: lazy loop binding makes loop-change test unfailable; retries/timeouts inside gate; no cancel on disconnect
+- [R2 thumbnail store review traps](r2-thumbnail-store-review-traps.md) - PUB-092: evict-before-insert untested, GET-first label guards immutable, backfill built-on-failed-write
+- [Caption closing nudge review traps](caption-closing-nudge-review-traps.md) - PUB-094: zsh no word-split in mutation loops, multi fallback unreachable, fixtures 0 questions
+- [Tenant middleware route-match traps](tenant-middleware-route-match-traps.md) - PUB-097: HEAD/OPTIONS are PARTIAL, slash redirect skips lookup, root_path consistent
