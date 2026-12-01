@@ -6,9 +6,12 @@
 | **Category** | Ops |
 | **Priority** | P2 |
 | **Effort** | XS |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-12-01 |
 | **Issue** | [#364](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/364) |
 | **Dependencies** | none |
+
+**Verified:** PR [#365](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/365), merge commit `e689bbb`, deployed as v55 (promoted from staging v274, `683cd7c`); closes #364. 2205 passed / 2 skipped, coverage 94.02% overall, `web/middleware.py` 100%; ruff check + ruff format --check clean; mypy clean; CI 10/10 green. `code-reviewer` PASS WITH NITS (both applied), `security-auditor` PASS. AC1/AC2 tests verified red before the change. The release started cleanly with no migrations. Production observation, not a code gate: after a scanner hit on `fetlife.shibari.photo`, `org-prod` router logs should show no `POST /v1/runtime/by-host` from Publisher in that minute. No implementation summary was written; this Verified line and PR #365 carry it.
 
 ## User Story
 

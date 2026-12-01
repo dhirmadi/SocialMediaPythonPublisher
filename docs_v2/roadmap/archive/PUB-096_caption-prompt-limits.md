@@ -7,11 +7,11 @@
 | **Priority** | P1 |
 | **Effort** | S |
 | **Status** | Done |
-| **Shipped date** | 2026-12-01 (merged; not yet deployed) |
+| **Shipped date** | 2026-12-01 (deployed as v55) |
 | **Issue** | [#361](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/361) |
 | **Dependencies** | PUB-051 (Done), PUB-094 (Done) |
 
-**Verified:** PR [#362](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/362), merge commit `58535da`, merged 2026-12-01; closes #361. 2195 passed / 2 skipped, coverage 93.98% overall; ruff check + ruff format --check clean; mypy clean. Live caption-harness A/B (5 runs each, `gpt-6-luna`): past-tense email captions 0.35 → 0.11 (target ≤ 0.20, met). **Archived before deployment:** production was still v54 (`4633258`, PUB-095) at archive time; the Success Metrics that need the `fetlife` tenant prompt (sentence count, "I check" at zero) are production observations for after the next deploy.
+**Verified:** PR [#362](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/362), merge commit `58535da`, merged 2026-12-01; closes #361. 2195 passed / 2 skipped, coverage 93.98% overall; ruff check + ruff format --check clean; mypy clean. Live caption-harness A/B (5 runs each, `gpt-6-luna`): past-tense email captions 0.35 → 0.11 (target ≤ 0.20, met). Archived before deployment (production was v54); **deployed as v55** on 2026-12-01 (promoted from staging, `683cd7c`). The Success Metrics that need the `fetlife` tenant prompt (sentence count, "I check" at zero) are production observations on captions from v55 onward.
 
 ## User Story
 

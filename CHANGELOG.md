@@ -7,11 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - PUB-097: Orchestrator Lookup Skipped for Unrouted Paths
+- **Tenant middleware:** the runtime config is resolved through the orchestrator only when a route matches both path and method (the app's own route table, no allowlist). Scanner paths such as `/.env` get the router's 404 and wrong methods its 405 without an orchestrator call, so bot traffic no longer wakes the orchestrator's Eco dyno (#364)
+- **Unchanged:** routed requests, the tenant-not-found 404, the orchestrator-unavailable 503 and `/health*`
+- **Visible change:** on an unknown host, unrouted paths answer with the router's 404/405 instead of the tenant 404, and a trailing-slash variant of a real route redirects (307) before the tenant check
+- Deployed as v55
+
 ### Changed - PUB-096: Caption Prompt Carries the Whole Photo and the Whole Persona
 - **Photo prose:** the caption prompt's `Photo:` line holds up to 600 characters (was 260), and the description and pose come before the third sensory detail, so the caption call sees what is happening in the frame
 - **Persona:** the owner persona is redacted whole, then cut at a sentence or word boundary within 600 characters instead of mid-word (`cut_at_boundary`)
 - **Caption rules:** "happening" instead of "happened", the ending leans to plain statements, and a persona or request that sets a sentence count or ending mix takes precedence (#361)
-- **Measured on the live caption harness (5 runs each, `gpt-6-luna`):** past-tense email captions 0.35 → 0.11; closing-question and machine-tell shares unchanged. Not yet deployed at archive time
+- **Measured on the live caption harness (5 runs each, `gpt-6-luna`):** past-tense email captions 0.35 → 0.11; closing-question and machine-tell shares unchanged. Deployed as v55
 
 ### Changed - PUB-094: Break the Caption Closing Formula
 - **Closing nudge:** when a platform's three most recent captions all ended with a question, its prompt block asks for a plain statement instead (`needs_closing_nudge`; skipped when the platform mandates a closing)
