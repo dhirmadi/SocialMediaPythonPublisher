@@ -511,10 +511,13 @@ async def test_at_most_two_openings_to_avoid_appear_per_platform(monkeypatch: py
         assert 0 in present, f"{platform}: the most recent opening is no longer avoided"
 
 
-async def test_user_message_under_500_tokens_with_history_and_six_examples(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_user_message_under_600_tokens_with_history_and_six_examples(monkeypatch: pytest.MonkeyPatch) -> None:
     """AC3: with 8-deep history on three platforms, a six-example profile and a full analysis.
 
     Measured exactly as the spec pins it: ``len(prompt) / 4`` (no tokenizer dependency).
+
+    PUB-096 AC11 raised the bound from 500 to 600 tokens: the analysis paragraph cap moved from
+    260 to 600 characters (measured 536.5 on this fixture), leaving room for a full 600-char paragraph.
     """
     specs = _pub051_specs()
     assert len(_PUB051_VOICE) == 6
@@ -525,7 +528,7 @@ async def test_user_message_under_500_tokens_with_history_and_six_examples(monke
 
     # The examples really are in there — the bound is not met by dropping the profile.
     assert all(example in prompt for example in _PUB051_VOICE)
-    assert len(prompt) / 4 < 500, f"user message is {len(prompt) / 4:.0f} tokens (len/4)"
+    assert len(prompt) / 4 < 600, f"user message is {len(prompt) / 4:.0f} tokens (len/4)"
 
 
 async def test_ac3_holds_with_pub050_sampled_voice_examples(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -534,6 +537,8 @@ async def test_ac3_holds_with_pub050_sampled_voice_examples(monkeypatch: pytest.
     Production no longer hands the whole profile to the caption call; the workflow and web
     Analyze pass this image's per-seed sample. The bound must hold for every sample the
     AC3 profile can yield — including the full six-example draw, the worst case.
+
+    PUB-096 AC11 raised the bound from 500 to 600 tokens with the 600-character analysis paragraph.
     """
     import hashlib
 
@@ -550,7 +555,7 @@ async def test_ac3_holds_with_pub050_sampled_voice_examples(monkeypatch: pytest.
         (prompt,) = await _pub051_prompts(monkeypatch, specs, history, voice_examples=sampled)
 
         assert sampled and all(example in prompt for example in sampled), "the sampled examples never reached it"
-        assert len(prompt) / 4 < 500, f"seed {seed[:8]}: user message is {len(prompt) / 4:.0f} tokens (len/4)"
+        assert len(prompt) / 4 < 600, f"seed {seed[:8]}: user message is {len(prompt) / 4:.0f} tokens (len/4)"
     assert 6 in sizes, f"no seed drew the full six-example sample, so the worst case went untested: {sizes}"
 
 
@@ -662,7 +667,7 @@ _PUB051_LONG_VOICE = [
 _PUB051_SEED_HASHTAGS = "#shibari #ropeart #jute #fineart #kinbaku"
 
 
-async def test_heavy_tenant_user_message_stays_under_600_tokens(
+async def test_heavy_tenant_user_message_stays_under_700_tokens(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Regression guard on prompt growth for heavy tenants.
@@ -670,11 +675,8 @@ async def test_heavy_tenant_user_message_stays_under_600_tokens(
     The AC3 fixture plus generic smart hashtags with ~5 seed tags and six ~120-char examples.
     Measured exactly as the spec pins it: ``len(prompt) / 4``.
 
-    The spec's 500-token bound is pinned by the original AC3 test on the spec's own fixture
-    (history and a six-example profile). This heavier fixture measured ~570 (569.5) at
-    implementation; reaching 500 here would require cutting the analysis prose or the AC2
-    openings. That gap is reported to the owner as a spec question; until it is answered this
-    test only guards against further growth.
+    PUB-096 AC11 bound: 700 tokens. With the analysis paragraph capped at 600 characters this
+    fixture measures 632.5, leaving room for an analysis that fills the full paragraph.
     """
     import dataclasses
 
@@ -690,7 +692,7 @@ async def test_heavy_tenant_user_message_stays_under_600_tokens(
     # The bound must not be met by dropping the profile or the seed tags.
     assert all(example in prompt for example in _PUB051_LONG_VOICE)
     assert all(tag in prompt for tag in _PUB051_SEED_HASHTAGS.split())
-    assert len(prompt) / 4 < 600, f"user message is {len(prompt) / 4:.0f} tokens (len/4)"
+    assert len(prompt) / 4 < 700, f"user message is {len(prompt) / 4:.0f} tokens (len/4)"
 
 
 # ---------- PUB-051 AC9 follow-up: structural opener fixes ----------

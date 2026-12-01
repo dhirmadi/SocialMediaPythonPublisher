@@ -10,6 +10,7 @@ import json
 import logging
 import random
 import re
+import sys
 import time
 from typing import Any, Literal, cast
 
@@ -324,6 +325,35 @@ def senses_seed(source: str | bytes) -> int:
 
 # PUB-051: bound on the tenant persona quoted into the owner-voice section.
 OWNER_PERSONA_MAX_CHARS = 600
+# PUB-096: hard pre-cap so persona redaction never runs over an unbounded string.
+PERSONA_SANITIZE_MAX_CHARS = 20_000
+
+_SENTENCE_END_RE = re.compile(r"[.!?][\"'”’»)]*")
+
+
+def cut_at_boundary(text: str, max_len: int) -> str:
+    """Return the longest prefix of ``text`` within ``max_len`` that ends on a sentence or word boundary (PUB-096).
+
+    - Text within ``max_len`` is returned unchanged.
+    - Otherwise the last sentence end (``.``, ``!`` or ``?`` plus any closing quotes or brackets) that ends at or
+      before ``max_len`` and is followed by whitespace or the end of ``text`` wins. It is judged on the full text,
+      so "3.5" or "example.com" is not a sentence end.
+    - Otherwise the last space at an index ``0 < i <= max_len``: the text before it, right-stripped.
+    - Otherwise (one unbroken token) a hard cut at ``max_len``.
+    """
+    if len(text) <= max_len:
+        return text
+    end = 0
+    for match in _SENTENCE_END_RE.finditer(text[:max_len]):
+        e = match.end()
+        if e == len(text) or text[e].isspace():
+            end = e
+    if end:
+        return text[:end]
+    space = text.rfind(" ", 1, max_len + 1)
+    if space > 0:
+        return text[:space].rstrip()
+    return text[:max_len]
 
 
 def tenant_persona(config: OpenAIConfig) -> str | None:
@@ -333,11 +363,20 @@ def tenant_persona(config: OpenAIConfig) -> str | None:
 
 
 def owner_persona_text(config: OpenAIConfig) -> str | None:
-    """The tenant persona as quoted in the vision owner section: one line, injection markers redacted, bounded."""
+    """The tenant persona as quoted in the vision owner section: one line, injection markers redacted, bounded.
+
+    The bound cuts at the last whole sentence within ``OWNER_PERSONA_MAX_CHARS`` (a word boundary when no
+    sentence fits), after redaction over the whole persona (PUB-096).
+    """
     persona = tenant_persona(config)
     if persona is None:
         return None
-    return _sanitize_analysis_field(" ".join(persona.split()), max_len=OWNER_PERSONA_MAX_CHARS)
+    collapsed = " ".join(persona.split())[:PERSONA_SANITIZE_MAX_CHARS]
+    # Unbounded here: redaction makes the text longer, so any length bound would hard-cut mid-word.
+    sanitized = _sanitize_analysis_field(collapsed, max_len=sys.maxsize)
+    if sanitized is None:
+        return None
+    return cut_at_boundary(sanitized, OWNER_PERSONA_MAX_CHARS)
 
 
 def build_owner_voice_section(seed: int, persona: str | None = None) -> str:
@@ -750,8 +789,9 @@ _ANALYSIS_TAG_LEN_CAP = 40
 
 
 # PUB-051 AC3: the multi-platform prompt renders the analysis as a short prose
-# paragraph, capped at about 65 tokens (len/4), caption-facing fields first.
-ANALYSIS_PROSE_MAX_CHARS = 260
+# paragraph, caption-facing fields first. PUB-096 raised the cap from 260 to 600
+# characters (about 150 tokens, len/4) so the description and pose reach the caption call.
+ANALYSIS_PROSE_MAX_CHARS = 600
 
 
 def _analysis_prose(analysis: ImageAnalysis, max_field_len: int) -> str:
@@ -767,11 +807,12 @@ def _analysis_prose(analysis: ImageAnalysis, max_field_len: int) -> str:
 
     sensory = [c for c in (clean(d) for d in analysis.sensory_detail[:3] if d) if c]
     candidates = [
-        "; ".join(sensory),
+        "; ".join(sensory[:2]),
         clean(analysis.mood_note),
         clean(analysis.distinctive_detail),
         clean(analysis.description),
         f"Pose: {clean(analysis.pose)}" if clean(analysis.pose) else "",
+        sensory[2] if len(sensory) > 2 else "",
         f"Setting: {clean(analysis.background)}" if clean(analysis.background) else "",
         f"Wearing: {clean(analysis.clothing_or_accessories)}" if clean(analysis.clothing_or_accessories) else "",
         f"Mood: {clean(analysis.mood)}" if clean(analysis.mood) else "",

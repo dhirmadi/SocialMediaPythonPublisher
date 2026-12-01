@@ -63,7 +63,8 @@ has a URL, the seed is hashed from the URL string: a presigned URL changes on ev
 that seed is stable per URL string, not per image. When the tenant has its own caption persona
 (`OpenAIConfig.system_prompt` differs from the schema default — the same rule the caption
 generator uses), the owner section quotes it, flattened to one line, with instruction-injection
-markers redacted and cut to 600 characters; without one it describes the default owner voice.
+markers redacted and cut at the last whole sentence within 600 characters (a word boundary when no
+sentence fits), after redaction; without one it describes the default owner voice.
 The neutral `vision.system` text always comes first and is never changed by the persona. Because
 both registers share one completion, the persona can still influence the neutral fields
 (`nsfw`, `safety_labels`, `alt_text`, `sd_caption`) — the same authority a tenant already has
@@ -90,17 +91,20 @@ System (shipped default, `config/static/ai_prompts.yaml` `caption.system`, PUB-0
 written as a person ("You made these photographs, and you are writing about your own work for the
 people who follow it. …"), followed by `caption.rules`: the BANNED CONSTRUCTIONS list and one
 "write X instead of Y" line for every pattern in `utils/caption_metrics.DEFAULT_TELLS_LEXICON`.
+The rules ask for the present tense and for endings that are mostly plain statements; where the
+persona or the request sets a sentence count or an ending mix, the rules say to follow it (PUB-096).
 User prompt: the one-sentence brief, the STYLE REFERENCES block, one block per platform (stance,
 hashtags, guidance, one content angle, at most two openings to avoid), the analysis as a short
-prose paragraph (`Photo: …`, capped at 260 characters, ~65 tokens; no tags, colour palette or
-aesthetic terms), one `Constraints:` line with every hard length limit, and the JSON key list —
+prose paragraph (`Photo: …`, capped at 600 characters, ~150 tokens, so the description and pose fit
+(PUB-096); no tags, colour palette or aesthetic terms), one `Constraints:` line with every hard
+length limit, and the JSON key list —
 the platforms only. A platform with smart hashtags also gets one `Topics:` line: up to five of the
 vision tags as plain words (underscores become spaces), sanitized like the other analysis fields
 and deduplicated; other platforms get no topics. On the PUB-051 test fixture (history plus six
-~60-character voice examples) it measures about 470 tokens by `len(prompt) / 4` (an approximation
+~60-character voice examples) it measures about 537 tokens by `len(prompt) / 4` (an approximation
 of the tokenizer, not an exact count). Voice examples dominate the size: the voice-profile budget
 (`DEFAULT_VOICE_PROFILE_TOKEN_BUDGET`, 500 tokens) alone can exceed that, so a tenant with long
-examples or seed hashtags gets a larger prompt (a heavy fixture measures about 570). The call samples at temperature 0.9,
+examples or seed hashtags gets a larger prompt (a heavy fixture measures about 633). The call samples at temperature 0.9,
 `frequency_penalty` 0.3, `presence_penalty` 0.6 (an all-short-platform call keeps 0.5).
 
 User:
