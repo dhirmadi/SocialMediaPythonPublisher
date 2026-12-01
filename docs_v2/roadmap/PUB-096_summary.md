@@ -82,3 +82,32 @@ Full suite, random order (seed 379204599): 2195 passed, 2 skipped, 29 deselected
   characters", which the spec acknowledges.
 - Success Metrics (tense, sentence count, "I checked") are production observations for the operator: 5
   live caption-harness runs of main vs this branch on the same images.
+
+## Live A/B (2026-12-01)
+
+`scripts/caption_eval.py --nightly`, 5 runs each of origin/main (`4633258`) and this branch, alternated,
+`caption_model` `gpt-6-luna`. Each run: 20 stored analyses × 3 platforms = 60 captions. The harness uses the
+default persona and stored analyses (no vision call), so it does not exercise the persona cut or the fetlife
+tenant prompt's sentence-count target.
+
+| Metric | main mean (range) | branch mean (range) | Spec target | Result |
+|---|---|---|---|---|
+| Email captions in past tense | 0.35 (0.25–0.45) | 0.11 (0.00–0.20) | ≤ 0.20 | Met |
+| All captions in past tense | 0.20 | 0.083 | — | Down |
+| "I check" / "I checked" per run | 2.2 (1–3) | 1.4 (0–3) | 0 | Down, not gone |
+| Email captions with ≥ 3 sentences | 0.30 | 0.26 | ≤ 0.10 (fetlife) | Not measurable here |
+| All captions with ≥ 3 sentences | 0.72 | 0.71 | — | Flat |
+| Closing-question share | 0.007 | 0.000 | no worse | Held |
+| Machine-tell hit rate | 0.000 | 0.000 | no worse | Held |
+| Opener/closer trigram share | 0.26 (0.17–0.33) | 0.29 (0.23–0.32) | no worse | Within main's range |
+| Vision-field overlap | 0.410 | 0.412 | — | Flat |
+
+Readings:
+
+- The tense fix works: past-tense email captions fell from about one in three to about one in ten.
+- Sentence count: the new precedence line defers to a persona or request target, and the harness supplies
+  none, so the default "short sentences" rule still yields three-sentence captions. The fetlife target can
+  only be judged from production captions.
+- "I check" appears without the fetlife persona too; it comes from the shared angle wording, not the persona.
+  The production target (zero) depends on the tenant prompt's ban now arriving whole.
+- Watch: "I leave" opened 24 of 300 branch captions vs 18 of 300 on main.
