@@ -61,8 +61,11 @@ class TestMiddlewareOrder:
             from publisher_v2.web.app import app
 
             client = TestClient(app)
-            res = client.get("/api/images")
+            # PUB-097: a routed path — unrouted ones skip tenant resolution and 404 in the router.
+            res = client.get("/api/images/list")
 
         assert res.status_code == 404
+        assert res.json() == {"error": "Not found"}
+        source.get_config.assert_awaited_once()
         assert "content-security-policy" in res.headers
         assert res.headers.get("x-content-type-options") == "nosniff"

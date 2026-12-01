@@ -105,13 +105,13 @@ class TestProcessFactorySingleton:
     def _request_as_tenant(client) -> None:
         """Drive one real request through the installed middleware stack.
 
-        The path is deliberately unrouted: ``tenant_middleware`` is registered
-        with ``app.middleware("http")``, so it runs before routing and registers
-        the tenant service whatever the request resolves to. Asking for a real
-        route instead would only add the route's own dependencies to the test.
+        Since PUB-097 the middleware resolves the tenant only for a routed
+        request, so this asks for the cheapest real route: the index page,
+        which renders static UI text and never touches the tenant service.
+        ``tenant_middleware`` registers the service before the route runs.
         """
-        response = client.get("/api/no-such-route", headers={"Host": "t1.example.test"})
-        assert response.status_code == 404
+        response = client.get("/", headers={"Host": "t1.example.test"})
+        assert response.status_code == 200
 
     async def test_middleware_and_shutdown_share_one_instance(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from fastapi.testclient import TestClient
