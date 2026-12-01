@@ -2,13 +2,16 @@
 
 Resolves the runtime config for the request host and attaches the matching
 tenant-scoped ``WebImageService`` to ``request.state``, so routers never build
-services themselves. Health endpoints are exempt.
+services themselves. Health endpoints are exempt, and so is any request that
+matches no route (PUB-097): scanner traffic must not trigger an orchestrator
+lookup only to end in a 404 or 405.
 """
 
 import logging
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from starlette.routing import Match
 
 from publisher_v2.config.runtime_settings import RuntimeSettings
 from publisher_v2.config.source import get_config_source
@@ -57,10 +60,24 @@ def reset_tenant_service_factory() -> TenantServiceFactory | None:
     return factory
 
 
+def _matches_a_route(request: Request) -> bool:
+    """True when some route accepts both the path and the method (PUB-097, #364).
+
+    The app's own route table is the single source of truth, so a new route or
+    mount is covered without a hand-kept allowlist. A partial match (path known,
+    method not) answers 405 without needing the tenant, so it counts as unrouted.
+    """
+    return any(route.matches(request.scope)[0] is Match.FULL for route in request.app.router.routes)
+
+
 async def tenant_middleware(request: Request, call_next):
     """Resolve per-request runtime config and attach a WebImageService to request.state."""
     # Skip all health endpoints (liveness/readiness probes should never require tenant resolution)
     if request.url.path.startswith("/health"):
+        return await call_next(request)
+
+    # Let the router 404/405 unrouted requests without waking the orchestrator.
+    if not _matches_a_route(request):
         return await call_next(request)
 
     # Only engage multi-tenant orchestration when explicitly configured.
