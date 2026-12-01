@@ -1,6 +1,6 @@
 # PUB-096 — Let the Caption Prompt Carry the Whole Photo and the Whole Persona: Implementation Summary
 
-**Status:** Implementation Complete
+**Status:** Done (archived 2026-12-01; merged in #362, not yet deployed)
 **Date:** 2026-11-30
 
 ## Files Changed

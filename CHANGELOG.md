@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - PUB-096: Caption Prompt Carries the Whole Photo and the Whole Persona
+- **Photo prose:** the caption prompt's `Photo:` line holds up to 600 characters (was 260), and the description and pose come before the third sensory detail, so the caption call sees what is happening in the frame
+- **Persona:** the owner persona is redacted whole, then cut at a sentence or word boundary within 600 characters instead of mid-word (`cut_at_boundary`)
+- **Caption rules:** "happening" instead of "happened", the ending leans to plain statements, and a persona or request that sets a sentence count or ending mix takes precedence (#361)
+- **Measured on the live caption harness (5 runs each, `gpt-6-luna`):** past-tense email captions 0.35 → 0.11; closing-question and machine-tell shares unchanged. Not yet deployed at archive time
+
 ### Changed - PUB-094: Break the Caption Closing Formula
 - **Closing nudge:** when a platform's three most recent captions all ended with a question, its prompt block asks for a plain statement instead (`needs_closing_nudge`; skipped when the platform mandates a closing)
 - **Observability:** one `caption_closing_nudge` INFO event per caption call lists the nudged platforms, never caption text
