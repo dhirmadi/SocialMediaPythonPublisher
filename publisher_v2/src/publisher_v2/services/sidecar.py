@@ -181,6 +181,24 @@ async def read_existing_sd_line(
     )
 
 
+def unedited_platforms(view: dict[str, Any] | None, submitted: dict[str, str]) -> set[str]:
+    """PUB-051/PUB-098: the platforms whose submitted text equals the sidecar's generated caption.
+
+    Equality is after ``strip()`` against ``caption_generated[platform]``. A platform with no
+    generated caption, or a missing view, cannot be proven unedited and is left out.
+    """
+    if view is None:
+        return set()
+    generated = view.get("caption_generated") or {}
+    if not isinstance(generated, dict):
+        return set()
+    return {
+        p
+        for p, text in submitted.items()
+        if isinstance(generated.get(p), str) and isinstance(text, str) and generated[p].strip() == text.strip()
+    }
+
+
 class SidecarCaptionUpdate(NamedTuple):
     """Result of ``update_sidecar_with_caption``.
 
@@ -199,9 +217,10 @@ async def update_sidecar_with_caption(
     folder: str,
     filename: str,
     published_caption: str,
-    caption_edited: bool = True,
+    caption_edited: bool | None = True,
     correlation_id: str | None = None,
     published_platform_captions: dict[str, str] | None = None,
+    edit_check_captions: dict[str, str] | None = None,
 ) -> SidecarCaptionUpdate:
     """Update an existing sidecar with the published caption.
 
@@ -209,6 +228,10 @@ async def update_sidecar_with_caption(
     recorded in the sidecar so caption history works correctly.
 
     If no sidecar exists, creates a minimal one with just the caption.
+
+    PUB-098: ``caption_edited=None`` derives the flag from the sidecar read here:
+    False only when every platform in ``edit_check_captions`` equals its
+    ``caption_generated`` entry (see ``unedited_platforms``), True otherwise.
 
     Returns:
         SidecarCaptionUpdate: the duration in milliseconds and the view of the
@@ -251,6 +274,9 @@ async def update_sidecar_with_caption(
         # the AI's original — and is why the key is not named for publication.
         if published_platform_captions:
             meta["caption_submitted"] = dict(published_platform_captions)
+        if caption_edited is None:
+            checked = edit_check_captions or {}
+            caption_edited = not checked or unedited_platforms(prior_view, checked) != set(checked)
         meta["caption_edited"] = str(caption_edited)
         meta["caption_updated_at"] = datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 

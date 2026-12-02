@@ -47,6 +47,7 @@ class CaptionStore:
         correlation_id: str | None = None,
         model_version: str | None = None,
         caption_source: str = "ai_generated",
+        caption_source_by_platform: dict[str, str] | None = None,
         truncation_info: dict[str, tuple[bool, int | None]] | None = None,
         angles_by_platform: dict[str, str] | None = None,
     ) -> int:
@@ -55,6 +56,8 @@ class CaptionStore:
         ``truncation_info`` maps platform -> (was_truncated, original_length).
         ``angles_by_platform`` (PUB-051) maps platform -> the content-angle key the
         caption was written under; platforms absent from it are stored with NULL.
+        ``caption_source_by_platform`` (PUB-098) maps platform -> source; platforms
+        absent from it are stored with ``caption_source``.
         Returns the number of rows inserted.
 
         Also triggers retention pruning after the insert.
@@ -78,7 +81,7 @@ class CaptionStore:
                     image_sha256=image_sha256,
                     correlation_id=correlation_id,
                     model_version=model_version,
-                    caption_source=caption_source,
+                    caption_source=(caption_source_by_platform or {}).get(platform, caption_source),
                     was_truncated=was_truncated,
                     original_length=original_length,
                     angle=(angles_by_platform or {}).get(platform),

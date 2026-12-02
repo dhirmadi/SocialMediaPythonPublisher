@@ -360,5 +360,6 @@ uv run python publisher_v2/src/publisher_v2/app.py [--env path/to/.env] [--debug
 | Key | Written by | Meaning |
 |---|---|---|
 | `caption` | publish | The single published/edited caption. One text, so it cannot represent per-platform edits. |
+| `caption_edited` | publish | PUB-098: `True` when any submitted platform text differs (stripped) from `caption_generated[platform]` or cannot be compared; `False` when the operator published the AI's text unchanged. Written as `True` unconditionally before PUB-098. |
 | `caption_generated` | analyze | The AI's own per-platform output. Never overwritten by a publish. |
 | `caption_submitted` | publish | The per-platform text the last run submitted to the publishers, **including platforms whose publish failed** — a retry must show the operator their own text, not the AI's. Additive; absent on sidecars written before #147, where an operator edit lives in `caption` with `caption_edited: True` and is shown for every platform. |

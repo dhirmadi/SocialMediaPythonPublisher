@@ -228,10 +228,12 @@ Post‑Processing:
 - Caption history records only the platforms a run **published successfully**. A retry of a
   partial publish reads the captions the first run wrote to the sidecar (`caption_generated`)
   and makes no OpenAI call; the rows it adds carry the sidecar's `caption_angles` for each
-  platform, and the retry never rewrites the sidecar. A publish with operator overrides
-  (`caption_source = manual_override`) reads the sidecar once: a platform whose published override
-  equals `caption_generated[platform]` (both stripped) keeps `caption_angles[platform]`; an edited
-  one, or any read failure, records no angle.
+  platform, and the retry never rewrites the sidecar. A publish with operator overrides reads the
+  sidecar once: a platform whose published override equals `caption_generated[platform]` (both
+  stripped) keeps `caption_angles[platform]` and is stored as `caption_source = ai_generated`; an
+  edited one, or any read failure, records no angle and `caption_source = manual_override`
+  (PUB-098 — the web UI submits its captions on every publish, so an override alone is not an edit).
+  The sidecar's `caption_edited` is `False` when every submitted platform is unedited.
 
 ### 8.1 Per-image sampling of the voice corpus (PUB-050)
 

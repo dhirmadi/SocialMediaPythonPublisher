@@ -116,6 +116,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-094 | AI | [Break the Caption Closing Formula](archive/PUB-094_caption-closing-mix.md) | P1 | S | PUB-049 (Done), PUB-051 (Done) | Done |
 | PUB-096 | AI | [Let the Caption Prompt Carry the Whole Photo and the Whole Persona](archive/PUB-096_caption-prompt-limits.md) | P1 | S | PUB-051 (Done), PUB-094 (Done) | Done |
 | PUB-097 | Ops | [Skip the Orchestrator Lookup for Unrouted Paths](archive/PUB-097_skip-tenant-lookup-unrouted.md) | P2 | XS | — | Done |
+| PUB-098 | AI | [Record a Caption as Edited Only When the Operator Changed It](PUB-098_caption-edited-flag.md) | P2 | S | PUB-051 (Done) | In Progress |
 | **New Platforms** ||||||
 | PUB-027 | Publishing | [Bluesky Publisher](PUB-027_bluesky-publisher.md) | P1 | S | PUB-059 | Not Started |
 | PUB-030 | Publishing | [Mastodon / Fediverse Publisher](PUB-030_mastodon-fediverse-publisher.md) | P1 | S | PUB-059 | Not Started |
