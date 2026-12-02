@@ -133,6 +133,24 @@ class TestCaptionStoreMetadata:
             row = (await session.execute(select(CaptionHistory))).scalar_one()
             assert row.caption_source == "manual_override"
 
+    async def test_caption_source_by_platform_overrides_default(self, store: CaptionStore) -> None:
+        """PUB-098: a per-platform source wins; platforms absent from the map use ``caption_source``."""
+        await store.save_captions_batch(
+            tenant="t1",
+            captions_by_platform={"email": "Kept", "telegram": "Rewritten", "bluesky": "Unmapped"},
+            caption_source="manual_override",
+            caption_source_by_platform={"email": "ai_generated", "telegram": "manual_override"},
+        )
+        async with store._session_factory() as session:
+            from sqlalchemy import select
+
+            rows = (await session.execute(select(CaptionHistory))).scalars().all()
+            assert {r.platform: r.caption_source for r in rows} == {
+                "email": "ai_generated",
+                "telegram": "manual_override",
+                "bluesky": "manual_override",
+            }
+
     async def test_model_version_saved(self, store: CaptionStore) -> None:
         await store.save_captions_batch(
             tenant="t1", captions_by_platform={"email": "Test"}, model_version="gpt-4o-2025-05"

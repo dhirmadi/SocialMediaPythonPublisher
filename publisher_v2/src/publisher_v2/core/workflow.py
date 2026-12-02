@@ -876,9 +876,13 @@ class WorkflowOrchestrator:
                         folder=self.config.storage_paths.image_folder,
                         filename=selected_image,
                         published_caption=caption,
-                        caption_edited=True,
+                        # PUB-098: edited only when a submitted text differs from caption_generated.
+                        caption_edited=None,
                         correlation_id=correlation_id,
                         published_platform_captions=platform_captions or None,
+                        edit_check_captions={
+                            p.platform_name: platform_captions.get(p.platform_name, caption) for p in publish_targets
+                        },
                     )
                 except Exception:
                     # Error already logged inside the helper; the history save below
@@ -900,7 +904,8 @@ class WorkflowOrchestrator:
                 and not preview_mode
             ):
                 try:
-                    source = "manual_override" if (caption_override or overrides) else "ai_generated"
+                    source = "ai_generated"
+                    source_by_platform: dict[str, str] | None = None
                     # Build the actual published text per platform (after format_caption)
                     # and track truncation info for GH #73 monitoring. PUB-051 AC7: only
                     # platforms this run published successfully — a failed platform's
@@ -922,13 +927,24 @@ class WorkflowOrchestrator:
                             truncation_info[p.platform_name] = (True, len(raw))
 
                     if caption_override or overrides:
+                        submitted_now = {p: platform_captions.get(p, caption) for p in published_captions}
                         # PUB-051: an override the operator left unedited keeps the generated angle.
                         angles = self._override_angles(
                             override_sidecar_view,
                             override_sidecar_update_failed,
-                            {p: platform_captions.get(p, caption) for p in published_captions},
+                            submitted_now,
                             correlation_id,
                         )
+                        # PUB-098: the web UI always submits its captions, so an override is
+                        # only "manual" for a platform whose text differs from caption_generated.
+                        from publisher_v2.services.sidecar import unedited_platforms
+
+                        source = "manual_override"
+                        # A failed sidecar update leaves the view None: no platform is provably unedited.
+                        unedited = unedited_platforms(override_sidecar_view, submitted_now)
+                        source_by_platform = {
+                            p: "ai_generated" if p in unedited else "manual_override" for p in published_captions
+                        }
                     caption_model = getattr(getattr(self.ai_service, "generator", None), "model", None)
                     saved = await self._caption_store.save_captions_batch(
                         tenant=self._tenant,
@@ -937,6 +953,7 @@ class WorkflowOrchestrator:
                         image_sha256=selected_hash or None,
                         correlation_id=correlation_id,
                         caption_source=source,
+                        caption_source_by_platform=source_by_platform,
                         model_version=str(caption_model) if caption_model else None,
                         truncation_info=truncation_info or None,
                         angles_by_platform={p: a for p, a in angles.items() if p in published_captions} or None,
@@ -1267,13 +1284,10 @@ class WorkflowOrchestrator:
             return {}
         if view is None:
             return {}
-        generated = view.get("caption_generated") or {}
+        from publisher_v2.services.sidecar import unedited_platforms
+
         recorded: dict[str, str] = view.get("caption_angles") or {}
-        return {
-            p: recorded[p]
-            for p, text in published.items()
-            if p in recorded and isinstance(generated.get(p), str) and generated[p].strip() == text.strip()
-        }
+        return {p: recorded[p] for p in unedited_platforms(view, published) if p in recorded}
 
     async def _reuse_generated_captions(
         self, filename: str, platforms: list[str], correlation_id: str
