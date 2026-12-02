@@ -6,9 +6,12 @@
 | **Category** | AI |
 | **Priority** | P2 |
 | **Effort** | S |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-12-02 |
 | **Issue** | none filed: found during the 2026-12-02 caption-quality review |
 | **Dependencies** | PUB-051 (Done) |
+
+**Verified:** PR [#369](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/369), merge commit `7e490ac`, deployed as v57 by `git push` (no migrations, clean start). 2215 passed / 2 skipped, coverage 94.02%; ruff check + ruff format --check clean; mypy clean; CI 10/10 green; all 10 Test-first target names present verbatim. `code-reviewer` nits applied. No issue to close (none filed). Production observation, not a code gate: the next unedited web publish should write `caption_edited: False` and an `ai_generated` history row. Existing rows and sidecars keep the old label (no backfill, by scope). No implementation summary was written; this Verified line and PR #369 carry it.
 
 ## User Story
 
