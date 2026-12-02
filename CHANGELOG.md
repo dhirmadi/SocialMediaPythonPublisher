@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed - PUB-098: A Caption Is Recorded as Edited Only When the Operator Changed It
+- **Caption history:** an override publish stores `caption_source` per platform: `ai_generated` when the submitted text equals (after `strip()`) the sidecar's `caption_generated[platform]`, `manual_override` when it differs or cannot be compared. The web UI sends the displayed caption back on every publish, so before this every publish was recorded as `manual_override`
+- **Sidecar:** `caption_edited` is `False` when every submitted platform is unedited, `True` otherwise; `caption_submitted`, `caption` and `caption_updated_at` are written as before
+- **Unchanged:** non-override publishes, and the single sidecar read per override publish
+- **Not backfilled:** rows and sidecars written before v57 keep the old label
+- Deployed as v57
+
 ### Changed - PUB-097: Orchestrator Lookup Skipped for Unrouted Paths
 - **Tenant middleware:** the runtime config is resolved through the orchestrator only when a route matches both path and method (the app's own route table, no allowlist). Scanner paths such as `/.env` get the router's 404 and wrong methods its 405 without an orchestrator call, so bot traffic no longer wakes the orchestrator's Eco dyno (#364)
 - **Unchanged:** routed requests, the tenant-not-found 404, the orchestrator-unavailable 503 and `/health*`
