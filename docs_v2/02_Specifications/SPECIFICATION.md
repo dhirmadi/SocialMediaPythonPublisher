@@ -202,6 +202,10 @@ disabled. Invalid boolean values raise `ConfigurationError` at startup (accepted
    archive won't cause a re-publish on the next run).
 7. **Save published captions to `CaptionStore`** (DB) for future caption-history context,
    tracking per-platform truncation for monitoring — skipped in debug/dry/preview.
+   **Caption drafts (PUB-100):** when a `CaptionDraftStore` is configured, step 4's model-written
+   captions are stored as drafts (`source=workflow`, with the image sha256) — not override or
+   reused-sidecar captions, and not in preview/dry — and a successful publish closes the newest
+   open draft of each platform that published (see *Caption drafts* below).
 8. **Archive**: only if any publisher succeeded, `content.archive=true`, and not
    debug/dry/preview. Archive failure is logged and treated as idempotent (a prior crashed run
    may have already moved the file); the run is not retried automatically.
@@ -219,6 +223,27 @@ gated by `features.keep_enabled`/`remove_enabled`/`delete_enabled` respectively;
 (or, for delete, permanently removes) the image and its sidecars via
 `move_image_with_sidecars`/`delete_file_with_sidecar`. In preview/dry-run they print the
 intended action and touch no storage.
+
+**Caption drafts** (`pv2_caption_draft`, migration 006, `publisher_v2.db.caption_draft_store.CaptionDraftStore`,
+PUB-100) keep every caption the model writes, one row per platform, with what the operator did
+with it. Columns: `id`, `tenant`, `image_filename`, `image_sha256` (nullable; web Analyze has
+none), `platform`, `draft_text`, `model_version`, `angle`, `source` (`analyze` | `regenerate` |
+`workflow`), `created_at`, `outcome` (NULL while open: `published_unedited` | `published_edited` |
+`superseded` | `removed` | `deleted`), `published_text`, `outcome_at`; indexed on (`tenant`,
+`image_filename`, `platform`, `created_at` desc). Writers: web Analyze on the AI path (`analyze`,
+or `regenerate` when `force_refresh`; a sidecar cache hit stores nothing) and `execute`'s AI caption
+generation (`workflow`). Storing a draft marks the earlier open drafts of the same tenant, image and
+platform `superseded`. A successful publish closes the newest open draft per published platform:
+`published_unedited` when the operator's submitted text equals the draft after `strip()` (the
+PUB-098 comparison), else `published_edited`; `published_text` is the formatted text that went
+out. A failed platform keeps its draft open. `remove_image` closes the image's open drafts
+`removed`, `delete_image` `deleted`; keep and preview/dry-run leave them open.
+`outcome_summary(tenant, since)` returns counts per outcome and `unedited_rate` = unedited /
+(unedited + edited), None with no publishes. Saving prunes the tenant's drafts older than
+`PV2_CAPTION_HISTORY_RETENTION_DAYS` (no minimum kept). The write methods never raise: a database
+failure logs a content-free `caption_draft_save_failed` / `caption_draft_close_failed` (error type
+only) and the action carries on; without a database the store is not built and every draft call is
+a no-op.
 
 ## 9. Web Admin UI (FastAPI, `publisher_v2.web.app` + `web.routers.*`)
 

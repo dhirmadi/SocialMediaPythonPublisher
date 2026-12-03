@@ -61,8 +61,11 @@ def _table_exists(db_path: Path, table: str) -> bool:
 
 
 def test_pub089_upgrade_head_drops_instagram_session_table(db_path: Path) -> None:
-    """AC6 (a): upgrade head lands on 005 and pv2_instagram_session is gone."""
-    _alembic(db_path, "upgrade", "head")
+    """AC6 (a): upgrading to 005 lands on 005 and pv2_instagram_session is gone.
+
+    PUB-100 moved head to 006, so this pins 005 explicitly.
+    """
+    _alembic(db_path, "upgrade", "005")
 
     assert _version(db_path) == "005"
     assert not _table_exists(db_path, TABLE)
@@ -70,8 +73,8 @@ def test_pub089_upgrade_head_drops_instagram_session_table(db_path: Path) -> Non
 
 def test_pub089_downgrade_004_recreates_instagram_session_table(db_path: Path) -> None:
     """AC6 (b): downgrading 005 -> 004 recreates the table exactly as 003 defines it."""
-    _alembic(db_path, "upgrade", "head")
-    assert _version(db_path) == "005", "head must be 005 so the downgrade exercises migration 005"
+    _alembic(db_path, "upgrade", "005")
+    assert _version(db_path) == "005", "must sit at 005 so the downgrade exercises migration 005"
 
     _alembic(db_path, "downgrade", "004")
 
@@ -99,7 +102,55 @@ def test_pub089_upgrade_tolerates_already_missing_table(db_path: Path) -> None:
         conn.execute(f"DROP TABLE {TABLE}")
         conn.commit()
 
-    _alembic(db_path, "upgrade", "head")
+    _alembic(db_path, "upgrade", "005")
 
     assert _version(db_path) == "005"
     assert not _table_exists(db_path, TABLE)
+
+
+DRAFT_TABLE = "pv2_caption_draft"
+
+
+def test_migration_006_creates_caption_draft_table(db_path: Path) -> None:
+    """PUB-100 AC1: 006 creates pv2_caption_draft with its lookup index; downgrade 005 drops it."""
+    _alembic(db_path, "upgrade", "head")
+
+    assert _version(db_path) == "006"
+    assert _table_exists(db_path, DRAFT_TABLE)
+    with sqlite3.connect(db_path) as conn:
+        info = {row[1]: row for row in conn.execute(f"PRAGMA table_info({DRAFT_TABLE})")}
+        indexes: list[list[tuple[str, int]]] = []
+        for index_row in conn.execute(f"PRAGMA index_list({DRAFT_TABLE})"):
+            index_name = index_row[1]
+            cols = [
+                (xinfo[2], xinfo[3])
+                for xinfo in conn.execute(f"PRAGMA index_xinfo('{index_name}')")
+                if xinfo[5]  # key columns only
+            ]
+            indexes.append(cols)
+
+    assert set(info) == {
+        "id",
+        "tenant",
+        "image_filename",
+        "image_sha256",
+        "platform",
+        "draft_text",
+        "model_version",
+        "angle",
+        "source",
+        "created_at",
+        "outcome",
+        "published_text",
+        "outcome_at",
+    }
+    assert info["id"][5] == 1, "id must be the primary key"
+    nullable = {name for name, row in info.items() if row[3] == 0 and row[5] == 0}
+    assert nullable == {"image_sha256", "model_version", "angle", "outcome", "published_text", "outcome_at"}
+    expected_index = [("tenant", 0), ("image_filename", 0), ("platform", 0), ("created_at", 1)]
+    assert expected_index in indexes, f"no (tenant, image_filename, platform, created_at desc) index: {indexes}"
+
+    _alembic(db_path, "downgrade", "005")
+
+    assert _version(db_path) == "005"
+    assert not _table_exists(db_path, DRAFT_TABLE)

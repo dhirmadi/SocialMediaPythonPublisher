@@ -105,7 +105,9 @@ async def main_async() -> int:
     # Optional: caption history DB for anti-repetition
     caption_store = None
     publish_store = None
+    caption_draft_store = None
     from publisher_v2.db import init_db, is_db_available
+    from publisher_v2.db.caption_draft_store import CaptionDraftStore
     from publisher_v2.db.caption_store import CaptionStore
     from publisher_v2.db.publish_store import PublishStore
 
@@ -114,6 +116,7 @@ async def main_async() -> int:
         if sf is not None:
             caption_store = CaptionStore(sf, settings=settings)
             publish_store = PublishStore(sf, lease_ttl_seconds=settings.publish_lease_ttl_seconds)
+            caption_draft_store = CaptionDraftStore(sf, settings=settings)
             log_json(logger, logging.INFO, "caption_history_db_enabled")
 
     orchestrator = WorkflowOrchestrator(
@@ -123,6 +126,7 @@ async def main_async() -> int:
         publishers,
         caption_store=caption_store,
         publish_store=publish_store,
+        caption_draft_store=caption_draft_store,
         settings=settings,
     )
 
