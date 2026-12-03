@@ -138,6 +138,24 @@ Post‑Processing:
 ## 6. Evaluation and Tuning
 - Keep a small golden set of images and expected captions
 - Monthly prompt refinements based on engagement (future)
+- `scripts/caption_eval.py` is the caption evaluation harness (PUB-049). `--offline` scores the committed
+  snapshot in CI; `--nightly` regenerates it against the fixed fixture history with the default prompts.
+- `--rolling` (PUB-102) writes captions the way production does: N independent passes (default 5) over the
+  fixture analyses, each caption fed back as that pass's history, with a tenant's `system_prompt`,
+  `role_prompt` and `voice_profile` from a `--tenant` JSON file. It writes `run_<i>.json` per pass and a
+  `report.md` table of per-run and mean shares: top content word, `word_share`, repeated and shared endings,
+  photographer handling, viewer fantasy, plus the existing opener/closer, tells, closing-question and
+  distinct-1 metrics. `--score DIR [DIR ...]` compares the run directories of two arms offline. The numbers are
+  trend signals between arms, not gates.
+
+  ```bash
+  PYTHONPATH=publisher_v2/src uv run python scripts/caption_eval.py --rolling --out build/rolling/main \
+      --tenant build/tenant.json
+  PYTHONPATH=publisher_v2/src uv run python scripts/caption_eval.py --score build/rolling/main build/rolling/branch
+  ```
+
+  The repository is public: keep a real tenant file under `build/` (gitignored) or outside the checkout.
+  Without `--tenant` the synthetic `publisher_v2/tests/fixtures/captions/tenant_example.json` is used.
 
 ## 7. Tone Control (FetLife)
 - Set tone via `system_prompt` and `role_prompt` in the INI:

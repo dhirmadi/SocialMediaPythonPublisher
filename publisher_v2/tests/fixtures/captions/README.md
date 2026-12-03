@@ -48,6 +48,16 @@ One file per platform, each holding the "last 30 published captions" the
 harness scores a new caption against. Synthesised from a varied pool of
 sentences; not production history.
 
+## `tenant_example.json` (PUB-102)
+
+A synthetic tenant file for `scripts/caption_eval.py --rolling`: an obviously
+fictional example photographer's `system_prompt` and `role_prompt`, six
+`Example voice line ...` entries as the `voice_profile`, and a few
+`voice_profile_tags`. It is the default when `--rolling` runs without
+`--tenant`, so the mode and its tests work without a real persona. It holds no
+production text. A real tenant file must never be committed here (the
+repository is public): keep it under `build/` or outside the checkout.
+
 ## `snapshot.json`, `baseline_runs/` and `caption_eval_thresholds.json`
 
 **Live model output, not hand-written fixtures** (PUB-080). The PUB-049

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Caption evaluation harness (PUB-049).
 
-Three modes, one script:
+Five modes, one script:
 
 ``--offline`` (the CI mode)
     Reads the committed fixtures only. It re-renders every fixture analysis
@@ -29,6 +29,30 @@ Three modes, one script:
     move in separate, reviewed steps, or ordinary run-to-run model variance
     silently re-baselines CI.
 
+``--rolling`` (the production-shaped mode, PUB-102)
+    Runs ``--runs`` independent passes (default 5), one after another. Each
+    pass captions the fixture analyses in name order through
+    ``AIService.create_multi_caption_pair_from_analysis`` and feeds every
+    caption back as that pass's own history (capped at the caption-history
+    ``window_size``) and every angle into its angle history, the way successive
+    production publishes do; the fixture history is not used. The tenant file
+    (``--tenant``, JSON with ``system_prompt``, ``role_prompt``,
+    ``voice_profile`` and optional ``voice_profile_tags``) supplies the prompts
+    and the voice examples; without it the committed synthetic
+    ``tenant_example.json`` is used. Pass ``i`` writes ``run_<i>.json``, and
+    ``report.md`` holds the per-run and mean metric table. Report only: there
+    are no bars. Needs ``OPENAI_API_KEY``.
+
+    WARNING: this repository is public. A real tenant file must live under
+    ``build/`` (gitignored) or outside the checkout, never anywhere it could be
+    committed. The script never writes or prints the tenant's prompt or
+    voice-profile text.
+
+``--score`` (offline, PUB-102)
+    Reads the ``run_*.json`` files of one or more ``--rolling`` output
+    directories and prints one mean row per directory, so two arms (say, main
+    and a branch) compare side by side. No network calls, no API key.
+
 Usage::
 
     PYTHONPATH=publisher_v2/src uv run python scripts/caption_eval.py --offline
@@ -37,6 +61,9 @@ Usage::
         --snapshot publisher_v2/tests/fixtures/captions/baseline_runs/run1.json \\
         --snapshot publisher_v2/tests/fixtures/captions/baseline_runs/run2.json \\
         --out publisher_v2/tests/fixtures/captions/caption_eval_thresholds.json
+    PYTHONPATH=publisher_v2/src uv run python scripts/caption_eval.py --rolling --out build/rolling/main \\
+        --runs 5 --tenant build/tenant.json
+    PYTHONPATH=publisher_v2/src uv run python scripts/caption_eval.py --score build/rolling/main build/rolling/branch
 """
 
 from __future__ import annotations
@@ -49,6 +76,7 @@ import json
 import math
 import os
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -384,14 +412,24 @@ def _fill_unused_env() -> None:
             file=sys.stderr,
         )
     if not os.environ.get("OPENAI_API_KEY"):
-        raise SystemExit("set OPENAI_API_KEY — --nightly makes real caption calls, and the loader reads the key there")
+        raise SystemExit(
+            "set OPENAI_API_KEY — --nightly and --rolling make real caption calls, and the loader reads the key there"
+        )
 
 
-def build_generator() -> Any:
-    """Build the real caption generator. The single seam the nightly mode uses.
+def build_generator(
+    system_prompt: str | None = None, role_prompt: str | None = None, caption_model: str | None = None
+) -> Any:
+    """Build the real caption generator. The single seam the nightly and rolling modes use.
 
     Nothing else in this script constructs an API client, so the offline mode
     cannot reach the network even by accident, and tests replace exactly this.
+
+    PUB-102: ``system_prompt``, ``role_prompt`` and ``caption_model``, when
+    given, override ``config.openai`` before ``CaptionGeneratorOpenAI`` is
+    constructed, so the generator derives its prompt set from them exactly as
+    it does from a tenant's runtime config. With no arguments (``--nightly``)
+    the configured values stand.
     """
     from publisher_v2.config.loader import load_application_config
     from publisher_v2.services.ai import CaptionGeneratorOpenAI
@@ -413,10 +451,21 @@ def build_generator() -> Any:
             f"could not load configuration ({type(exc).__name__}). Check OPENAI_API_KEY and the other "
             "environment variables; the underlying error is withheld because it can quote the value."
         ) from None
-    return CaptionGeneratorOpenAI(config.openai)
+    overrides = {
+        key: value
+        for key, value in (
+            ("system_prompt", system_prompt),
+            ("role_prompt", role_prompt),
+            ("caption_model", caption_model),
+        )
+        if value is not None
+    }
+    return CaptionGeneratorOpenAI(config.openai.model_copy(update=overrides))
 
 
-def build_service() -> Any:
+def build_service(
+    system_prompt: str | None = None, role_prompt: str | None = None, caption_model: str | None = None
+) -> Any:
     """Build the real :class:`AIService`. The single seam the nightly mode uses.
 
     The snapshot has to measure what production publishes, not the draft before
@@ -429,11 +478,14 @@ def build_service() -> Any:
     The analyzer is never used (this harness captions stored analyses and never
     looks at an image), but ``AIService`` requires one, so the real vision
     analyzer is built and left idle rather than faked.
+
+    The optional overrides are passed straight to :func:`build_generator`
+    (PUB-102 ``--rolling``).
     """
     from publisher_v2.config.loader import load_application_config
     from publisher_v2.services.ai import AIService, VisionAnalyzerOpenAI
 
-    generator = build_generator()
+    generator = build_generator(system_prompt=system_prompt, role_prompt=role_prompt, caption_model=caption_model)
     config = load_application_config()
     return AIService(analyzer=VisionAnalyzerOpenAI(config.openai), generator=generator)
 
@@ -535,6 +587,22 @@ def _read_thresholds(path: Path) -> dict[str, Any] | None:
     return loaded if isinstance(loaded, dict) else None
 
 
+def _generation_failed(exc: AIServiceError) -> SystemExit:
+    """The withheld-error exit for a failed caption call (``--nightly`` and ``--rolling``).
+
+    Every caption failure reaches the caller as AIServiceError, and its message
+    interpolates the upstream error — which for a rejected key carries OpenAI's
+    own partial mask of that key. Not usable material, but the script's failure
+    output should be uniformly clean, so it gets the same message-only treatment
+    as a config failure. Only AIServiceError is caught by the callers: anything
+    else is a real bug and must keep its traceback.
+    """
+    return SystemExit(
+        f"caption generation failed ({type(exc).__name__}). Check OPENAI_API_KEY, the model name and the "
+        "account's budget; the underlying error is withheld because it can quote key material."
+    )
+
+
 def run_nightly(fixtures: Path, out_dir: Path, thresholds_path: Path) -> int:
     """Regenerate the snapshot with the real generator and write the report to disk.
 
@@ -546,16 +614,7 @@ def run_nightly(fixtures: Path, out_dir: Path, thresholds_path: Path) -> int:
     try:
         snapshot = asyncio.run(_generate_snapshot(service, fixtures))
     except AIServiceError as exc:
-        # Every caption failure reaches here as AIServiceError, and its message
-        # interpolates the upstream error — which for a rejected key carries
-        # OpenAI's own partial mask of that key. Not usable material, but the
-        # script's failure output should be uniformly clean, so it gets the same
-        # message-only treatment as a config failure. Only AIServiceError is
-        # caught: anything else is a real bug and must keep its traceback.
-        raise SystemExit(
-            f"caption generation failed ({type(exc).__name__}). Check OPENAI_API_KEY, the model name and the "
-            "account's budget; the underlying error is withheld because it can quote key material."
-        ) from None
+        raise _generation_failed(exc) from None
     out_dir.mkdir(parents=True, exist_ok=True)
     new_text = json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n"
     (out_dir / "snapshot.json").write_text(new_text, encoding="utf-8")
@@ -614,13 +673,276 @@ def run_generate_thresholds(fixtures: Path, snapshot_paths: list[Path], out_path
     return 0
 
 
+# --- rolling evaluation (PUB-102) -------------------------------------------
+
+DEFAULT_TENANT = DEFAULT_FIXTURES / "tenant_example.json"
+DEFAULT_ROLLING_RUNS = 5
+DEFAULT_ROLLING_PLATFORMS = "telegram,email"
+
+# The rolling report's metric columns, in order. ``top_content_word`` holds the
+# share of the run's own top word; ``word_share`` the share of the top word
+# across all runs of the arm.
+ROLLING_COLUMNS: tuple[str, ...] = (
+    "top_content_word",
+    "word_share",
+    "repeated_ending_share",
+    "shared_ending_share",
+    "photographer_handling_share",
+    "viewer_fantasy_share",
+    "opener_closer_trigram_share",
+    "tells_lexicon_hit_rate",
+    "closing_question_share",
+    "distinct_1",
+)
+
+
+def load_tenant(path: Path) -> dict[str, Any]:
+    """Read a tenant file. Error messages name the file, never its content."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit(f"could not read tenant file {path} as JSON") from None
+    if not isinstance(raw, dict):
+        raise SystemExit(f"tenant file {path} must hold a JSON object")
+    for key in ("system_prompt", "role_prompt"):
+        value = raw.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise SystemExit(f"tenant file {path}: {key} must be a non-empty string")
+    if not _is_str_list(raw.get("voice_profile")):
+        raise SystemExit(f"tenant file {path}: voice_profile must be a list of strings")
+    tags = raw.get("voice_profile_tags")
+    if tags is not None and not (
+        isinstance(tags, dict) and all(isinstance(k, str) and _is_str_list(v) for k, v in tags.items())
+    ):
+        raise SystemExit(f"tenant file {path}: voice_profile_tags must be an object of string lists")
+    return raw
+
+
+def _is_str_list(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+async def _rolling_pass(
+    service: Any,
+    analyses: dict[str, ImageAnalysis],
+    platforms: list[str],
+    tenant: dict[str, Any],
+    specs: dict[str, CaptionSpec],
+    window: int,
+) -> dict[str, Any]:
+    """Caption every analysis in name order, feeding each caption and angle back as history.
+
+    The pass starts from empty histories, as an independent run must. History
+    is most-recent-first per platform, holds ``format_caption`` output (the text
+    production stores), and is capped at the caption-history ``window_size``;
+    angle history likewise, capped at ``angle_history_depth``. An empty caption
+    adds neither a history entry nor an angle.
+    """
+    from publisher_v2.services.ai import sample_voice_examples
+    from publisher_v2.utils.captions import format_caption
+
+    depth = angle_history_depth(window)
+    history: dict[str, list[str]] = {platform: [] for platform in specs}
+    history_angles: dict[str, list[str | None]] = {platform: [] for platform in specs}
+    entries: list[dict[str, Any]] = []
+    for name in sorted(analyses):
+        voice_examples = sample_voice_examples(
+            tenant["voice_profile"], name, tenant.get("voice_profile_tags"), platforms
+        )
+        captions, _sd_caption, _usages, angles = await service.create_multi_caption_pair_from_analysis(
+            analyses[name],
+            specs,
+            history={p: list(h) for p, h in history.items()},
+            voice_examples=voice_examples,
+            history_angles={p: list(a) for p, a in history_angles.items()},
+        )
+        for platform, caption in captions.items():
+            if not caption:
+                continue
+            spec = specs.get(platform)
+            stored = format_caption(platform, caption, smart_hashtags=spec.smart_hashtags if spec else False)
+            history[platform] = [stored, *history.get(platform, [])][:window]
+            if platform in angles:
+                history_angles[platform] = [angles[platform], *history_angles.get(platform, [])][:depth]
+        entries.append({"analysis": name, "captions": dict(captions), "angles": dict(angles)})
+    return {"entries": entries}
+
+
+async def _rolling_passes(
+    service: Any,
+    analyses: dict[str, ImageAnalysis],
+    platforms: list[str],
+    tenant: dict[str, Any],
+    runs: int,
+    out_dir: Path,
+) -> list[dict[str, Any]]:
+    """Run the passes one after another in this event loop; pass ``i`` writes ``run_<i>.json`` as it finishes."""
+    specs = await asyncio.to_thread(build_specs, platforms)
+    static = await asyncio.to_thread(get_static_config)
+    window = static.ai_prompts.caption_history.window_size
+    payloads: list[dict[str, Any]] = []
+    for index in range(1, runs + 1):
+        payload = await _rolling_pass(service, analyses, platforms, tenant, specs, window)
+        text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+        await asyncio.to_thread((out_dir / f"run_{index}.json").write_text, text, encoding="utf-8")
+        payloads.append(payload)
+    return payloads
+
+
+def _run_captions(run: dict[str, Any]) -> tuple[list[str], list[list[str]]]:
+    """``(every caption, one group of captions per photo)`` of a run payload."""
+    groups = [
+        [caption for caption in (entry.get("captions") or {}).values() if caption] for entry in run.get("entries", [])
+    ]
+    return [caption for group in groups for caption in group], groups
+
+
+def score_runs(runs: list[dict[str, Any]]) -> tuple[list[tuple[str, dict[str, float]]], dict[str, float], str]:
+    """Score each run, and their mean. Returns ``(per-run (top word, scores), mean scores, arm top word)``."""
+    arm_top, _ = metrics.top_content_word([caption for run in runs for caption in _run_captions(run)[0]])
+    per_run: list[tuple[str, dict[str, float]]] = []
+    for run in runs:
+        captions, groups = _run_captions(run)
+        top, top_share = metrics.top_content_word(captions)
+        per_run.append(
+            (
+                top,
+                {
+                    "top_content_word": top_share,
+                    "word_share": metrics.word_share(captions, arm_top),
+                    "repeated_ending_share": metrics.repeated_ending_share(captions, n=3),
+                    "shared_ending_share": metrics.shared_ending_share(groups, n=3),
+                    "photographer_handling_share": metrics.photographer_handling_share(captions),
+                    "viewer_fantasy_share": metrics.viewer_fantasy_share(captions),
+                    "opener_closer_trigram_share": metrics.opener_closer_trigram_share(captions),
+                    "tells_lexicon_hit_rate": metrics.tells_lexicon_hit_rate(captions),
+                    "closing_question_share": metrics.closing_question_share(captions),
+                    "distinct_1": metrics.distinct_n(captions, 1),
+                },
+            )
+        )
+    mean = {
+        column: (sum(scores[column] for _, scores in per_run) / len(per_run)) if per_run else 0.0
+        for column in ROLLING_COLUMNS
+    }
+    return per_run, mean, arm_top
+
+
+def _top_words(per_run: list[tuple[str, dict[str, float]]]) -> list[tuple[str, int]]:
+    """The three most frequent per-run top words, most frequent first, ties alphabetical."""
+    counts = Counter(top for top, _ in per_run if top)
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:3]
+
+
+def format_rolling_table(rows: list[tuple[str, str, dict[str, float]]]) -> str:
+    """Render ``(label, top word, scores)`` rows as the rolling markdown table."""
+    lines = [
+        "| Run | top word | " + " | ".join(ROLLING_COLUMNS) + " |",
+        "|---|---|" + "---|" * len(ROLLING_COLUMNS),
+    ]
+    for label, top, scores in rows:
+        cells = " | ".join(f"{scores[column]:.4f}" for column in ROLLING_COLUMNS)
+        lines.append(f"| {label} | {top or '—'} | {cells} |")
+    return "\n".join(lines)
+
+
+def _format_top_words(top_words: list[tuple[str, int]]) -> str:
+    return ", ".join(f"{word} ({count})" for word, count in top_words) or "(none)"
+
+
+def run_rolling(
+    fixtures: Path, out_dir: Path, runs: int, tenant_path: Path, platforms: list[str], model: str | None
+) -> int:
+    """Run ``runs`` production-shaped passes, writing ``run_<i>.json`` per pass and ``report.md``."""
+    if runs < 1:
+        raise SystemExit("--runs must be at least 1")
+    if not platforms:
+        raise SystemExit("--platforms names no platform")
+    tenant = load_tenant(tenant_path)
+    analyses = load_analyses(fixtures)
+    service = build_service(
+        system_prompt=tenant["system_prompt"], role_prompt=tenant["role_prompt"], caption_model=model
+    )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        # One event loop for every pass: the OpenAI client's connection pool is
+        # bound to the loop that opened it.
+        payloads = asyncio.run(_rolling_passes(service, analyses, platforms, tenant, runs, out_dir))
+    except AIServiceError as exc:
+        raise _generation_failed(exc) from None
+
+    per_run, mean, arm_top = score_runs(payloads)
+    top_words = _top_words(per_run)
+    rows = [(f"run_{i}", top, scores) for i, (top, scores) in enumerate(per_run, start=1)]
+    rows.append(("mean", arm_top, mean))
+    table = format_rolling_table(rows)
+    summary = [
+        f"word_share is the share of `{arm_top or '—'}`, the top content word across all runs.",
+        f"Most frequent top words across runs: {_format_top_words(top_words)}",
+    ]
+    report = "\n".join(
+        [
+            "# Caption evaluation: rolling passes (PUB-102)",
+            "",
+            f"{runs} pass(es) over {len(analyses)} fixture analyses, platforms {', '.join(platforms)}.",
+            "Report only: lexicon metrics are trend signals between arms, not verdicts.",
+            "",
+            table,
+            "",
+            *summary,
+            "",
+        ]
+    )
+    (out_dir / "report.md").write_text(report, encoding="utf-8")
+    print(table)  # noqa: T201 — operator-facing
+    for line in summary:
+        print(line)  # noqa: T201
+    print(f"wrote {runs} run file(s) and {out_dir / 'report.md'}")  # noqa: T201
+    return 0
+
+
+def _run_files(directory: Path) -> list[Path]:
+    """``run_*.json`` in ``directory``, ordered by run number."""
+
+    def _index(path: Path) -> tuple[int, str]:
+        suffix = path.stem.split("_", 1)[1]
+        return (int(suffix), "") if suffix.isdigit() else (sys.maxsize, suffix)
+
+    return sorted(directory.glob("run_*.json"), key=_index)
+
+
+def run_score(directories: list[Path]) -> int:
+    """Print one mean row per ``--rolling`` output directory. No network, no API key."""
+    files = {directory: _run_files(directory) for directory in directories}
+    empty = [str(directory) for directory, paths in files.items() if not paths]
+    if empty:
+        raise SystemExit("no run_*.json files in: " + ", ".join(empty))
+    rows: list[tuple[str, str, dict[str, float]]] = []
+    summary: list[str] = []
+    for directory, paths in files.items():
+        runs = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
+        per_run, mean, arm_top = score_runs(runs)
+        top_words = _top_words(per_run)
+        rows.append((str(directory), arm_top, mean))
+        summary.append(
+            f"{directory}: {len(runs)} run(s); word_share of `{arm_top or '—'}`; "
+            f"top words {_format_top_words(top_words)}"
+        )
+    print(format_rolling_table(rows))  # noqa: T201 — operator-facing
+    for line in summary:
+        print(line)  # noqa: T201
+    return 0
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse the CLI arguments; see the module docstring for the three modes."""
+    """Parse the CLI arguments; see the module docstring for the five modes."""
     parser = argparse.ArgumentParser(description="Caption evaluation harness (PUB-049).")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--offline", action="store_true", help="Score the committed snapshot; no network calls")
     mode.add_argument("--nightly", action="store_true", help="Regenerate the snapshot with the real generator")
     mode.add_argument("--generate-thresholds", action="store_true", help="Derive the bars from one or more snapshots")
+    mode.add_argument("--rolling", action="store_true", help="Run production-shaped passes with a tenant file")
+    mode.add_argument("--score", nargs="+", metavar="DIR", default=None, help="Compare --rolling output directories")
     parser.add_argument("--fixtures", default=str(DEFAULT_FIXTURES), help="Fixture directory")
     parser.add_argument(
         "--snapshot",
@@ -629,7 +951,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Snapshot to score; repeat with --generate-thresholds to derive bars from several runs",
     )
     parser.add_argument("--thresholds", default=str(DEFAULT_THRESHOLDS), help="Thresholds file to score against")
-    parser.add_argument("--out", default=None, help="Output directory (--nightly) or file (--generate-thresholds)")
+    parser.add_argument(
+        "--out", default=None, help="Output directory (--nightly, --rolling) or file (--generate-thresholds)"
+    )
+    parser.add_argument("--runs", type=int, default=DEFAULT_ROLLING_RUNS, help="Passes for --rolling")
+    parser.add_argument(
+        "--tenant",
+        default=str(DEFAULT_TENANT),
+        help="Tenant JSON for --rolling; keep a real one under build/ or outside the checkout",
+    )
+    parser.add_argument(
+        "--platforms", default=DEFAULT_ROLLING_PLATFORMS, help="Comma-separated platforms for --rolling"
+    )
+    parser.add_argument("--model", default=None, help="Caption model for --rolling (default: the configured one)")
     return parser.parse_args(argv)
 
 
@@ -646,6 +980,13 @@ def main(argv: list[str] | None = None) -> int:
         if not args.out:
             raise SystemExit("--nightly needs --out DIR")
         return run_nightly(fixtures, Path(args.out), Path(args.thresholds))
+    if args.rolling:
+        if not args.out:
+            raise SystemExit("--rolling needs --out DIR")
+        platforms = [platform.strip() for platform in args.platforms.split(",") if platform.strip()]
+        return run_rolling(fixtures, Path(args.out), args.runs, Path(args.tenant), platforms, args.model)
+    if args.score:
+        return run_score([Path(directory) for directory in args.score])
     if not args.out:
         raise SystemExit("--generate-thresholds needs --out FILE")
     return run_generate_thresholds(fixtures, snapshots, Path(args.out))
