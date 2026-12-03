@@ -1,0 +1,119 @@
+# PUB-103: An LLM Judge Calibrated Against the Owner's Scores
+
+| Field | Value |
+|-------|-------|
+| **ID** | PUB-103 |
+| **Category** | AI |
+| **Priority** | P1 |
+| **Effort** | M |
+| **Status** | In Progress |
+| **Issue** | none filed: step 3 (second half) of the 2026-12-03 caption improvement plan |
+| **Dependencies** | PUB-102 (deployed v61) |
+
+## User Story
+
+As the owner, I want a judge that scores a caption the way I would, so that prompt changes and
+best-of-n selection (next item) are judged on quality, not only on word counts.
+
+## Problem
+
+PUB-102's metrics count words and patterns: repeated words, shared endings, first-person handling,
+viewer invitations. They cannot tell a vivid caption from a flat one, or say whether a caption
+sounds like the tenant. The owner can, but cannot rate every run.
+
+On 2026-12-03 a judged set was pulled from production, outside git: 30 published fetlife photos,
+each with a fresh vision analysis, the caption published under the old persona and one written by
+the new persona, scored 1–5 by the owner, blind. Only 9 of 102 published captions differed from the
+model's draft, so the published text is not an owner-written gold standard; the owner's scores are.
+
+The repository is public: the judged set, the owner's scores and the tenant persona are never
+committed.
+
+## Desired Outcome
+
+`CaptionJudge` scores one caption 1–5 for one photo against the tenant's persona. The harness
+reports how closely it agrees with the owner (`--calibrate`) and adds a mean judge score per arm to
+the rolling comparison (`--judge`).
+
+## Scope
+
+**In:**
+- `publisher_v2/services/caption_judge.py`: `CaptionJudge` and its rubric prompt.
+- `--calibrate` and `--judge` modes in `scripts/caption_eval.py`.
+- A committed synthetic judged-set fixture.
+
+**Out:**
+- Any production call site: the judge runs only from the harness until PUB-104 (best-of-n).
+- Exporting the judged set from production (a one-off; the file format is the contract).
+- CI gating on judge scores.
+
+## Acceptance Criteria
+
+- **AC1** `CaptionJudge(client, model)` has `async score(analysis: ImageAnalysis, caption: str,
+  persona: str, voice_examples: Sequence[str] = ()) -> JudgeVerdict`, where `JudgeVerdict` is a
+  frozen dataclass `(score: int, reason: str)`. It sends one chat completion with
+  `response_format={"type": "json_object"}` and `temperature=0`: a system message holding the
+  rubric and the persona, and a user message holding the analysis fields that are set and the
+  caption. The rubric scores 1–5 on: names what is visible in this photograph; about the model, not
+  the photographer; never invites the viewer's fantasies or hints at what is not visible; no stock
+  or repeated phrasing; sounds like the persona and the voice examples. 5 means publish as is,
+  1 unusable.
+- **AC2** The reply's `score` is an integer 1–5 (a whole-number float is accepted); `reason` is a
+  string, cut to 300 characters. A reply that is not JSON, lacks `score`, has a non-whole score
+  (4.5) or a score outside 1–5 raises `AIServiceError` without the reply text. An empty or
+  whitespace-only caption scores 1 without a call.
+- **AC3** No caption, persona or reason text is logged; `caption_judge_scored` is logged with
+  `score` and `model` only.
+- **AC4** `--calibrate FILE --tenant PATH [--judge-model NAME]` reads
+  `{"items": [{"id", "analysis", "caption", "owner_score", "arm"?}]}` (`analysis` an
+  `ImageAnalysis` field dump, `owner_score` an integer 1–5, `arm` an optional label); a malformed
+  file exits non-zero naming the path and the item id, never caption text. It judges every item with
+  the tenant's system prompt as the persona and its voice profile as voice examples (sampled with
+  `sample_voice_examples(voice_profile, item id, voice_profile_tags)`), then prints: the item count,
+  Spearman rank correlation between judge and owner scores (average ranks for ties; `n/a` when
+  either side is constant), the share of items within one point, the mean owner and mean judge score
+  per arm, and `judge accepted` when Spearman ≥ 0.6, else `judge not accepted`. It writes
+  `FILE`'s sibling `calibration.json` with `{id, owner_score, judge_score, reason}` per item. It
+  exits 0 either way; a generation failure exits non-zero with the existing withheld-error message.
+- **AC5** `--judge DIR [DIR ...] --tenant PATH [--fixtures DIR] [--judge-model NAME]` judges every
+  non-empty caption in each directory's `run_*.json` against the fixture analysis named by its entry
+  (voice examples `sample_voice_examples(voice_profile, analysis name, voice_profile_tags)`) and prints one row per directory: mean judge score, share of captions scoring 4 or 5, share scoring
+  1 or 2, and the caption count. It writes `DIR/judge.json` with `{run, analysis, platform, score,
+  reason}` per caption. A directory without run files exits non-zero naming it.
+- **AC6** The judge model defaults to the configured `vision_model` (the stronger configured model)
+  and `--judge-model` overrides it. The modes reach OpenAI only through one seam,
+  `build_judge(model)`, which resolves `None` to the configured `vision_model`, so tests replace it. No console line contains caption, persona or reason
+  text. `--offline`, `--nightly`, `--generate-thresholds`, `--rolling` and `--score` behave as before.
+
+## Test-first targets
+
+| AC | Test name (exact function) | File |
+|----|----------------------------|------|
+| AC1 | `test_judge_sends_rubric_persona_analysis_and_caption` | `publisher_v2/tests/test_caption_judge.py` |
+| AC2 | `test_judge_parses_score_and_trims_reason` | same |
+| AC2 | `test_judge_rejects_malformed_reply_without_echo` | same |
+| AC2 | `test_judge_empty_caption_scores_one_without_call` | same |
+| AC3 | `test_judge_logs_score_only` | same |
+| AC4 | `test_calibrate_reports_spearman_and_arm_means` | `publisher_v2/tests/test_caption_eval_judge.py` |
+| AC4 | `test_calibrate_spearman_handles_ties_and_constant_scores` | same |
+| AC4 | `test_calibrate_rejects_malformed_file` | same |
+| AC5 | `test_judge_mode_scores_run_directories` | same |
+| AC5 | `test_judge_mode_rejects_directory_without_runs` | same |
+| AC6 | `test_judge_modes_never_print_caption_text` | same |
+| AC6 | `test_existing_modes_unchanged_by_judge` | same |
+
+Mock boundary: `install_fake_openai` / `FakeOpenAI` for `CaptionJudge`; a fake judge returned from a
+monkeypatched `build_judge()` for the harness modes. No network.
+
+## Risks
+
+- 60 owner scores from one session are a small sample; Spearman on them is a rough check, so 0.6 is
+  a floor for using the judge to rank drafts, not proof that it reads like the owner.
+- A judge from the same model family as the writer may favour its own style; the default judge
+  model is the vision model, not the caption model, for that reason.
+- Each judged caption costs one call; `--judge` over five runs of 20 analyses and two platforms is
+  200 calls.
+
+## Related
+
+- PUB-102 (rolling eval), PUB-104 (best-of-n selection, next), PUB-049 (harness).

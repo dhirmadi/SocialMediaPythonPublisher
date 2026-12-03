@@ -1,0 +1,191 @@
+"""PUB-103 AC1-AC3: ``publisher_v2.services.caption_judge.CaptionJudge``.
+
+The OpenAI client is injected (``CaptionJudge(client, model)``), so the shared
+``FakeOpenAI`` from ``caption_pipeline_fakes`` is passed straight in: it records
+every ``chat.completions.create`` call and replays a script of replies. No
+``AsyncOpenAI`` is patched and nothing reaches the network.
+
+Every caption, persona, voice-example and reason string below carries a marker
+that occurs nowhere else in the repository, so a leak is a plain substring search.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import logging
+
+import pytest
+from caption_pipeline_fakes import FakeOpenAI, system_text, user_text
+
+from publisher_v2.core.exceptions import AIServiceError
+from publisher_v2.core.models import ImageAnalysis
+
+JUDGE_MODEL = "judge-model-zqx"
+
+CAPTION = "QJCAPTIONMARK The rope end lies untrimmed on the boards while she waits."
+PERSONA = "QJPERSONAMARK synthetic persona: a lighthouse keeper who photographs rope work"
+VOICE = ["QJVOICEMARK1 the lamp did the work tonight.", "QJVOICEMARK2 one frame kept out of forty."]
+REASON = "QJREASONMARK names the rope end and stays with the model"
+
+DESCRIPTION = "QJDESCMARK a woman kneels on bare floorboards with hemp rope across her shoulders"
+MOOD = "QJMOODMARK patient"
+LIGHTING = "QJLIGHTMARK hard window light from the left"
+DETAIL = "QJDETAILMARK a frayed rope end left deliberately untrimmed"
+
+
+def _analysis() -> ImageAnalysis:
+    """Set: description, mood, lighting, distinctive_detail. Unset: pose, background, composition, alt_text."""
+    return ImageAnalysis(
+        description=DESCRIPTION,
+        mood=MOOD,
+        lighting=LIGHTING,
+        distinctive_detail=DETAIL,
+    )
+
+
+def _judge(fake: FakeOpenAI):  # noqa: ANN202 — the type lives in the module under test
+    from publisher_v2.services.caption_judge import CaptionJudge
+
+    return CaptionJudge(fake, JUDGE_MODEL)
+
+
+# --- AC1: one call, rubric + persona in system, analysis + caption in user ------
+
+
+async def test_judge_sends_rubric_persona_analysis_and_caption() -> None:
+    from publisher_v2.services.caption_judge import JudgeVerdict
+
+    fake = FakeOpenAI(script=[{"score": 4, "reason": REASON}])
+    verdict = await _judge(fake).score(_analysis(), CAPTION, PERSONA, voice_examples=VOICE)
+
+    assert dataclasses.is_dataclass(JudgeVerdict), "JudgeVerdict must be a dataclass"
+    assert [f.name for f in dataclasses.fields(JudgeVerdict)] == ["score", "reason"]
+    assert verdict == JudgeVerdict(score=4, reason=REASON)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        verdict.score = 5  # type: ignore[misc]
+
+    assert len(fake.calls) == 1, f"expected exactly one chat completion, got {len(fake.calls)}"
+    call = fake.calls[0]
+    assert call.get("model") == JUDGE_MODEL
+    assert call.get("response_format") == {"type": "json_object"}
+    assert call.get("temperature") == 0
+    roles = [dict(m).get("role") for m in call.get("messages", [])]
+    assert roles.count("system") == 1 and roles.count("user") == 1, f"one system and one user message: {roles}"
+
+    system = system_text(call)
+    user = user_text(call)
+    # The persona lives with the rubric, never with the caption.
+    assert PERSONA in system, "the persona must be in the system message"
+    assert CAPTION not in system, "the caption belongs in the user message"
+    # The rubric: 1-5, and the five criteria.
+    lowered = system.lower()
+    assert "1" in system and "5" in system, "the rubric must state the 1-5 scale"
+    for word in ("visible", "photographer", "viewer", "repeat", "persona"):
+        assert word in lowered, f"the rubric must cover the {word!r} criterion"
+    assert "publish" in lowered, "the rubric must anchor 5 as 'publish as is'"
+    assert "unusable" in lowered, "the rubric must anchor 1 as 'unusable'"
+    # Voice examples are what the persona criterion compares against.
+    everything = system + "\n" + user
+    for line in VOICE:
+        assert line in everything, f"voice example {line[:12]!r} never reached the judge"
+
+    # The user message: the set analysis fields and the caption; no unset field.
+    assert CAPTION in user
+    for value in (DESCRIPTION, MOOD, LIGHTING, DETAIL):
+        assert value in user, f"set analysis field {value[:12]!r} missing from the user message"
+    assert PERSONA not in user, "the persona belongs in the system message"
+    user_lowered = user.lower()
+    for unset in ("pose", "background", "composition", "alt_text"):
+        assert unset not in user_lowered, f"unset analysis field {unset!r} must not be sent"
+
+
+# --- AC2: parsing ----------------------------------------------------------------
+
+
+async def test_judge_parses_score_and_trims_reason() -> None:
+    long_reason = "QJLONGREASON " + "x" * 600
+    fake = FakeOpenAI(
+        script=[
+            {"score": 5.0, "reason": "whole-number float"},
+            {"score": 1, "reason": long_reason},
+            {"score": 3, "reason": "short"},
+        ]
+    )
+    judge = _judge(fake)
+
+    first = await judge.score(_analysis(), CAPTION, PERSONA)
+    assert first.score == 5 and type(first.score) is int, f"5.0 must become the int 5, got {first.score!r}"
+    assert first.reason == "whole-number float"
+
+    second = await judge.score(_analysis(), CAPTION, PERSONA)
+    assert second.score == 1
+    assert len(second.reason) == 300, f"reason must be cut to 300 characters, got {len(second.reason)}"
+    assert second.reason == long_reason[:300]
+
+    third = await judge.score(_analysis(), CAPTION, PERSONA)
+    assert (third.score, third.reason) == (3, "short")
+    assert len(fake.calls) == 3
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "QJLEAKREPLY this is not json at all",
+        {"reason": "QJLEAKREPLY no score key"},
+        {"score": 0, "reason": "QJLEAKREPLY below the scale"},
+        {"score": 6, "reason": "QJLEAKREPLY above the scale"},
+        {"score": 4.5, "reason": "QJLEAKREPLY not a whole number"},
+        # An SDK error (bad key, rate limit, timeout) must surface as AIServiceError too,
+        # without its message: the harness withholds only AIServiceError text.
+        ConnectionError("QJLEAKREPLY Incorrect API key provided: sk-pro****MASK"),
+    ],
+    ids=["not-json", "no-score", "score-0", "score-6", "score-4.5", "sdk-error"],
+)
+async def test_judge_rejects_malformed_reply_without_echo(reply: object) -> None:
+    fake = FakeOpenAI(script=[reply])
+    with pytest.raises(AIServiceError) as excinfo:
+        await _judge(fake).score(_analysis(), CAPTION, PERSONA)
+    rendered = str(excinfo.value) + repr(excinfo.value) + repr(excinfo.value.args)
+    err = excinfo.value
+    assert err.__cause__ is None and (err.__context__ is None or err.__suppress_context__), "no chained error"
+    assert "QJLEAKREPLY" not in rendered, "the error must not quote the reply text"
+    assert len(fake.calls) == 1
+
+
+async def test_judge_empty_caption_scores_one_without_call() -> None:
+    from publisher_v2.services.caption_judge import JudgeVerdict
+
+    fake = FakeOpenAI(script=[AssertionError("an empty caption must not reach OpenAI")])
+    verdict = await _judge(fake).score(_analysis(), "", PERSONA, voice_examples=VOICE)
+    assert isinstance(verdict, JudgeVerdict)
+    assert verdict.score == 1
+    assert isinstance(verdict.reason, str)
+    assert not fake.calls, "an empty caption must be scored without a call"
+
+
+# --- AC3: logging ----------------------------------------------------------------
+
+
+async def test_judge_logs_score_only(caplog: pytest.LogCaptureFixture) -> None:
+    fake = FakeOpenAI(script=[{"score": 4, "reason": REASON}])
+    with caplog.at_level(logging.DEBUG):
+        verdict = await _judge(fake).score(_analysis(), CAPTION, PERSONA, voice_examples=VOICE)
+    assert verdict.score == 4
+
+    for marker in ("QJCAPTIONMARK", "QJPERSONAMARK", "QJVOICEMARK", "QJREASONMARK"):
+        assert marker not in caplog.text, f"the log carries {marker}"
+
+    scored = []
+    for record in caplog.records:
+        try:
+            entry = json.loads(record.getMessage())
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("message") == "caption_judge_scored":
+            scored.append(entry)
+    assert len(scored) == 1, f"expected one caption_judge_scored line, got {len(scored)}"
+    fields = set(scored[0]) - {"message", "timestamp"}
+    assert fields == {"score", "model"}, f"caption_judge_scored must carry score and model only, got {fields}"
+    assert scored[0]["score"] == 4
+    assert scored[0]["model"] == JUDGE_MODEL

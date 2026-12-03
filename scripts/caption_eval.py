@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Caption evaluation harness (PUB-049).
 
-Five modes, one script:
+Seven modes, one script:
 
 ``--offline`` (the CI mode)
     Reads the committed fixtures only. It re-renders every fixture analysis
@@ -53,6 +53,26 @@ Five modes, one script:
     directories and prints one mean row per directory, so two arms (say, main
     and a branch) compare side by side. No network calls, no API key.
 
+``--calibrate`` (the judge check, PUB-103)
+    Reads an owner-scored judged set (``{"items": [{"id", "analysis",
+    "caption", "owner_score", "arm"?}]}``), scores every caption with
+    ``CaptionJudge`` against the tenant file's ``system_prompt`` and sampled
+    voice profile, and prints the item count, the Spearman rank correlation
+    with the owner's scores, the share within one point, the per-arm means and
+    whether the judge is accepted (Spearman >= 0.6). Writes ``calibration.json``
+    beside the file. Needs ``OPENAI_API_KEY``. The judged set holds the owner's
+    scores and real captions: like a tenant file, never commit it.
+
+``--judge`` (judge scores per arm, PUB-103)
+    Scores every non-empty caption in the ``run_*.json`` files of one or more
+    ``--rolling`` directories with ``CaptionJudge`` and prints one row per
+    directory: mean score, share scoring 4-5, share scoring 1-2, caption count.
+    Writes ``judge.json`` into each directory. Needs ``OPENAI_API_KEY``.
+
+    Both judge modes default to the configured ``vision_model``
+    (``--judge-model`` overrides it) and never print caption, persona or
+    reason text.
+
 Usage::
 
     PYTHONPATH=publisher_v2/src uv run python scripts/caption_eval.py --offline
@@ -64,6 +84,10 @@ Usage::
     PYTHONPATH=publisher_v2/src uv run python scripts/caption_eval.py --rolling --out build/rolling/main \\
         --runs 5 --tenant build/tenant.json
     PYTHONPATH=publisher_v2/src uv run python scripts/caption_eval.py --score build/rolling/main build/rolling/branch
+    PYTHONPATH=publisher_v2/src uv run python scripts/caption_eval.py --calibrate build/judged/judged.json \\
+        --tenant build/tenant.json
+    PYTHONPATH=publisher_v2/src uv run python scripts/caption_eval.py --judge build/rolling/main build/rolling/branch \\
+        --tenant build/tenant.json
 """
 
 from __future__ import annotations
@@ -413,30 +437,18 @@ def _fill_unused_env() -> None:
         )
     if not os.environ.get("OPENAI_API_KEY"):
         raise SystemExit(
-            "set OPENAI_API_KEY — --nightly and --rolling make real caption calls, and the loader reads the key there"
+            "set OPENAI_API_KEY — --nightly, --rolling, --calibrate and --judge make real OpenAI calls, "
+            "and the loader reads the key there"
         )
 
 
-def build_generator(
-    system_prompt: str | None = None, role_prompt: str | None = None, caption_model: str | None = None
-) -> Any:
-    """Build the real caption generator. The single seam the nightly and rolling modes use.
-
-    Nothing else in this script constructs an API client, so the offline mode
-    cannot reach the network even by accident, and tests replace exactly this.
-
-    PUB-102: ``system_prompt``, ``role_prompt`` and ``caption_model``, when
-    given, override ``config.openai`` before ``CaptionGeneratorOpenAI`` is
-    constructed, so the generator derives its prompt set from them exactly as
-    it does from a tenant's runtime config. With no arguments (``--nightly``)
-    the configured values stand.
-    """
+def _load_config() -> Any:
+    """Fill the unused config, then load the application config with its errors made safe to print."""
     from publisher_v2.config.loader import load_application_config
-    from publisher_v2.services.ai import CaptionGeneratorOpenAI
 
     _fill_unused_env()
     try:
-        config = load_application_config()
+        return load_application_config()
     except ConfigurationError as exc:
         # This one names missing environment VARIABLES and never quotes their
         # values, so withholding it would cost the operator the only thing that
@@ -451,6 +463,26 @@ def build_generator(
             f"could not load configuration ({type(exc).__name__}). Check OPENAI_API_KEY and the other "
             "environment variables; the underlying error is withheld because it can quote the value."
         ) from None
+
+
+def build_generator(
+    system_prompt: str | None = None, role_prompt: str | None = None, caption_model: str | None = None
+) -> Any:
+    """Build the real caption generator. The single seam the nightly and rolling modes use.
+
+    Nothing else in this script constructs an API client except
+    :func:`build_judge`, so the offline mode cannot reach the network even by
+    accident, and tests replace exactly these seams.
+
+    PUB-102: ``system_prompt``, ``role_prompt`` and ``caption_model``, when
+    given, override ``config.openai`` before ``CaptionGeneratorOpenAI`` is
+    constructed, so the generator derives its prompt set from them exactly as
+    it does from a tenant's runtime config. With no arguments (``--nightly``)
+    the configured values stand.
+    """
+    from publisher_v2.services.ai import CaptionGeneratorOpenAI
+
+    config = _load_config()
     overrides = {
         key: value
         for key, value in (
@@ -488,6 +520,28 @@ def build_service(
     generator = build_generator(system_prompt=system_prompt, role_prompt=role_prompt, caption_model=caption_model)
     config = load_application_config()
     return AIService(analyzer=VisionAnalyzerOpenAI(config.openai), generator=generator)
+
+
+def build_judge(model: str | None = None) -> Any:
+    """Build the real :class:`CaptionJudge`. The single seam ``--calibrate`` and ``--judge`` use (PUB-103).
+
+    ``model`` ``None`` resolves to the configured ``vision_model``: the stronger
+    configured model, and not the caption model, so the judge is less likely to
+    favour the writer's own style.
+    """
+    import httpx
+    from openai import AsyncOpenAI
+
+    from publisher_v2.services.caption_judge import CaptionJudge
+
+    config = _load_config()
+    # SDK default retries kept on purpose: production clients set max_retries=0 because
+    # tenacity retries for them (#84); the judge has no tenacity layer, so this is its only retry.
+    client = AsyncOpenAI(
+        api_key=config.openai.api_key,
+        timeout=httpx.Timeout(config.openai.request_timeout_seconds, connect=5.0),
+    )
+    return CaptionJudge(client, model or config.openai.vision_model)
 
 
 async def _generate_snapshot(service: Any, fixtures: Path) -> dict[str, Any]:
@@ -934,8 +988,216 @@ def run_score(directories: list[Path]) -> int:
     return 0
 
 
+# --- the caption judge (PUB-103) --------------------------------------------
+
+# The Spearman correlation with the owner's scores the judge must reach before
+# it ranks drafts (AC4). A floor for a small sample, not proof of agreement.
+JUDGE_ACCEPT_SPEARMAN = 0.6
+
+
+def _average_ranks(values: list[float]) -> list[float]:
+    """1-based ranks of ``values``; tied values share the mean of the ranks they span."""
+    order = sorted(range(len(values)), key=lambda i: values[i])
+    ranks = [0.0] * len(values)
+    start = 0
+    while start < len(order):
+        end = start
+        while end + 1 < len(order) and values[order[end + 1]] == values[order[start]]:
+            end += 1
+        rank = (start + end) / 2 + 1
+        for position in range(start, end + 1):
+            ranks[order[position]] = rank
+        start = end + 1
+    return ranks
+
+
+def spearman(xs: list[float], ys: list[float]) -> float | None:
+    """Spearman rank correlation: Pearson on average ranks. ``None`` when either side is constant."""
+    if len(xs) != len(ys) or len(xs) < 2:
+        return None
+    rx, ry = _average_ranks(xs), _average_ranks(ys)
+    mx, my = sum(rx) / len(rx), sum(ry) / len(ry)
+    cov = sum((a - mx) * (b - my) for a, b in zip(rx, ry, strict=True))
+    vx = sum((a - mx) ** 2 for a in rx)
+    vy = sum((b - my) ** 2 for b in ry)
+    if vx == 0 or vy == 0:
+        return None
+    return cov / math.sqrt(vx * vy)
+
+
+def load_judged_set(path: Path) -> list[dict[str, Any]]:
+    """Read and validate a ``--calibrate`` file. Errors name the file and the item id, never caption text.
+
+    Returns one ``{id, analysis (ImageAnalysis), caption, owner_score, arm}`` per item.
+    """
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit(f"could not read judged set {path} as JSON") from None
+    items = raw.get("items") if isinstance(raw, dict) else None
+    if not isinstance(items, list) or not items:
+        raise SystemExit(f"judged set {path}: items must be a non-empty list")
+    known = {f.name for f in dataclasses.fields(ImageAnalysis)}
+    loaded: list[dict[str, Any]] = []
+    for index, item in enumerate(items, start=1):
+        if not isinstance(item, dict):
+            raise SystemExit(f"judged set {path}: item #{index} must be an object")
+        item_id = item.get("id")
+        if not isinstance(item_id, str) or not item_id.strip():
+            raise SystemExit(f"judged set {path}: item #{index} has no string id")
+        where = f"judged set {path}: item {item_id}"
+        analysis_raw = item.get("analysis")
+        if not isinstance(analysis_raw, dict) or not all(
+            isinstance(analysis_raw.get(key), str) for key in ("description", "mood")
+        ):
+            raise SystemExit(f"{where}: analysis must be an object with string description and mood")
+        try:
+            analysis = ImageAnalysis(**{k: v for k, v in analysis_raw.items() if k in known})
+        except TypeError:
+            raise SystemExit(f"{where}: analysis is not an ImageAnalysis field dump") from None
+        if not isinstance(item.get("caption"), str):
+            raise SystemExit(f"{where}: caption must be a string")
+        owner = item.get("owner_score")
+        if isinstance(owner, bool) or not isinstance(owner, int) or not 1 <= owner <= 5:
+            raise SystemExit(f"{where}: owner_score must be an integer 1-5")
+        arm = item.get("arm")
+        if arm is not None and not isinstance(arm, str):
+            raise SystemExit(f"{where}: arm must be a string")
+        loaded.append(
+            {"id": item_id, "analysis": analysis, "caption": item["caption"], "owner_score": owner, "arm": arm}
+        )
+    return loaded
+
+
+async def _judge_all(judge: Any, jobs: list[tuple[ImageAnalysis, str, str, list[str]]]) -> list[Any]:
+    """Judge ``(analysis, caption, persona, voice examples)`` jobs one after another in this event loop."""
+    try:
+        return [
+            await judge.score(analysis, caption, persona, voice_examples=voice)
+            for analysis, caption, persona, voice in jobs
+        ]
+    finally:
+        close = getattr(getattr(judge, "client", None), "close", None)
+        if close is not None:
+            await close()
+
+
+def _run_judge(judge: Any, jobs: list[tuple[ImageAnalysis, str, str, list[str]]]) -> list[Any]:
+    """Run every judge call in one event loop (the client's pool is bound to it); withhold failures."""
+    try:
+        return asyncio.run(_judge_all(judge, jobs))
+    except AIServiceError as exc:
+        raise _generation_failed(exc) from None
+
+
+def run_calibrate(path: Path, tenant_path: Path, judge_model: str | None) -> int:
+    """Judge the owner-scored set at ``path`` and report the agreement; writes ``calibration.json`` beside it."""
+    from publisher_v2.services.ai import sample_voice_examples
+
+    items = load_judged_set(path)
+    tenant = load_tenant(tenant_path)
+    persona = tenant["system_prompt"]
+    jobs = [
+        (
+            item["analysis"],
+            item["caption"],
+            persona,
+            sample_voice_examples(tenant["voice_profile"], item["id"], tenant.get("voice_profile_tags")),
+        )
+        for item in items
+    ]
+    judge = build_judge(judge_model)
+    verdicts = _run_judge(judge, jobs)
+
+    owner = [float(item["owner_score"]) for item in items]
+    judged = [float(verdict.score) for verdict in verdicts]
+    rho = spearman(owner, judged)
+    within = sum(1 for a, b in zip(owner, judged, strict=True) if abs(a - b) <= 1) / len(items)
+    arms: dict[str, list[tuple[float, float]]] = {}
+    for item, a, b in zip(items, owner, judged, strict=True):
+        arms.setdefault(item["arm"] or "(no arm)", []).append((a, b))
+
+    rows = [
+        {"id": item["id"], "owner_score": item["owner_score"], "judge_score": verdict.score, "reason": verdict.reason}
+        for item, verdict in zip(items, verdicts, strict=True)
+    ]
+    out_path = path.parent / "calibration.json"
+    out_path.write_text(json.dumps({"items": rows}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    accepted = rho is not None and rho >= JUDGE_ACCEPT_SPEARMAN
+    print(f"items: {len(items)}")  # noqa: T201 — operator-facing; numbers only, never caption text
+    print(f"spearman: {'n/a' if rho is None else f'{rho:.4f}'}")  # noqa: T201
+    print(f"within one point: {within:.4f}")  # noqa: T201
+    for arm, pairs in sorted(arms.items()):
+        owner_mean = sum(a for a, _ in pairs) / len(pairs)
+        judge_mean = sum(b for _, b in pairs) / len(pairs)
+        print(f"arm {arm}: owner mean {owner_mean:.4f}, judge mean {judge_mean:.4f}, n={len(pairs)}")  # noqa: T201
+    print(f"{'judge accepted' if accepted else 'judge not accepted'} (threshold {JUDGE_ACCEPT_SPEARMAN})")  # noqa: T201
+    print(f"wrote {out_path}")  # noqa: T201
+    return 0
+
+
+def run_judge(directories: list[Path], tenant_path: Path, fixtures: Path, judge_model: str | None) -> int:
+    """Judge every non-empty caption in each ``--rolling`` directory; one row per directory, ``judge.json`` each."""
+    from publisher_v2.services.ai import sample_voice_examples
+
+    files = {directory: _run_files(directory) for directory in directories}
+    empty = [str(directory) for directory, paths in files.items() if not paths]
+    if empty:
+        raise SystemExit("no run_*.json files in: " + ", ".join(empty))
+    tenant = load_tenant(tenant_path)
+    persona = tenant["system_prompt"]
+    analyses = load_analyses(fixtures)
+
+    # (directory, run, analysis name, platform) per job, in job order.
+    keys: list[tuple[Path, str, str, str]] = []
+    jobs: list[tuple[ImageAnalysis, str, str, list[str]]] = []
+    for directory, paths in files.items():
+        for path in paths:
+            try:
+                run = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                raise SystemExit(f"could not read run file {path} as JSON") from None
+            for entry in run.get("entries", []) if isinstance(run, dict) else []:
+                name = str(entry.get("analysis", ""))
+                for platform, caption in (entry.get("captions") or {}).items():
+                    if not isinstance(caption, str) or not caption.strip():
+                        continue
+                    if name not in analyses:
+                        raise SystemExit(f"{path}: analysis {name!r} is not in the fixtures at {fixtures}")
+                    voice = sample_voice_examples(tenant["voice_profile"], name, tenant.get("voice_profile_tags"))
+                    keys.append((directory, path.stem, name, platform))
+                    jobs.append((analyses[name], caption, persona, voice))
+
+    judge = build_judge(judge_model)
+    verdicts = _run_judge(judge, jobs)
+
+    per_dir: dict[Path, list[dict[str, Any]]] = {directory: [] for directory in directories}
+    for (directory, run_label, name, platform), verdict in zip(keys, verdicts, strict=True):
+        per_dir[directory].append(
+            {"run": run_label, "analysis": name, "platform": platform, "score": verdict.score, "reason": verdict.reason}
+        )
+
+    lines = ["| Directory | mean score | share 4-5 | share 1-2 | captions |", "|---|---|---|---|---|"]
+    for directory, rows in per_dir.items():
+        scores = [row["score"] for row in rows]
+        if scores:
+            mean = f"{sum(scores) / len(scores):.4f}"
+            high = f"{sum(1 for s in scores if s >= 4) / len(scores):.4f}"
+            low = f"{sum(1 for s in scores if s <= 2) / len(scores):.4f}"
+        else:
+            mean = high = low = "—"
+        lines.append(f"| {directory} | {mean} | {high} | {low} | {len(scores)} |")
+    print("\n".join(lines))  # noqa: T201 — operator-facing; numbers only, never caption text
+    for directory, rows in per_dir.items():
+        out_path = directory / "judge.json"
+        out_path.write_text(json.dumps({"captions": rows}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"wrote {out_path}")  # noqa: T201
+    return 0
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse the CLI arguments; see the module docstring for the five modes."""
+    """Parse the CLI arguments; see the module docstring for the seven modes."""
     parser = argparse.ArgumentParser(description="Caption evaluation harness (PUB-049).")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--offline", action="store_true", help="Score the committed snapshot; no network calls")
@@ -943,6 +1205,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     mode.add_argument("--generate-thresholds", action="store_true", help="Derive the bars from one or more snapshots")
     mode.add_argument("--rolling", action="store_true", help="Run production-shaped passes with a tenant file")
     mode.add_argument("--score", nargs="+", metavar="DIR", default=None, help="Compare --rolling output directories")
+    mode.add_argument("--calibrate", metavar="FILE", default=None, help="Measure the judge against an owner-scored set")
+    mode.add_argument("--judge", nargs="+", metavar="DIR", default=None, help="Judge --rolling output directories")
     parser.add_argument("--fixtures", default=str(DEFAULT_FIXTURES), help="Fixture directory")
     parser.add_argument(
         "--snapshot",
@@ -958,12 +1222,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--tenant",
         default=str(DEFAULT_TENANT),
-        help="Tenant JSON for --rolling; keep a real one under build/ or outside the checkout",
+        help="Tenant JSON for --rolling, --calibrate and --judge; keep a real one under build/ or outside the checkout",
     )
     parser.add_argument(
         "--platforms", default=DEFAULT_ROLLING_PLATFORMS, help="Comma-separated platforms for --rolling"
     )
     parser.add_argument("--model", default=None, help="Caption model for --rolling (default: the configured one)")
+    parser.add_argument(
+        "--judge-model", default=None, help="Judge model for --calibrate and --judge (default: the vision_model)"
+    )
     return parser.parse_args(argv)
 
 
@@ -987,6 +1254,10 @@ def main(argv: list[str] | None = None) -> int:
         return run_rolling(fixtures, Path(args.out), args.runs, Path(args.tenant), platforms, args.model)
     if args.score:
         return run_score([Path(directory) for directory in args.score])
+    if args.calibrate:
+        return run_calibrate(Path(args.calibrate), Path(args.tenant), args.judge_model)
+    if args.judge:
+        return run_judge([Path(directory) for directory in args.judge], Path(args.tenant), fixtures, args.judge_model)
     if not args.out:
         raise SystemExit("--generate-thresholds needs --out FILE")
     return run_generate_thresholds(fixtures, snapshots, Path(args.out))
