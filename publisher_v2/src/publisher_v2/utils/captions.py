@@ -19,6 +19,16 @@ EMOJI_BASE_CHARS = "\u2190-\u21ff\u2300-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff
 EMOJI_VARIATION_SELECTORS = "\ufe00-\ufe0f"
 
 
+def normalize_voice_text(text: str) -> str:
+    """Return ``text`` with hashtags removed, whitespace collapsed and ends stripped (PUB-101).
+
+    The one form in which learned voice examples, sampled examples and caption-history
+    texts are compared, since history rows keep the hashtags and line breaks that the
+    learned text loses.
+    """
+    return " ".join(_HASHTAG_RE.sub(" ", text).split())
+
+
 def normalize_generated_hashtags(text: str, max_count: int = 30) -> str:
     """Normalize AI-generated hashtags inside ``text`` (PUB-028).
 

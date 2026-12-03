@@ -677,6 +677,19 @@ class WorkflowOrchestrator:
                         platform_tags=self.config.content.voice_profile_tags,
                         platforms=list(specs.keys()),
                     )
+                    # PUB-101: blend in the owner's rewritten captions, never one from the history above.
+                    if self._caption_draft_store is not None:
+                        from publisher_v2.services.ai import add_learned_voice_examples
+
+                        voice_examples = await add_learned_voice_examples(
+                            self._caption_draft_store,
+                            self._tenant,
+                            list(specs.keys()),
+                            voice_examples,
+                            seed_source=(selected_content_hash or selected_hash),
+                            history=caption_history,
+                            correlation_id=correlation_id,
+                        )
 
                 # Use multi-platform generation if available, fall back to single-caption
                 if hasattr(self.ai_service, "create_multi_caption_pair_from_analysis"):

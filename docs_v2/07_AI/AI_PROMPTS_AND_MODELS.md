@@ -342,3 +342,21 @@ by it. The one place the field is actually logged today is the unmatched-key war
 protects it directly by truncating keys and never logging values. `POST /api/config/voice-profile` edits the profile **for one process
 only** — it answers `persisted: false` and names `content.voice_profile` as the orchestrator
 field to set for the change to survive a restart or reach the cron publisher.
+
+### 8.2 Learned voice examples (PUB-101)
+
+When voice matching runs and a caption draft store (PUB-100) is configured, up to **two** of each
+image's sampled voice examples are replaced by captions the owner rewrote before publishing.
+`CaptionDraftStore.learned_voice_examples()` reads the tenant's `published_edited` drafts for the
+prompt's platforms, newest first (at most 10), with hashtags removed and whitespace collapsed.
+Unedited drafts are the model's own text and are never used, so the model is not taught to copy
+itself. `blend_voice_examples()` (`services/ai.py`) compares every side in one normalized form
+(`normalize_voice_text`: hashtags removed, whitespace collapsed, ends stripped), drops any learned
+text equal to a sampled example or to a caption-history text fetched for the same prompt, and any
+longer than a quarter of the voice token budget, then picks up to two of the rest with
+an RNG seeded per image (same image, same picks), puts them first and shortens the sample from its
+end by the same number, then applies the usual token budget. Both the workflow and web Analyze do
+this after the history fetch; the fetch is read-only, so it also runs in preview and dry publish.
+A database error logs `caption_draft_learned_fetch_failed` (content-free) and leaves the sample
+unchanged; when picks are used, `voice_examples_learned` logs their `count` only, never the text.
+Without a draft store, or with voice matching off, the examples are exactly as in 8.1.

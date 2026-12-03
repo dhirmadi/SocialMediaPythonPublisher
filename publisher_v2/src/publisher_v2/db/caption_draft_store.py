@@ -21,11 +21,16 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings
 from publisher_v2.db.models import CaptionDraft
+from publisher_v2.utils.captions import normalize_voice_text
 from publisher_v2.utils.logging import log_json
 
 logger = logging.getLogger("publisher_v2.db.caption_draft_store")
 
 OUTCOMES = ("published_unedited", "published_edited", "superseded", "removed", "deleted")
+
+# PUB-101: rows read per learned-examples fetch, as a multiple of ``limit``, so hashtag-only
+# texts and duplicates dropped after normalisation still leave ``limit`` entries.
+_LEARNED_FETCH_FACTOR = 5
 
 
 class CaptionDraftStore:
@@ -172,6 +177,39 @@ class CaptionDraftStore:
         summary: dict[str, Any] = dict(counts)
         summary["unedited_rate"] = counts["published_unedited"] / published if published else None
         return summary
+
+    async def learned_voice_examples(self, tenant: str, platforms: list[str], limit: int = 10) -> list[str]:
+        """Return the owner's rewritten captions on ``platforms``, newest first, as voice examples (PUB-101).
+
+        Only ``published_edited`` drafts count: unedited ones are the model's own text. Hashtags
+        are removed and whitespace collapsed; empty and duplicate texts are dropped. At most
+        ``limit`` entries. Never raises: a database error is logged and returns ``[]``.
+        """
+        if limit <= 0 or not platforms:
+            return []
+        try:
+            async with self._session_factory() as session:
+                rows = await session.execute(
+                    select(CaptionDraft.published_text)
+                    .where(CaptionDraft.tenant == tenant)
+                    .where(CaptionDraft.outcome == "published_edited")
+                    .where(CaptionDraft.platform.in_(list(platforms)))
+                    .where(CaptionDraft.published_text.is_not(None))
+                    .order_by(CaptionDraft.outcome_at.desc(), CaptionDraft.id.desc())
+                    .limit(limit * _LEARNED_FETCH_FACTOR)
+                )
+                texts = [text for (text,) in rows]
+        except Exception as exc:
+            self._log_failure("caption_draft_learned_fetch_failed", tenant, exc)
+            return []
+        learned: list[str] = []
+        for text in texts:
+            cleaned = normalize_voice_text(text or "")
+            if cleaned and cleaned not in learned:
+                learned.append(cleaned)
+                if len(learned) >= limit:
+                    break
+        return learned
 
     async def _prune_expired(self, tenant: str) -> None:
         """Delete the tenant's drafts older than the caption-history retention window (no minimum kept)."""
