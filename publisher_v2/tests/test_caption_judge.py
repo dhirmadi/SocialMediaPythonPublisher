@@ -100,6 +100,35 @@ async def test_judge_sends_rubric_persona_analysis_and_caption() -> None:
         assert unset not in user_lowered, f"unset analysis field {unset!r} must not be sent"
 
 
+async def test_judge_sends_photo_when_given(caplog: pytest.LogCaptureFixture) -> None:
+    """With ``image_url`` the user message carries the photo; the rubric hard-fails persona-rule breaks."""
+    url = "https://example.invalid/QJURLMARK/photo.jpg"
+    fake = FakeOpenAI(script=[{"score": 3, "reason": REASON}])
+    with caplog.at_level(logging.DEBUG):
+        await _judge(fake).score(_analysis(), CAPTION, PERSONA, voice_examples=VOICE, image_url=url)
+
+    call = fake.calls[0]
+    users = [dict(m) for m in call.get("messages", []) if dict(m).get("role") == "user"]
+    assert len(users) == 1
+    content = users[0]["content"]
+    assert isinstance(content, list), "with a photo the user content is a list of parts"
+    images = [dict(part) for part in content if dict(part).get("type") == "image_url"]
+    assert len(images) == 1 and dict(images[0]["image_url"]).get("url") == url
+    assert CAPTION in user_text(call) and DESCRIPTION in user_text(call)
+    assert "QJURLMARK" not in caplog.text, "the photo URL must never be logged"
+
+    # Persona rules are hard fails (owner decision 2026-12-03); a contradiction caps the score.
+    rubric = system_text(call).lower()
+    for phrase in ("fantas", "not visible", "photographer", "frame", "contradict", "inventory"):
+        assert phrase in rubric, f"the rubric must cover {phrase!r}"
+
+    # Without a photo the request is unchanged: plain string content.
+    fake2 = FakeOpenAI(script=[{"score": 3, "reason": REASON}])
+    await _judge(fake2).score(_analysis(), CAPTION, PERSONA)
+    plain = [dict(m) for m in fake2.calls[0]["messages"] if dict(m).get("role") == "user"][0]
+    assert isinstance(plain["content"], str)
+
+
 async def test_judge_adapts_request_for_reasoning_model() -> None:
     """A reasoning judge model rejects ``temperature`` (measured live on gpt-6-luna, 2026-12-03).
 

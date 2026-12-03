@@ -26,6 +26,15 @@ each with a fresh vision analysis, the caption published under the old persona a
 the new persona, scored 1–5 by the owner, blind. Only 9 of 102 published captions differed from the
 model's draft, so the published text is not an owner-written gold standard; the owner's scores are.
 
+The first live calibration (2026-12-03, 58 scores) gave Spearman 0.19. The owner scored the old
+captions 3–5 although nearly all end in a fantasy question or stock phrase, which the persona now
+bans; the judge gave them 1. The owner decided the judge follows the written persona rules, not the
+blind scores: a rule break is a hard fail. Agreement is therefore measured only on captions that
+keep the rules (the new-persona arm), where the owner's scores reflect quality, not rule tolerance.
+That run also showed two blind spots: the judge saw only the text analysis, so it could not catch a
+caption that misplaces what is in the photo, and it rewarded flat inventories of objects, which the
+owner scored lowest.
+
 The repository is public: the judged set, the owner's scores and the tenant persona are never
 committed.
 
@@ -50,16 +59,20 @@ the rolling comparison (`--judge`).
 ## Acceptance Criteria
 
 - **AC1** `CaptionJudge(client, model)` has `async score(analysis: ImageAnalysis, caption: str,
-  persona: str, voice_examples: Sequence[str] = ()) -> JudgeVerdict`, where `JudgeVerdict` is a
+  persona: str, voice_examples: Sequence[str] = (), image_url: str | None = None) -> JudgeVerdict`, where `JudgeVerdict` is a
   frozen dataclass `(score: int, reason: str)`. It sends one chat completion with
   `response_format={"type": "json_object"}` and `temperature=0`, passed through the production
   reasoning-model adapter (`_reasoning_request`, stage `vision`), so a reasoning model such as
   gpt-6-luna runs at effort "low" without `temperature`, which it rejects: a system message holding the
   rubric and the persona, and a user message holding the analysis fields that are set and the
-  caption. The rubric scores 1–5 on: names what is visible in this photograph; about the model, not
-  the photographer; never invites the viewer's fantasies or hints at what is not visible; no stock
-  or repeated phrasing; sounds like the persona and the voice examples. 5 means publish as is,
-  1 unusable.
+  caption, plus the photo as an `image_url` part when `image_url` is given (the URL is never
+  logged). The rubric applies the persona rules first as hard fails, scoring 1: the caption invites
+  the viewer's fantasies or asks the viewer anything; it hints at what is not visible (an invented
+  sound, scent, sensation, before or after); the photographer handles, directs or reacts to the
+  model; it uses "frame", "framed" or "framing". A caption that contradicts the photograph scores
+  at most 2. Otherwise it scores quality: 5 vivid, specific and about the model, in the persona's
+  dark, passionate voice; 3 accurate but a flat inventory of objects with no feeling; stock or
+  repeated phrasing costs a point. 5 means publish as is, 1 unusable.
 - **AC2** The reply's `score` is an integer 1–5 (a whole-number float is accepted); `reason` is a
   string, cut to 300 characters. A reply that is not JSON, lacks `score`, has a non-whole score
   (4.5) or a score outside 1–5 raises `AIServiceError` without the reply text. An empty or
@@ -67,8 +80,9 @@ the rolling comparison (`--judge`).
 - **AC3** No caption, persona or reason text is logged; `caption_judge_scored` is logged with
   `score` and `model` only.
 - **AC4** `--calibrate FILE --tenant PATH [--judge-model NAME]` reads
-  `{"items": [{"id", "analysis", "caption", "owner_score", "arm"?}]}` (`analysis` an
-  `ImageAnalysis` field dump, `owner_score` an integer 1–5, `arm` an optional label); a malformed
+  `{"items": [{"id", "analysis", "caption", "owner_score", "arm"?, "image_url"?}]}` (`analysis` an
+  `ImageAnalysis` field dump, `owner_score` an integer 1–5, `arm` an optional label, `image_url` an
+  optional string passed to `score`); a malformed
   file exits non-zero naming the path and the item id, never caption text. It judges every item with
   the tenant's system prompt as the persona and its voice profile as voice examples (sampled with
   `sample_voice_examples(voice_profile, item id, voice_profile_tags)`), then prints: the item count,
@@ -93,6 +107,7 @@ the rolling comparison (`--judge`).
 |----|----------------------------|------|
 | AC1 | `test_judge_sends_rubric_persona_analysis_and_caption` | `publisher_v2/tests/test_caption_judge.py` |
 | AC1 | `test_judge_adapts_request_for_reasoning_model` | same |
+| AC1 | `test_judge_sends_photo_when_given` | same |
 | AC2 | `test_judge_parses_score_and_trims_reason` | same |
 | AC2 | `test_judge_rejects_malformed_reply_without_echo` | same |
 | AC2 | `test_judge_empty_caption_scores_one_without_call` | same |
@@ -100,6 +115,7 @@ the rolling comparison (`--judge`).
 | AC4 | `test_calibrate_reports_spearman_and_arm_means` | `publisher_v2/tests/test_caption_eval_judge.py` |
 | AC4 | `test_calibrate_spearman_handles_ties_and_constant_scores` | same |
 | AC4 | `test_calibrate_rejects_malformed_file` | same |
+| AC4 | `test_calibrate_passes_image_url` | same |
 | AC5 | `test_judge_mode_scores_run_directories` | same |
 | AC5 | `test_judge_mode_rejects_directory_without_runs` | same |
 | AC6 | `test_judge_modes_never_print_caption_text` | same |
@@ -109,6 +125,10 @@ Mock boundary: `install_fake_openai` / `FakeOpenAI` for `CaptionJudge`; a fake j
 monkeypatched `build_judge()` for the harness modes. No network.
 
 ## Risks
+
+- Acceptance is measured on the rule-keeping arm only (about 29 scores), split into a half used to
+  tune the rubric and a held-out half that reports the agreement; on 14 or 15 items Spearman is
+  noisy, so the held-out number is a sanity check, not proof.
 
 - 60 owner scores from one session are a small sample; Spearman on them is a rough check, so 0.6 is
   a floor for using the judge to rank drafts, not proof that it reads like the owner.

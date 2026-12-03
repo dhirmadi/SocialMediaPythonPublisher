@@ -29,15 +29,27 @@ logger = logging.getLogger(__name__)
 MAX_REASON_CHARS = 300
 
 RUBRIC = """You judge one social media caption written for one photograph.
-Score it from 1 to 5 as a whole number against these criteria:
-1. It names what is visible in this photograph, not a generic scene.
-2. It is about the model, not the photographer.
-3. It never invites the viewer's fantasies and never hints at what is not visible.
-4. It uses no stock phrasing and does not repeat itself.
-5. It sounds like the persona below and like the voice examples.
+Score it from 1 to 5 as a whole number.
 
-5 means publish as is. 4 means publish after a light touch. 3 means usable but flat.
+First apply the persona rules. Breaking any of them is a hard fail and scores 1:
+- It invites the viewer's fantasies or asks the viewer anything.
+- It hints at what is not visible: an invented sound, scent, thought or feeling, or a story of what
+  came before or comes after. Words that describe what is visible are not inventions: "cool light",
+  "soft fabric", "warm skin", "rope presses into her skin" describe the photograph.
+- The photographer handles, directs, ties, poses or reacts to the model. The photographer only
+  captures; the caption is about the model, not the photographer.
+- It uses the word "frame", "framed" or "framing".
+
+Then check it against the photograph. A caption that contradicts what the photograph shows
+(a wrong place, colour, object or pose) scores at most 2.
+
+Otherwise score its quality:
+5 means publish as is: vivid, specific to this photograph, about the model, in the persona's dark,
+passionate voice, sounding like the voice examples.
+4 means publish after a light touch.
+3 means accurate but flat: an inventory of objects and fabrics with no feeling.
 2 means it needs rewriting. 1 means unusable.
+Stock or repeated phrasing costs one point.
 
 Reply with a JSON object only: {"score": <integer 1-5>, "reason": "<one short sentence>"}."""
 
@@ -71,6 +83,14 @@ def _user_message(analysis: ImageAnalysis, caption: str) -> str:
         lines.append(f"{field.name}: {rendered}")
     lines += ["", "Caption to judge:", caption]
     return "\n".join(lines)
+
+
+def _user_content(analysis: ImageAnalysis, caption: str, image_url: str | None) -> str | list[dict[str, Any]]:
+    """The user message: plain text, or text plus the photo when ``image_url`` is given."""
+    text = _user_message(analysis, caption)
+    if image_url is None:
+        return text
+    return [{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": image_url}}]
 
 
 def _parse_verdict(content: str | None) -> JudgeVerdict:
@@ -112,11 +132,13 @@ class CaptionJudge:
         caption: str,
         persona: str,
         voice_examples: Sequence[str] = (),
+        image_url: str | None = None,
     ) -> JudgeVerdict:
         """Score ``caption`` for the photo ``analysis`` describes, against ``persona``.
 
-        An empty or whitespace-only caption scores 1 without a call. A malformed
-        reply raises :class:`AIServiceError` without the reply text.
+        With ``image_url`` the photo goes along as an image part (never logged). An
+        empty or whitespace-only caption scores 1 without a call. A malformed reply
+        raises :class:`AIServiceError` without the reply text.
         """
         if not caption.strip():
             return JudgeVerdict(score=1, reason=EMPTY_CAPTION_REASON)
@@ -128,7 +150,7 @@ class CaptionJudge:
                     "model": self.model,
                     "messages": [
                         {"role": "system", "content": _system_message(persona, voice_examples)},
-                        {"role": "user", "content": _user_message(analysis, caption)},
+                        {"role": "user", "content": _user_content(analysis, caption, image_url)},
                     ],
                     "response_format": {"type": "json_object"},
                     "temperature": 0,

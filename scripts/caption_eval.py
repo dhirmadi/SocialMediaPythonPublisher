@@ -1063,18 +1063,28 @@ def load_judged_set(path: Path) -> list[dict[str, Any]]:
         arm = item.get("arm")
         if arm is not None and not isinstance(arm, str):
             raise SystemExit(f"{where}: arm must be a string")
+        image_url = item.get("image_url")
+        if image_url is not None and not isinstance(image_url, str):
+            raise SystemExit(f"{where}: image_url must be a string")
         loaded.append(
-            {"id": item_id, "analysis": analysis, "caption": item["caption"], "owner_score": owner, "arm": arm}
+            {
+                "id": item_id,
+                "analysis": analysis,
+                "caption": item["caption"],
+                "owner_score": owner,
+                "arm": arm,
+                "image_url": image_url,
+            }
         )
     return loaded
 
 
-async def _judge_all(judge: Any, jobs: list[tuple[ImageAnalysis, str, str, list[str]]]) -> list[Any]:
-    """Judge ``(analysis, caption, persona, voice examples)`` jobs one after another in this event loop."""
+async def _judge_all(judge: Any, jobs: list[tuple[Any, ...]]) -> list[Any]:
+    """Judge ``(analysis, caption, persona, voice examples[, image_url])`` jobs one by one in this event loop."""
     try:
         return [
-            await judge.score(analysis, caption, persona, voice_examples=voice)
-            for analysis, caption, persona, voice in jobs
+            await judge.score(analysis, caption, persona, voice_examples=voice, image_url=rest[0] if rest else None)
+            for analysis, caption, persona, voice, *rest in jobs
         ]
     finally:
         close = getattr(getattr(judge, "client", None), "close", None)
@@ -1082,7 +1092,7 @@ async def _judge_all(judge: Any, jobs: list[tuple[ImageAnalysis, str, str, list[
             await close()
 
 
-def _run_judge(judge: Any, jobs: list[tuple[ImageAnalysis, str, str, list[str]]]) -> list[Any]:
+def _run_judge(judge: Any, jobs: list[tuple[Any, ...]]) -> list[Any]:
     """Run every judge call in one event loop (the client's pool is bound to it); withhold failures."""
     try:
         return asyncio.run(_judge_all(judge, jobs))
@@ -1103,6 +1113,7 @@ def run_calibrate(path: Path, tenant_path: Path, judge_model: str | None) -> int
             item["caption"],
             persona,
             sample_voice_examples(tenant["voice_profile"], item["id"], tenant.get("voice_profile_tags")),
+            item["image_url"],
         )
         for item in items
     ]

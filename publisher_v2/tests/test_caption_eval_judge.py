@@ -88,7 +88,7 @@ class _FakeJudge:
         self.calls: list[dict[str, Any]] = []
 
     async def score(
-        self, analysis: Any, caption: str, persona: str, voice_examples: Any = ()
+        self, analysis: Any, caption: str, persona: str, voice_examples: Any = (), image_url: str | None = None
     ) -> Any:  # returns JudgeVerdict
         from publisher_v2.core.exceptions import AIServiceError
         from publisher_v2.services.caption_judge import JudgeVerdict
@@ -96,7 +96,13 @@ class _FakeJudge:
         if self.fail:
             raise AIServiceError("upstream rejected key sk-ZQJLEAKYKEY-0000")
         self.calls.append(
-            {"analysis": analysis, "caption": caption, "persona": persona, "voice_examples": list(voice_examples)}
+            {
+                "analysis": analysis,
+                "caption": caption,
+                "persona": persona,
+                "voice_examples": list(voice_examples),
+                "image_url": image_url,
+            }
         )
         match = re.search(r"\bs(\d)\b", caption)
         assert match, "the harness passed a caption the test did not write"
@@ -377,6 +383,34 @@ def test_calibrate_rejects_malformed_file(
         if item_id is not None:
             assert item_id in everything, f"{label}: the failure must name the item id"
         assert "ZQJCAPMARK" not in everything, f"{label}: the failure must never quote caption text"
+
+
+def test_calibrate_passes_image_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An item's optional ``image_url`` reaches ``score``; an item without one sends None; never printed."""
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-used")
+    tenant = _write_tenant(tmp_path / "persona.json")
+    with_photo = _item("item_zqj_photo", "a01", 4, 4)
+    with_photo["image_url"] = "https://example.invalid/ZQJURLMARK/a.jpg"
+    without = _item("item_zqj_nophoto", "a02", 3, 3)
+    path = _write_judged(tmp_path / "judged.json", [with_photo, without])
+
+    harness = _Harness()
+    code, message = harness.run(["--calibrate", str(path), "--tenant", str(tenant)])
+    captured = capsys.readouterr()
+    assert code == 0, message
+    urls = {call["caption"]: call["image_url"] for call in harness.judge.calls}
+    assert urls[with_photo["caption"]] == with_photo["image_url"]
+    assert urls[without["caption"]] is None
+    assert "ZQJURLMARK" not in captured.out + captured.err
+
+    bad = _item("item_zqj_badurl", "a01", 4, 4)
+    bad["image_url"] = 42
+    code, message = _Harness().run(
+        ["--calibrate", str(_write_judged(tmp_path / "bad.json", [bad])), "--tenant", str(tenant)]
+    )
+    assert code != 0 and "item_zqj_badurl" in message + capsys.readouterr().err
 
 
 # --- AC5: --judge -------------------------------------------------------------------
