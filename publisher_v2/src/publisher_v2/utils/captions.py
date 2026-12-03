@@ -405,6 +405,11 @@ def caption_opening(caption: str, word_count: int = 6) -> str:
     return " ".join(caption.strip().strip('"').split()[:word_count])
 
 
+def caption_ending(caption: str, word_count: int = 6) -> str:
+    """PUB-099: last ``word_count`` words of a caption, for endings-to-avoid lists."""
+    return " ".join(caption.strip().strip('"').split()[-word_count:])
+
+
 # Pictographs, dingbats, arrows/symbols blocks, variation selectors and the ZWJ.
 _EMOJI_RE = re.compile(f"[{EMOJI_BASE_CHARS}{EMOJI_VARIATION_SELECTORS}\u200d]")
 

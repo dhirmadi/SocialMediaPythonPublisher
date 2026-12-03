@@ -29,14 +29,16 @@ from publisher_v2.config.schema import OpenAIConfig
 from publisher_v2.config.static_loader import get_static_config
 from publisher_v2.core.exceptions import AIServiceError
 from publisher_v2.core.models import AIUsage, CaptionSpec, ImageAnalysis
-from publisher_v2.utils.caption_metrics import ends_with_question
+from publisher_v2.utils.caption_metrics import STOPWORDS, ends_with_question
 from publisher_v2.utils.captions import (
     CONTENT_ANGLES,
+    caption_ending,
     caption_opening,
     pick_content_angle,
     smart_truncate,
     strip_emoji_and_hashtags,
     trigram_jaccard,
+    words,
 )
 from publisher_v2.utils.images import resize_image_bytes
 from publisher_v2.utils.logging import log_json
@@ -928,6 +930,117 @@ def recent_openings(history: list[str] | None) -> list[str]:
     return [caption_opening(c) for c in cleaned if c][:MAX_OPENINGS_TO_AVOID]
 
 
+def recent_endings(history: list[str] | None) -> list[str]:
+    """PUB-099 AC1: endings of the two most recent captions, emoji and hashtags stripped first."""
+    cleaned = (strip_emoji_and_hashtags(c) for c in history or [])
+    return [caption_ending(c) for c in cleaned if c][:MAX_OPENINGS_TO_AVOID]
+
+
+# PUB-099: a content word in this many history captions (all platforms pooled) is overused.
+OVERUSED_MIN_CAPTIONS = 3
+OVERUSED_MAX_WORDS = 6
+OVERUSED_MIN_LETTERS = 4
+OVERUSED_WORDS_PREFIX = "Words recent captions keep using; do not use them here: "
+
+
+def _photo_words(analysis: ImageAnalysis) -> set[str]:
+    """PUB-099 AC3: words of the photo's neutral analysis; the owner-voice fields are left out on purpose."""
+    parts = [
+        analysis.description,
+        " ".join(str(tag).replace("_", " ") for tag in analysis.tags),
+        analysis.subject,
+        analysis.clothing_or_accessories,
+        analysis.pose,
+        analysis.background,
+        analysis.lighting,
+        analysis.distinctive_detail,
+    ]
+    return set(words(" ".join(p for p in parts if p)))
+
+
+def _pooled_newest_first(history: dict[str, list[str]] | None) -> list[str]:
+    """PUB-099: every platform's most recent caption, then every platform's second, and so on."""
+    per_platform = [list(captions) for captions in (history or {}).values()]
+    depth = max((len(c) for c in per_platform), default=0)
+    return [captions[i] for i in range(depth) for captions in per_platform if i < len(captions)]
+
+
+# PUB-099 AC8: a last-sentence start in this many history captions is a recurring closing move.
+CLOSING_MOVE_MIN_CAPTIONS = 2
+CLOSING_MOVE_MAX = 3
+CLOSING_MOVES_PREFIX = "Closing moves recent captions keep using; end differently: "
+_LAST_SENTENCE_SPLIT_RE = re.compile(r"[.!?;]+")
+
+
+def recurring_closing_moves(history: dict[str, list[str]] | None) -> list[str]:
+    """PUB-099 AC8: the first two words of the last sentence, when 2+ history captions share them."""
+    counts: dict[str, int] = {}
+    first_seen: dict[str, int] = {}
+    for caption in _pooled_newest_first(history):
+        sentences = [s for s in _LAST_SENTENCE_SPLIT_RE.split(strip_emoji_and_hashtags(caption)) if words(s)]
+        if not sentences:
+            continue
+        tokens = words(sentences[-1])
+        if len(tokens) < 2:
+            continue
+        move = " ".join(tokens[:2])
+        counts[move] = counts.get(move, 0) + 1
+        first_seen.setdefault(move, len(first_seen))
+    ranked = sorted(
+        (m for m, n in counts.items() if n >= CLOSING_MOVE_MIN_CAPTIONS), key=lambda m: (-counts[m], first_seen[m])
+    )
+    return ranked[:CLOSING_MOVE_MAX]
+
+
+# PUB-099 AC9: per-platform focus details, so the captions of one photo centre on different things.
+_FOCUS_DETAIL_LEN_CAP = 240
+
+
+def focus_details(analysis: ImageAnalysis, platforms: list[str], avoid: list[str] | None = None) -> dict[str, str]:
+    """PUB-099 AC9: a different photo detail per platform when more than one platform is written.
+
+    A candidate containing one of ``avoid`` (the overused words) is skipped, so a focus never asks for
+    a word the same prompt bans.
+    """
+    if len(platforms) < 2:
+        return {}
+    banned = set(avoid or [])
+    pool: list[str] = []
+    for raw in [analysis.distinctive_detail, *analysis.sensory_detail, analysis.pose, analysis.background]:
+        detail = _sanitize_analysis_field(raw, _FOCUS_DETAIL_LEN_CAP) if raw else None
+        if not detail or banned & set(words(detail)):
+            continue
+        if detail.lower() not in {d.lower() for d in pool}:
+            pool.append(detail)
+    return dict(zip(platforms, pool, strict=False))
+
+
+def overused_words(history: dict[str, list[str]] | None, analysis: ImageAnalysis) -> list[str]:
+    """PUB-099 AC2-AC4: content words in at least ``OVERUSED_MIN_CAPTIONS`` history captions.
+
+    ``history`` maps platform -> captions, most-recent-first. The captions are pooled newest
+    first (every platform's most recent, then every platform's second, ...); that order breaks
+    frequency ties. A word of the current photo's neutral analysis is never listed.
+    """
+    pooled = _pooled_newest_first(history)
+    if len(pooled) < OVERUSED_MIN_CAPTIONS:
+        return []
+    exempt = _photo_words(analysis)
+    counts: dict[str, int] = {}
+    first_seen: dict[str, int] = {}
+    for caption in pooled:
+        for token in set(words(strip_emoji_and_hashtags(caption))):
+            if len(token) < OVERUSED_MIN_LETTERS or not token.isalpha() or token in STOPWORDS or token in exempt:
+                continue
+            counts[token] = counts.get(token, 0) + 1
+        for token in words(strip_emoji_and_hashtags(caption)):
+            first_seen.setdefault(token, len(first_seen))
+    ranked = sorted(
+        (w for w, n in counts.items() if n >= OVERUSED_MIN_CAPTIONS), key=lambda w: (-counts[w], first_seen[w])
+    )
+    return ranked[:OVERUSED_MAX_WORDS]
+
+
 def platform_length_limit(name: str, spec: CaptionSpec) -> str:
     """#138: one platform's hard length limit, for the single trailing Constraints line."""
     if _is_short_limit_value(spec.max_length):
@@ -975,8 +1088,11 @@ def build_platform_block(
     platform_history: list[str] | None = None,
     directive: str | None = None,
     topics: list[str] | None = None,
+    focus: str | None = None,
 ) -> str:
     """Build the prompt block for a single platform: stance, hashtags, guidance, angle, history.
+
+    ``focus`` (PUB-099 AC9) is this platform's own photo detail when several platforms share a call.
 
     #138: hard length limits are not repeated here; ``_build_multi_prompt`` puts
     them in one trailing Constraints line. ``directive`` (when given) is the one
@@ -1015,6 +1131,9 @@ def build_platform_block(
     if directive:
         lines.append(f"   Angle: {directive}")
 
+    if focus:
+        lines.append(f"   Focus: {focus}")
+
     if needs_closing_nudge(spec, platform_history):
         lines.append(CLOSING_NUDGE_LINE)
 
@@ -1025,6 +1144,9 @@ def build_platform_block(
     openings = recent_openings(platform_history)
     if openings:
         lines.append("   Recent openings to avoid: " + "; ".join(f'"{o}"' for o in openings))
+    endings = recent_endings(platform_history)
+    if endings:
+        lines.append("   Recent endings to avoid: " + "; ".join(f'"{e}"' for e in endings))
 
     return "\n".join(lines)
 
@@ -1437,6 +1559,8 @@ class CaptionGeneratorOpenAI:
         history_dict = history or {}
 
         topics = hashtag_topics(analysis) if any(spec.smart_hashtags for spec in specs.values()) else []
+        overused = overused_words(history_dict, analysis)
+        focuses = focus_details(analysis, list(specs), avoid=overused)
         platform_blocks = [
             build_platform_block(
                 i,
@@ -1445,6 +1569,7 @@ class CaptionGeneratorOpenAI:
                 platform_history=history_dict.get(name),
                 directive=(directives or {}).get(name),
                 topics=topics,
+                focus=focuses.get(name),
             )
             for i, (name, spec) in enumerate(specs.items(), 1)
         ]
@@ -1473,10 +1598,18 @@ class CaptionGeneratorOpenAI:
         # PUB-051 AC9 follow-up: angle text was echoed as the opening words, and
         # platforms written in one call opened alike.
         notes = []
-        if directives:
+        if focuses:
+            notes.append("An angle or focus is the subject, not its first words.")
+        elif directives:
             notes.append("An angle is the subject, not its first words.")
         if len(specs) > 1:
-            notes.append("Each caption opens differently.")
+            notes.append("Each caption opens differently, uses different details and ends differently.")
+        # PUB-099: words the recent captions (every platform) keep reusing, photo words exempt.
+        if overused:
+            notes.append(OVERUSED_WORDS_PREFIX + ", ".join(overused))
+        moves = recurring_closing_moves(history_dict)
+        if moves:
+            notes.append(CLOSING_MOVES_PREFIX + ", ".join(f'"{m} …"' for m in moves))
         notes_block = "\n".join(notes)
 
         prompt = (

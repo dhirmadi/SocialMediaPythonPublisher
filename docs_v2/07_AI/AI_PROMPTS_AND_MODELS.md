@@ -94,7 +94,9 @@ people who follow it. …"), followed by `caption.rules`: the BANNED CONSTRUCTIO
 The rules ask for the present tense and for endings that are mostly plain statements; where the
 persona or the request sets a sentence count or an ending mix, the rules say to follow it (PUB-096).
 User prompt: the one-sentence brief, the STYLE REFERENCES block, one block per platform (stance,
-hashtags, guidance, one content angle, at most two openings to avoid), the analysis as a short
+hashtags, guidance, one content angle, a `Focus:` photo detail when several platforms share the call,
+at most two openings and two endings to avoid), lines naming the words and closing moves the recent
+captions overuse (PUB-099), the analysis as a short
 prose paragraph (`Photo: …`, capped at 600 characters, ~150 tokens, so the description and pose fit
 (PUB-096); no tags, colour palette or aesthetic terms), one `Constraints:` line with every hard
 length limit, and the JSON key list —
@@ -191,6 +193,19 @@ Post‑Processing:
   the **two most recent** captions ("openings to avoid"), after emoji and hashtags are stripped.
   There is no "closing patterns to avoid" line (PUB-051: "avoid: statement" pushed plain sentences
   toward questions). Full historical captions are never quoted into a prompt.
+- **Endings and overused words (PUB-099).** Right after the openings line each block lists the last
+  six words of the same two captions (`Recent endings to avoid:`). After the platform notes, one line
+  names the content words (4+ letters, not stopwords) found in at least 3 of the history captions
+  across every platform in the call, at most 6, most frequent first: `Words recent captions keep
+  using; do not use them here: …`. A word in the current photo's neutral analysis (description,
+  tags, subject, clothing, pose, background, lighting, distinctive detail) is never listed; the
+  owner-voice fields exempt nothing. A second line names up to 3 recurring closing moves: the first
+  two words of the last sentence (split on `.`, `!`, `?`, `;`) shared by 2+ history captions, as
+  `Closing moves recent captions keep using; end differently: "i let …"`. With more than one platform
+  each block gets its own `Focus:` detail (distinctive detail, then sensory details, pose,
+  background; a different one per platform; a detail containing an overused word is skipped), the angle note reads "An angle or focus is the subject,
+  not its first words." and the call note reads "Each caption opens differently, uses different
+  details and ends differently."
 - **Closing line after three questions (PUB-094).** When a platform has `closing: any` and the
   three most recent captions in its history all end with a question (after emoji and hashtags are
   stripped, then trailing whitespace and closing quotes/brackets), its block gets one extra line,
