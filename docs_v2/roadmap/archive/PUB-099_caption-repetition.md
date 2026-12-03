@@ -6,9 +6,12 @@
 | **Category** | AI |
 | **Priority** | P1 |
 | **Effort** | S |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-12-03 |
 | **Issue** | none filed: found during the 2026-12-02 caption-quality review |
 | **Dependencies** | PUB-051 (Done), PUB-094 (Done) |
+
+**Verified:** PR [#371](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/371), merge commit `7b484bd`, deployed as v58 by `git push`. No migrations, clean start. 2228 passed / 2 skipped, coverage 94% (`services/ai.py` 96%); ruff format/check and mypy clean; CI green; Test-first target names present verbatim. `code-reviewer` PASS WITH NITS, both warnings fixed. Live sim (5 rolling runs per arm, gpt-6-luna, the production persona at the time): top-word share 0.60 → 0.43, "I let" closers and same-photo shared endings 0. The fetlife persona was revised in the orchestrator on 2026-12-03 to remove the words it was echoing; that is config, not this item. No issue to close (none filed).
 
 ## User Story
 

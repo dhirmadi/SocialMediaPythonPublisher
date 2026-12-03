@@ -6,9 +6,12 @@
 | **Category** | AI |
 | **Priority** | P1 |
 | **Effort** | S |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-12-03 |
 | **Issue** | none filed: step 2 of the 2026-12-03 caption improvement plan |
-| **Dependencies** | PUB-100 (In Progress, deployed v59), PUB-050 (Done) |
+| **Dependencies** | PUB-100 (Done), PUB-050 (Done) |
+
+**Verified:** PR [#373](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/373), merge commit `b1123de`, deployed as v60 by `git push`. No migrations. 2253 passed / 2 skipped; ruff format/check and mypy clean; CI green; all 12 Test-first target names present verbatim. `code-reviewer` blocker (history exclusion missed captions with hashtags or line breaks) and warning (a long Telegram edit could push out every profile line) fixed with three added tests and an AC2 clarification. Does nothing until the owner edits and publishes captions on v59+. No issue to close (none filed).
 
 ## User Story
 

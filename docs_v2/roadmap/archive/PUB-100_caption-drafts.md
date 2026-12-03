@@ -6,9 +6,12 @@
 | **Category** | AI |
 | **Priority** | P1 |
 | **Effort** | M |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-12-03 |
 | **Issue** | none filed: step 2 of the 2026-12-03 caption improvement plan |
 | **Dependencies** | PUB-098 (Done) |
+
+**Verified:** PR [#372](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/372), merge commit `ae40dfc`, deployed as v59 by `git push`. Release ran alembic 005 → 006 (`pv2_caption_draft` created). 2228 passed / 2 skipped, coverage 94% (`caption_draft_store.py` 94%); ruff format/check and mypy clean; CI green; all Test-first target names present verbatim. `code-reviewer` findings (formatting test, CLI wiring, debug gate) fixed before merge. Known follow-ups, not in scope: the library delete route bypasses the draft close, and concurrent saves for one image can leave two open drafts. The table starts empty at v59 (no backfill, by scope). No issue to close (none filed).
 
 ## User Story
 
