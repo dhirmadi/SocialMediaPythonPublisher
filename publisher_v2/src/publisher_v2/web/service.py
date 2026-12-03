@@ -56,6 +56,7 @@ from publisher_v2.services.ai import (  # noqa: E402
     CaptionGeneratorOpenAI,
     NullAIService,
     VisionAnalyzerOpenAI,
+    add_learned_voice_examples,
     sample_voice_examples,
 )
 from publisher_v2.services.managed_storage import ManagedStorage, is_fingerprint  # noqa: E402
@@ -1010,6 +1011,19 @@ class WebImageService:
                 history_angles = {p: [a for _t, a in items] for p, items in rows.items()}
             except Exception:
                 log_json(self.logger, logging.DEBUG, "web_caption_history_fetch_failed", correlation_id=correlation_id)
+
+        # PUB-101: blend in the owner's rewritten captions, never one from the history above.
+        # Without a draft store the sample stays exactly as before.
+        if voice_examples is not None and self._caption_draft_store is not None:
+            voice_examples = await add_learned_voice_examples(
+                self._caption_draft_store,
+                self._tenant,
+                list(specs.keys()),
+                voice_examples,
+                seed_source=voice_seed,
+                history=caption_history,
+                correlation_id=correlation_id,
+            )
 
         try:
             caption_budget = max(0.05, ai_stage_deadline - time.monotonic())

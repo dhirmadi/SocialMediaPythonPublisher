@@ -12,7 +12,7 @@ import random
 import re
 import sys
 import time
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import httpx
 from openai import AsyncOpenAI
@@ -34,6 +34,7 @@ from publisher_v2.utils.captions import (
     CONTENT_ANGLES,
     caption_ending,
     caption_opening,
+    normalize_voice_text,
     pick_content_angle,
     smart_truncate,
     strip_emoji_and_hashtags,
@@ -43,6 +44,9 @@ from publisher_v2.utils.captions import (
 from publisher_v2.utils.images import resize_image_bytes
 from publisher_v2.utils.logging import log_json
 from publisher_v2.utils.rate_limit import AsyncRateLimiter
+
+if TYPE_CHECKING:
+    from publisher_v2.db.caption_draft_store import CaptionDraftStore
 
 
 def _openai_retryable_classes() -> tuple[type[BaseException], ...]:
@@ -1277,6 +1281,69 @@ def sample_voice_examples(
     rng.shuffle(rest)
     selected = (preferred + rest)[:target]
     return truncate_voice_profile_to_budget(selected, max_tokens_budget)
+
+
+def blend_voice_examples(
+    sampled: list[str],
+    learned: list[str],
+    seed_source: str,
+    exclude: list[str] | tuple[str, ...] = (),
+    max_learned: int = 2,
+    max_tokens_budget: int = DEFAULT_VOICE_PROFILE_TOKEN_BUDGET,
+) -> list[str]:
+    """Mix up to ``max_learned`` of the owner's rewritten captions into one image's voice examples (PUB-101).
+
+    Texts are compared by :func:`normalize_voice_text` on every side. Learned entries equal to an
+    ``exclude`` entry (the prompt's caption history) or a ``sampled`` entry are dropped, as are
+    entries costing more than a quarter of ``max_tokens_budget`` (the estimate
+    :func:`truncate_voice_profile_to_budget` uses). Up to ``max_learned`` of the rest are picked
+    with an RNG seeded from ``seed_source``, so the same image gets the same picks. The result is
+    the picks followed by ``sampled`` shortened from its end by as many entries, passed through
+    :func:`truncate_voice_profile_to_budget`. With no usable learned entry ``sampled`` is
+    returned unchanged.
+    """
+    blocked = {normalize_voice_text(text) for text in (*exclude, *sampled)}
+    usable: list[str] = []
+    for text in learned:
+        key = normalize_voice_text(text)
+        if not key or key in blocked or len(text) // 4 + 1 > max_tokens_budget // 4:
+            continue
+        blocked.add(key)
+        usable.append(text)
+    if not usable or max_learned <= 0:
+        return sampled
+    rng = random.Random(_sha256_seed(seed_source.encode()))  # nosec B311 — seeded per-image picks, not a secret
+    picks = rng.sample(usable, min(max_learned, len(usable)))
+    kept = sampled[: max(0, len(sampled) - len(picks))]
+    return truncate_voice_profile_to_budget([*picks, *kept], max_tokens_budget)
+
+
+async def add_learned_voice_examples(
+    draft_store: CaptionDraftStore,
+    tenant: str,
+    platforms: list[str],
+    sampled: list[str],
+    seed_source: str,
+    history: dict[str, list[str]] | None,
+    correlation_id: str | None = None,
+) -> list[str]:
+    """Fetch the owner's rewritten captions and blend them into ``sampled`` (PUB-101).
+
+    Every caption-history text (all platforms) is excluded. The fetch only reads and never
+    raises, so callers run it in preview and dry publish too. Logs ``voice_examples_learned``
+    with the number of picks (never any text) when there is at least one.
+    """
+    learned = await draft_store.learned_voice_examples(tenant, platforms)
+    blended = blend_voice_examples(
+        sampled,
+        learned,
+        seed_source=seed_source,
+        exclude=[text for texts in (history or {}).values() for text in texts],
+    )
+    count = sum(1 for example in blended if example not in sampled)
+    if count:
+        log_json(logger, logging.INFO, "voice_examples_learned", count=count, correlation_id=correlation_id)
+    return blended
 
 
 def build_voice_examples_block(examples: list[str] | tuple[str, ...]) -> str:
