@@ -120,6 +120,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-099 | AI | [Stop Captions Repeating the Same Words and Closers](archive/PUB-099_caption-repetition.md) | P1 | S | PUB-051 (Done), PUB-094 (Done) | Done |
 | PUB-100 | AI | [Keep Every Caption Draft and What Happened to It](archive/PUB-100_caption-drafts.md) | P1 | M | PUB-098 (Done) | Done |
 | PUB-101 | AI | [Learn Voice Examples From the Captions the Owner Rewrote](archive/PUB-101_learned-voice-examples.md) | P1 | S | PUB-100 (Done), PUB-050 (Done) | Done |
+| PUB-102 | AI | [Measure Captions the Way Production Writes Them](PUB-102_rolling-caption-eval.md) | P1 | M | PUB-049 (Done), PUB-099 (Done) | In Progress |
 | **New Platforms** ||||||
 | PUB-027 | Publishing | [Bluesky Publisher](PUB-027_bluesky-publisher.md) | P1 | S | PUB-059 | Not Started |
 | PUB-030 | Publishing | [Mastodon / Fediverse Publisher](PUB-030_mastodon-fediverse-publisher.md) | P1 | S | PUB-059 | Not Started |

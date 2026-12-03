@@ -374,3 +374,110 @@ def closing_question_share(captions: list[str]) -> float:
     if not captions:
         return 0.0
     return sum(1 for caption in captions if ends_with_question(caption)) / len(captions)
+
+
+# --- PUB-102: rolling-evaluation metrics --------------------------------------
+
+# First-person handling of the model: the photographer touching, tying, posing,
+# placing, positioning or directing her. Verbs that also apply to lights and
+# props count only with "her" as the object, so "I adjusted the lamp" is not
+# flagged; "I'd", "I've", "I'm", "I was" and "I had" forms count. Lexicon
+# signals, not meaning: a trend between two arms, never a verdict on one caption.
+_APOSTROPHE = "['\u2019]"
+_FIRST_PERSON = rf"\bi(?:{_APOSTROPHE}(?:d|ve|m)|\s+was|\s+had|\s+have)?\s+"
+_UNAMBIGUOUS_HANDLING = (
+    r"(?:re|un)?(?:tie|tied|tying)|wrap|wrapped|wrapping|fasten|fastened|fastening"
+    r"|tighten|tightened|tightening|loosen|loosened|loosening"
+    r"|(?:tell|told|telling|ask|asked|asking|have|had|having)\s+her"
+)
+_HER_ONLY_HANDLING = (
+    r"adjust|adjusted|adjusting|pull|pulled|pulling|lay|laid|laying|position|positioned|positioning"
+    r"|guide|guided|guiding|touch|touched|touching|hold|held|holding|press|pressed|pressing"
+    r"|move|moved|moving|turn|turned|turning|pose|posed|posing|place|placed|placing"
+)
+PHOTOGRAPHER_HANDLING_RE: re.Pattern[str] = re.compile(
+    rf"{_FIRST_PERSON}(?:(?:{_UNAMBIGUOUS_HANDLING})\b|(?:{_HER_ONLY_HANDLING})\s+her\b)"
+    r"|\bmy\s+(?:hands|hand|fingers|thumb|palm|grip)\s+(?:on|around|against|along|across|over)\s+her\b",
+    re.IGNORECASE,
+)
+
+# Captions that ask the viewer something or place the viewer in the scene.
+VIEWER_FANTASY_RE: re.Pattern[str] = re.compile(
+    r"\b(imagine|picture yourself|would you|could you|what would|your hands|your touch|if you were"
+    rf"|you(?:{_APOSTROPHE}d|\s+would)|tell me what|what happens next)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_content_word(token: str) -> bool:
+    """A word of at least four letters, alphabetic, and not a stopword."""
+    return len(token) >= 4 and token.isalpha() and token not in STOPWORDS
+
+
+def top_content_word(captions: list[str]) -> tuple[str, float]:
+    """PUB-102: the content word found in the most captions, and the share of captions containing it.
+
+    A content word is alphabetic, at least four letters and not in
+    :data:`STOPWORDS`; it counts once per caption. Ties break alphabetically.
+    ``("", 0.0)`` when there are no captions or no content words.
+    """
+    if not captions:
+        return "", 0.0
+    counts: Counter[str] = Counter()
+    for caption in captions:
+        counts.update({token for token in words(caption) if _is_content_word(token)})
+    if not counts:
+        return "", 0.0
+    word, count = min(counts.items(), key=lambda item: (-item[1], item[0]))
+    return word, count / len(captions)
+
+
+def word_share(captions: list[str], word: str) -> float:
+    """PUB-102: share of captions containing ``word`` as a whole token, case-insensitively."""
+    if not captions:
+        return 0.0
+    target = word.lower()
+    return sum(1 for caption in captions if target in words(caption)) / len(captions)
+
+
+def _ending(caption: str, n: int) -> tuple[str, ...] | None:
+    """The last ``n`` word tokens of ``caption``, or ``None`` when it has fewer."""
+    tokens = words(caption)
+    return tuple(tokens[-n:]) if len(tokens) >= n else None
+
+
+def repeated_ending_share(captions: list[str], n: int = 3) -> float:
+    """PUB-102: share of captions whose last ``n`` words are another caption's last ``n`` words."""
+    if not captions:
+        return 0.0
+    endings = [_ending(caption, n) for caption in captions]
+    counts = Counter(ending for ending in endings if ending is not None)
+    return sum(1 for ending in endings if ending is not None and counts[ending] > 1) / len(captions)
+
+
+def shared_ending_share(groups: list[list[str]], n: int = 3) -> float:
+    """PUB-102: share of groups (one per photo) in which two captions end on the same last ``n`` words."""
+    if not groups:
+        return 0.0
+    shared = 0
+    for group in groups:
+        endings = [ending for ending in (_ending(caption, n) for caption in group) if ending is not None]
+        if len(endings) != len(set(endings)):
+            shared += 1
+    return shared / len(groups)
+
+
+def _pattern_share(captions: list[str], pattern: re.Pattern[str]) -> float:
+    if not captions:
+        return 0.0
+    return sum(1 for caption in captions if pattern.search(caption)) / len(captions)
+
+
+def photographer_handling_share(captions: list[str]) -> float:
+    """PUB-102: share of captions matching :data:`PHOTOGRAPHER_HANDLING_RE`."""
+    return _pattern_share(captions, PHOTOGRAPHER_HANDLING_RE)
+
+
+def viewer_fantasy_share(captions: list[str]) -> float:
+    """PUB-102: share of captions matching :data:`VIEWER_FANTASY_RE`."""
+    return _pattern_share(captions, VIEWER_FANTASY_RE)
