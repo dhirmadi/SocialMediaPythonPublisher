@@ -100,6 +100,23 @@ async def test_judge_sends_rubric_persona_analysis_and_caption() -> None:
         assert unset not in user_lowered, f"unset analysis field {unset!r} must not be sent"
 
 
+async def test_judge_adapts_request_for_reasoning_model() -> None:
+    """A reasoning judge model rejects ``temperature`` (measured live on gpt-6-luna, 2026-12-03).
+
+    The request goes through the production adapter at effort "low": no temperature, JSON mode kept.
+    """
+    from publisher_v2.services.caption_judge import CaptionJudge
+
+    fake = FakeOpenAI(script=[{"score": 4, "reason": REASON}])
+    await CaptionJudge(fake, "gpt-6-luna").score(_analysis(), CAPTION, PERSONA, voice_examples=VOICE)
+
+    call = fake.calls[0]
+    assert "temperature" not in call, "reasoning models reject temperature at effort low"
+    assert call.get("reasoning_effort") == "low"
+    assert call.get("response_format") == {"type": "json_object"}
+    assert call.get("model") == "gpt-6-luna"
+
+
 # --- AC2: parsing ----------------------------------------------------------------
 
 

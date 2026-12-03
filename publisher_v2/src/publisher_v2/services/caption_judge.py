@@ -20,6 +20,7 @@ from typing import Any
 
 from publisher_v2.core.exceptions import AIServiceError
 from publisher_v2.core.models import ImageAnalysis
+from publisher_v2.services.ai import _reasoning_request
 from publisher_v2.utils.logging import log_json
 
 logger = logging.getLogger(__name__)
@@ -120,15 +121,21 @@ class CaptionJudge:
         if not caption.strip():
             return JudgeVerdict(score=1, reason=EMPTY_CAPTION_REASON)
         try:
-            response = await self.client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": _system_message(persona, voice_examples)},
-                    {"role": "user", "content": _user_message(analysis, caption)},
-                ],
-                response_format={"type": "json_object"},
-                temperature=0,
+            # Reasoning models reject ``temperature``: the production adapter (PUB-095) runs
+            # them at effort "low" and drops it, as it does for vision. Others keep 0.
+            request = _reasoning_request(
+                {
+                    "model": self.model,
+                    "messages": [
+                        {"role": "system", "content": _system_message(persona, voice_examples)},
+                        {"role": "user", "content": _user_message(analysis, caption)},
+                    ],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0,
+                },
+                stage="vision",
             )
+            response = await self.client.chat.completions.create(**request)
         except Exception as exc:
             # Type name only: SDK messages can carry a partly masked key.
             raise AIServiceError(f"caption judge call failed ({type(exc).__name__})") from None

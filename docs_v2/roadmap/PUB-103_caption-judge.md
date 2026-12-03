@@ -52,7 +52,9 @@ the rolling comparison (`--judge`).
 - **AC1** `CaptionJudge(client, model)` has `async score(analysis: ImageAnalysis, caption: str,
   persona: str, voice_examples: Sequence[str] = ()) -> JudgeVerdict`, where `JudgeVerdict` is a
   frozen dataclass `(score: int, reason: str)`. It sends one chat completion with
-  `response_format={"type": "json_object"}` and `temperature=0`: a system message holding the
+  `response_format={"type": "json_object"}` and `temperature=0`, passed through the production
+  reasoning-model adapter (`_reasoning_request`, stage `vision`), so a reasoning model such as
+  gpt-6-luna runs at effort "low" without `temperature`, which it rejects: a system message holding the
   rubric and the persona, and a user message holding the analysis fields that are set and the
   caption. The rubric scores 1–5 on: names what is visible in this photograph; about the model, not
   the photographer; never invites the viewer's fantasies or hints at what is not visible; no stock
@@ -90,6 +92,7 @@ the rolling comparison (`--judge`).
 | AC | Test name (exact function) | File |
 |----|----------------------------|------|
 | AC1 | `test_judge_sends_rubric_persona_analysis_and_caption` | `publisher_v2/tests/test_caption_judge.py` |
+| AC1 | `test_judge_adapts_request_for_reasoning_model` | same |
 | AC2 | `test_judge_parses_score_and_trims_reason` | same |
 | AC2 | `test_judge_rejects_malformed_reply_without_echo` | same |
 | AC2 | `test_judge_empty_caption_scores_one_without_call` | same |
