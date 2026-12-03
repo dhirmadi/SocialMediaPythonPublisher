@@ -216,6 +216,8 @@ def test_prompt_unchanged_when_endings_already_vary() -> None:
     expected = (
         "1. telegram: warm, first person. No hashtags.\n"
         "   Angle: Write about the light.\n"
-        '   Recent openings to avoid: "Rope first, then the quiet settles"; "Would you hold still this long?"'
+        '   Recent openings to avoid: "Rope first, then the quiet settles"; "Would you hold still this long?"\n'
+        # PUB-099 AC1: the endings line is the only addition since this literal was captured.
+        '   Recent endings to avoid: "first, then the quiet settles in."; "Would you hold still this long?"'
     )
     assert block == expected
