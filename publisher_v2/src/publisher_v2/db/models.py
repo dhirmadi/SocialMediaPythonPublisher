@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Index, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, DateTime, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -45,6 +45,40 @@ class CaptionHistory(Base):
         return (
             f"<CaptionHistory(id={self.id}, tenant={self.tenant!r}, "
             f"platform={self.platform!r}, len={len(self.caption_text)})>"
+        )
+
+
+class CaptionDraft(Base):
+    """One generated caption draft per platform and what the operator did with it (PUB-100).
+
+    ``outcome`` stays NULL while the draft is open; it becomes ``published_unedited``,
+    ``published_edited``, ``superseded``, ``removed`` or ``deleted``.
+    """
+
+    __tablename__ = "pv2_caption_draft"
+
+    # BigInteger in Postgres; INTEGER in SQLite so the PK autoincrements in tests.
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    tenant: Mapped[str] = mapped_column(String(128), nullable=False)
+    image_filename: Mapped[str] = mapped_column(String(512), nullable=False)
+    image_sha256: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    platform: Mapped[str] = mapped_column(String(64), nullable=False)
+    draft_text: Mapped[str] = mapped_column(Text, nullable=False)
+    model_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    angle: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    outcome: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    published_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (Index("ix_pv2_caption_draft_lookup", "tenant", "image_filename", "platform", created_at.desc()),)
+
+    def __repr__(self) -> str:
+        """Return a debug representation with the draft's length, not its text."""
+        return (
+            f"<CaptionDraft(id={self.id}, tenant={self.tenant!r}, platform={self.platform!r}, "
+            f"outcome={self.outcome!r}, len={len(self.draft_text)})>"
         )
 
 

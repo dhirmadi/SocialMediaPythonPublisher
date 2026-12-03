@@ -21,6 +21,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from publisher_v2.db.caption_draft_store import CaptionDraftStore
     from publisher_v2.db.caption_store import CaptionStore
     from publisher_v2.db.publish_store import PublishStore
 
@@ -84,6 +85,7 @@ class WorkflowOrchestrator:
         caption_store: CaptionStore | None = None,
         publish_store: PublishStore | None = None,
         settings: RuntimeSettings | None = None,
+        caption_draft_store: CaptionDraftStore | None = None,
     ):
         """Wire the collaborators one run needs.
 
@@ -100,6 +102,8 @@ class WorkflowOrchestrator:
                 retry semantics, and the coarse file-based posted state no longer vetoes a
                 run (#139).
             settings: Runtime tunables, read once here rather than per step (#143).
+            caption_draft_store: Optional caption draft store (PUB-100); None makes every
+                draft call a no-op.
         """
         self.config = config
         self.storage = storage
@@ -110,6 +114,7 @@ class WorkflowOrchestrator:
         self._tenant = tenant
         self._caption_store = caption_store
         self._publish_store = publish_store
+        self._caption_draft_store = caption_draft_store
         # #139: platform -> the leased_at this run stamped, used to fence marks.
         self._lease_tokens: dict[str, datetime] = {}
         # #143: tunables are read once, when the orchestrator is built.
@@ -722,6 +727,24 @@ class WorkflowOrchestrator:
                     log_json(self.logger, logging.INFO, "sd_caption_from_vision", correlation_id=correlation_id)
                 if analysis and sd_caption:
                     analysis = dataclasses.replace(analysis, sd_caption=sd_caption)
+                # PUB-100: every model-written caption is kept as a draft.
+                if (
+                    self._caption_draft_store is not None
+                    and platform_captions
+                    and not dry_publish
+                    and not preview_mode
+                    and not self.config.content.debug
+                ):
+                    caption_model = getattr(getattr(self.ai_service, "generator", None), "model", None)
+                    await self._caption_draft_store.save_drafts(
+                        self._tenant,
+                        selected_image,
+                        platform_captions,
+                        source="workflow",
+                        image_sha256=selected_hash or None,
+                        model_version=str(caption_model) if caption_model else None,
+                        angles=angles,
+                    )
                 # PUB-051: the sidecar is written whenever captions were generated, even
                 # with no SD prompt (empty first line), so a partial retry can reuse them.
                 has_generated = bool(sd_caption or caption or platform_captions)
@@ -910,21 +933,14 @@ class WorkflowOrchestrator:
                     # and track truncation info for GH #73 monitoring. PUB-051 AC7: only
                     # platforms this run published successfully — a failed platform's
                     # caption was never seen, and an already-posted one is on record.
-                    published_captions: dict[str, str] = {}
+                    published_captions = self._published_captions(
+                        publish_targets, publish_results, platform_captions, caption
+                    )
                     truncation_info: dict[str, tuple[bool, int | None]] = {}
-                    published_now = [
-                        p
-                        for p in publish_targets
-                        if publish_results.get(p.platform_name) and publish_results[p.platform_name].success
-                    ]
-                    for p in published_now:
-                        raw = platform_captions.get(p.platform_name, caption)
-                        formatted = format_caption(
-                            p.platform_name, raw, smart_hashtags=self.config.features.smart_hashtags_enabled
-                        )
-                        published_captions[p.platform_name] = formatted
+                    for platform, formatted in published_captions.items():
+                        raw = platform_captions.get(platform, caption)
                         if len(formatted) < len(raw):
-                            truncation_info[p.platform_name] = (True, len(raw))
+                            truncation_info[platform] = (True, len(raw))
 
                     if caption_override or overrides:
                         submitted_now = {p: platform_captions.get(p, caption) for p in published_captions}
@@ -974,6 +990,22 @@ class WorkflowOrchestrator:
                         "caption_history_save_failed",
                         correlation_id=correlation_id,
                     )
+
+            # PUB-100: close the draft of each platform this run published.
+            if (
+                any_success
+                and self._caption_draft_store is not None
+                and not self.config.content.debug
+                and not dry_publish
+                and not preview_mode
+            ):
+                published_now = self._published_captions(publish_targets, publish_results, platform_captions, caption)
+                await self._caption_draft_store.close_published(
+                    self._tenant,
+                    selected_image,
+                    published_now,
+                    submitted={p: platform_captions.get(p, caption) for p in published_now},
+                )
 
             # 6. Persist "already posted" state BEFORE archive. If the process
             # crashes between publish and archive, the next workflow run still
@@ -1218,6 +1250,29 @@ class WorkflowOrchestrator:
         except Exception:
             log_json(self.logger, logging.WARNING, "publish_record_mark_failed", platform=platform, exc_info=True)
 
+    def _published_captions(
+        self,
+        publish_targets: list[Publisher],
+        publish_results: dict[str, PublishResult],
+        platform_captions: dict[str, str],
+        caption: str,
+    ) -> dict[str, str]:
+        """The formatted text of each platform this run published successfully.
+
+        PUB-051 AC7: a failed platform's caption was never seen, and an already-posted
+        one is on record, so neither is included.
+        """
+        published: dict[str, str] = {}
+        for p in publish_targets:
+            result = publish_results.get(p.platform_name)
+            if result and result.success:
+                published[p.platform_name] = format_caption(
+                    p.platform_name,
+                    platform_captions.get(p.platform_name, caption),
+                    smart_hashtags=self.config.features.smart_hashtags_enabled,
+                )
+        return published
+
     async def _render_publish_variants(self, tmp_path: str, publishers: list[Publisher]) -> dict[str, str]:
         """Render one resized variant per publisher before the publish gather (#83).
 
@@ -1422,6 +1477,8 @@ class WorkflowOrchestrator:
             preview_mode=preview_mode,
             dry_run=dry_run,
         )
+        if self._caption_draft_store is not None and not preview_mode and not dry_run:
+            await self._caption_draft_store.close_image(self._tenant, filename, "removed")
 
     async def delete_image(
         self,
@@ -1446,3 +1503,5 @@ class WorkflowOrchestrator:
             self.config.storage_paths.image_folder,
             filename,
         )
+        if self._caption_draft_store is not None:
+            await self._caption_draft_store.close_image(self._tenant, filename, "deleted")

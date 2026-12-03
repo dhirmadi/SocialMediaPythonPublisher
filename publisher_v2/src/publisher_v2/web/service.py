@@ -48,6 +48,7 @@ from publisher_v2.core.exceptions import (  # noqa: E402
 from publisher_v2.core.models import CaptionSpec  # noqa: E402
 from publisher_v2.core.workflow import ALREADY_PUBLISHED_ERROR, WorkflowOrchestrator  # noqa: E402
 from publisher_v2.db import get_session_factory  # noqa: E402
+from publisher_v2.db.caption_draft_store import CaptionDraftStore  # noqa: E402
 from publisher_v2.db.caption_store import CaptionStore  # noqa: E402
 from publisher_v2.db.publish_store import PublishStore  # noqa: E402
 from publisher_v2.services.ai import (  # noqa: E402
@@ -202,6 +203,10 @@ class WebImageService:
     and avoids duplicating business logic wherever possible.
     """
 
+    # PUB-100: class default so a service built without __init__ (tests, partial wiring)
+    # treats drafts as a no-op, like having no database.
+    _caption_draft_store: CaptionDraftStore | None = None
+
     def __init__(
         self,
         runtime: RuntimeConfig | None = None,
@@ -276,9 +281,12 @@ class WebImageService:
         # Caption history DB store (optional — graceful degradation if no DB)
         self._caption_store: CaptionStore | None = None
         self._publish_store: PublishStore | None = None
+        # PUB-100: caption drafts and their outcomes; None without a database.
+        self._caption_draft_store = None
         sf = get_session_factory()
         if sf is not None:
             self._caption_store = CaptionStore(sf, settings=self._settings)
+            self._caption_draft_store = CaptionDraftStore(sf, settings=self._settings)
             self._publish_store = PublishStore(sf, lease_ttl_seconds=self._settings.publish_lease_ttl_seconds)
 
         self._tenant = runtime.tenant if runtime is not None else "default"
@@ -300,6 +308,7 @@ class WebImageService:
                 caption_store=self._caption_store,
                 publish_store=self._publish_store,
                 settings=self._settings,
+                caption_draft_store=self._caption_draft_store,
             )
         else:
             self.orchestrator = None
@@ -535,6 +544,7 @@ class WebImageService:
             caption_store=self._caption_store,
             publish_store=self._publish_store,
             settings=self._settings,
+            caption_draft_store=self._caption_draft_store,
         )
         return self.orchestrator
 
@@ -1041,6 +1051,18 @@ class WebImageService:
                 raise AIServiceError("ai stage timeout") from timeout_exc
             if self._usage_meter and fallback_usages:
                 await self._usage_meter.emit_all(fallback_usages)
+
+        # PUB-100: keep every model-written caption as a draft.
+        if self._caption_draft_store is not None and platform_captions_dict and not self.config.content.debug:
+            caption_model = getattr(getattr(ai, "generator", None), "model", None)
+            await self._caption_draft_store.save_drafts(
+                self._tenant,
+                filename,
+                platform_captions_dict,
+                source="regenerate" if force_refresh else "analyze",
+                model_version=str(caption_model) if caption_model else None,
+                angles=angles,
+            )
 
         # PUB-051: the SD prompt now comes from the vision call; the caption stage
         # only supplies one on the single-platform fallback path.
