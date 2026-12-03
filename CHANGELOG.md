@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - PUB-101: Voice Examples Learned From the Captions the Owner Rewrote
+- **Caption prompt:** when voice matching is on, up to two of an image's voice examples are captions the owner edited before publishing (`published_edited` drafts), picked per image from the ten newest; the rest still come from `content.voice_profile`
+- **Never learned:** drafts published unedited (the model's own text), captions still in the prompt's recent history (compared with hashtags and whitespace normalized), and edits longer than a quarter of the voice token budget
+- **Logging:** `voice_examples_learned` with `count` only; the fetch only reads and never fails caption generation
+- Deployed as v60
+
+### Added - PUB-100: Every Caption Draft Kept With Its Outcome
+- **Database:** migration 006 creates `pv2_caption_draft`, one row per platform per generated draft
+- **Outcomes:** a new draft supersedes open ones; publish closes drafts as `published_unedited` or `published_edited`, remove as `removed`, delete as `deleted`; a failed platform stays open
+- **Metric:** `CaptionDraftStore.outcome_summary(tenant, since)` returns counts and the unedited-publish rate
+- **Unchanged:** preview, dry publish and `content.debug` store nothing; store failures are logged without caption text and never fail the action; no backfill
+- Deployed as v59
+
+### Changed - PUB-099: Captions Stop Repeating the Same Words and Closers
+- **Caption prompt:** shows the last words of recent captions, the content words several recent captions share (not this photo's own), and recurring closing moves, each as something to avoid; same-call platforms get different focus details from the photo
+- **Measured:** live rolling sim top-word share 0.60 → 0.43; same-photo shared endings 0
+- Deployed as v58
+
 ### Fixed - PUB-098: A Caption Is Recorded as Edited Only When the Operator Changed It
 - **Caption history:** an override publish stores `caption_source` per platform: `ai_generated` when the submitted text equals (after `strip()`) the sidecar's `caption_generated[platform]`, `manual_override` when it differs or cannot be compared. The web UI sends the displayed caption back on every publish, so before this every publish was recorded as `manual_override`
 - **Sidecar:** `caption_edited` is `False` when every submitted platform is unedited, `True` otherwise; `caption_submitted`, `caption` and `caption_updated_at` are written as before
