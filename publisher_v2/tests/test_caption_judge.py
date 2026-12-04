@@ -120,7 +120,17 @@ async def test_judge_sends_photo_when_given(caplog: pytest.LogCaptureFixture) ->
     # Persona rules are hard fails (owner decision 2026-12-03); a contradiction caps the score;
     # a quiet or hushed room is an invented sound; plain description is not marked down.
     rubric = system_text(call).lower()
-    for phrase in ("fantas", "not visible", "photographer", "frame", "contradict", "hushed", "restrained"):
+    for phrase in (
+        "fantas",
+        "not visible",
+        "photographer",
+        "frame",
+        "contradict",
+        "hushed",
+        "restrained",
+        "her expression",
+        "generic label",
+    ):
         assert phrase in rubric, f"the rubric must cover {phrase!r}"
 
     # Without a photo the request is unchanged: plain string content.

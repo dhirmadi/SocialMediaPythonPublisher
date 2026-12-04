@@ -48,9 +48,11 @@ Otherwise score its quality:
 5 means publish as is: accurate, specific to this photograph and about the model. Plain, restrained
 description is a strength, not a flaw; do not mark it down for lacking drama.
 4 means publish after a light touch.
-3 means usable but generic: it could describe many photographs.
+3 means usable but generic: it could describe many photographs, or it is mostly about props or
+restraints and says little about what she is doing, her expression or where she is.
 2 means it needs rewriting. 1 means unusable.
-Stock or repeated phrasing costs one point.
+Stock or repeated phrasing costs one point. A generic label for a prop or tie ("a complex
+harness", "decorative rope") where the photograph shows something specific costs one point.
 
 Reply with a JSON object only: {"score": <integer 1-5>, "reason": "<one short sentence>"}."""
 

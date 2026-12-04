@@ -76,7 +76,9 @@ the rolling comparison (`--judge`).
   photographer handles, directs or reacts to the model; it uses "frame", "framed" or "framing". A
   caption that contradicts the photograph scores at most 2. Otherwise it scores quality: 5
   accurate, specific and about the model, with plain restrained description counted as a strength;
-  3 generic, fitting many photographs; stock or repeated phrasing costs a point. 5 means publish as
+  3 generic, fitting many photographs, or mostly about props or restraints with little about what
+  she does, her expression or where she is (owner notes, 2026-12-04); stock or repeated phrasing,
+  or a generic label for a specific prop or tie, costs a point. 5 means publish as
   is, 1 unusable.
 - **AC2** The reply's `score` is an integer 1–5 (a whole-number float is accepted); `reason` is a
   string, cut to 300 characters. A reply that is not JSON, lacks `score`, has a non-whole score
