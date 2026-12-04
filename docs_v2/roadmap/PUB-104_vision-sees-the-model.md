@@ -50,8 +50,8 @@ person and give a prop or restraint one specific clause.
   prop rules in `caption.rules`; "frame" removed from `caption.rules`.
 
 **Out:**
-- Code paths, schema fields and the vision detail default: the fetlife tenant's `vision_detail`
-  moves to `high` in the orchestrator, an operational step the owner confirms (see Rollout).
+- Code paths and schema fields. The vision detail default is changed in a follow-up (AC4), because
+  the orchestrator cannot set it per tenant.
 - The fetlife persona's shibari line: tenant material, edited in the orchestrator by the owner.
 - Best-of-n selection (PUB-105).
 
@@ -73,6 +73,10 @@ person and give a prop or restraint one specific clause.
   visible in this photo" instruction is gone. The rules never contain "frame" (the fetlife persona
   bans the word and the model echoes prompt words), and still contain no "rope" or "kink" (#138).
 - **AC3** The rules still reach the system message when a tenant supplies its own persona.
+- **AC4** (rollout follow-up, owner decision 2026-12-04) `OpenAIConfig` and the `OPENAI_SETTINGS`
+  loader default to `vision_detail="high"` and `vision_max_dimension=2048`, the settings the blind
+  comparison ran at; an explicit value still wins. The orchestrator projects neither field (it emits
+  only models, prompts and the credentials ref), so every tenant runs on this default.
 
 ## Test-first targets
 
@@ -82,14 +86,17 @@ person and give a prop or restraint one specific clause.
 | AC2 | `test_caption_rules_open_on_the_person` | same |
 | AC2 | `test_caption_rules_stay_tenant_neutral_and_never_say_frame` | same |
 | AC3 | `test_subject_rules_reach_tenant_persona_system_message` | same |
+| AC4 | `test_vision_defaults_to_high_detail_at_2048` | `publisher_v2/tests/test_vision_high_detail_default.py` |
+| AC4 | `test_env_settings_without_vision_keys_default_to_high` | same |
+| AC4 | `test_explicit_low_detail_still_wins` | same |
 
 Mock boundary: `install_fake_openai` / `FakeOpenAI` capturing the messages sent. No network.
 
 ## Rollout
 
 1. Merge and deploy (prompt-only).
-2. With the owner's confirmation, set the fetlife tenant's `vision_detail` to `high` in the
-   orchestrator (about 4,500 vision tokens per image instead of about 1,500; one post a day).
+2. The orchestrator turned out not to project `vision_detail`, so the default changed instead
+   (AC4, deployed as v63): about 4,500 vision tokens per image instead of about 1,500.
 3. Owner adds the shibari line to the fetlife persona: name the tie or what the rope does to her, in
    one clause, after her.
 
