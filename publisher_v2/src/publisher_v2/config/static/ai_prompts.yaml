@@ -26,6 +26,20 @@ vision:
     - distinctive_detail: one concrete, unusual, specific visual detail (≤ 20 words); null if nothing stands out.
     - Unknown values → null or [].
 
+    SUBJECT FOCUS (PUB-104: describe the person first, props and restraints second):
+    - pose: what the person is doing and where they are relative to the camera and the photographer,
+      for example kneeling at the photographer's feet looking up into the lens.
+    - subject: include their expression and where their eyes go, for example a cheeky sideways look,
+      eyes closed, a steady stare into the lens.
+    - camera: say where the camera stands relative to them (above, level, below).
+    - distinctive_detail: prefer a detail of the person (expression, gesture, gaze, tension in the body)
+      over props or restraints, unless the tie itself is the most striking thing.
+    - When rope forms a recognisable rope-art tie or pattern (for example takate kote, gote, futomomo,
+      hishi, tengu, ebi, a suspension), name it in description and tags instead of "decorative rope".
+    - Name accessories and props plainly and accurately (for example nipple clamps, a tangram shape),
+      without describing explicit anatomy or acts.
+    - A mirror reflection that shows the person from another side is part of the subject: say what it shows.
+
     sensory_detail and mood_note are not metadata: write them as the OWNER-VOICE SECTION of the system
     message says.
 
@@ -56,10 +70,12 @@ caption:
   # PUB-051 AC9 follow-up: generic craft rules drawn from the owner's style guide
   # (#179). Tenant-neutral; anything subject-specific belongs in the tenant persona.
   rules: >
-    CRAFT: open by naming a physical object visible in this photo, never an abstract noun or a scene-setting
-    clause. Never open with I chose, I decided, The decision, The camera, The room, The warmth, The sound, The weight,
+    CRAFT: open on the person: what they are doing, their expression, where their eyes go or where they are
+    relative to the photographer; never on a prop, restraint or piece of furniture, an abstract noun or a
+    scene-setting clause. Give a prop or restraint one specific clause naming what it is or what it does to
+    the person, never a generic label. Never open with I chose, I decided, The decision, The camera, The room, The warmth, The sound, The weight,
     The way, Notice, Look, Here's or Just. Anchor at least one concrete detail from the
-    frame and one thing happening in the room. Write in the present tense. Short sentences, no 'and' chains.
+    photograph and one thing happening in the room. Write in the present tense. Short sentences, no 'and' chains.
     No em dashes. No similes: never 'like a' or 'as if'.
     End mostly on a plain statement; a question or a short instruction now and then.
     Where the persona above or the request sets a sentence count or an ending mix, follow it.
