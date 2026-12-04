@@ -6,9 +6,12 @@
 | **Category** | AI |
 | **Priority** | P1 |
 | **Effort** | M |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-12-04 |
 | **Issue** | none filed: step 5 of the 2026-12-03 caption improvement plan |
-| **Dependencies** | PUB-103 (judge), PUB-104 (Done, v62–v63) |
+| **Dependencies** | PUB-103 (Done), PUB-104 (Done, v62–v63) |
+
+**Verified:** PR [#379](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/379), merge commit `b9161c9`, deployed as v64. No migrations. PR record: 2312 passed in random order, ruff format/check and mypy clean; CI green; all 16 Test-first target names present verbatim; two review rounds plus a mutation check. No issue to close (none filed).
 
 ## User Story
 

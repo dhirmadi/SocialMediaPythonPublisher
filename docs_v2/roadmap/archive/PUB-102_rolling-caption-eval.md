@@ -6,9 +6,12 @@
 | **Category** | AI |
 | **Priority** | P1 |
 | **Effort** | M |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-12-03 |
 | **Issue** | none filed: step 3 of the 2026-12-03 caption improvement plan |
 | **Dependencies** | PUB-049 (Done), PUB-099 (Done) |
+
+**Verified:** PR [#375](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/375), merge commit `5328393`, deployed as v61 (`Deploy 5328393b`). No migrations. PR record: 2269 passed, ruff format/check and mypy clean; CI green; all 16 Test-first target names present verbatim. `code-reviewer` PASS WITH NITS, warnings fixed with four added tests. No issue to close (none filed).
 
 ## User Story
 
