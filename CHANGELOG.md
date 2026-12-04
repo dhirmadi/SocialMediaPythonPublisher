@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - PUB-105: Several Caption Drafts, One That Breaks No Rule
+- **Setting:** `service_limits.ai.caption_candidates` (default 1, range 1–5; the shipped YAML sets 3)
+- **Rule gate:** with more than one draft, a draft is rejected when a caption is empty, invites the viewer's fantasies, or the PUB-103 judge scores it 1; the draft least similar to recent captions is kept. The judge never ranks passing drafts, and a judge failure never loses a caption
+- **Rate limit:** the AI default rises from 20 to 120 calls per minute so web Analyze stays inside the request limit; `AI_RATE_PER_MINUTE` still overrides it
+- **Usage and logging:** judge calls are metered; selection logs counts only
+- Deployed as v64
+
+### Changed - PUB-104: The Vision Analysis Describes the Person First
+- **Vision prompt:** asks what the person does, their expression and gaze, where they are relative to the camera, and for named ties and props
+- **Caption rules:** open on the person, never on a prop or restraint, and give a prop one specific clause
+- **Defaults:** `vision_detail` is now `high` and `vision_max_dimension` 2048 (about 4,500 vision tokens per image instead of about 1,500); explicit values still win
+- Deployed as v62 (prompts) and v63 (defaults)
+
+### Added - PUB-103: LLM Caption Judge
+- **Judge:** `CaptionJudge` scores a caption 1–5 against the tenant persona; persona-rule breaks score 1
+- **Harness:** `scripts/caption_eval.py --calibrate` compares the judge with owner scores, `--judge` scores rolling run directories
+- First deployed with v64, where PUB-105 is its first production caller
+
+### Added - PUB-102: Captions Measured the Way Production Writes Them
+- **Harness:** `scripts/caption_eval.py --rolling` runs production-shaped passes with a tenant file kept outside git; `--score` compares run directories offline
+- **Metrics:** top content word, repeated and shared endings, photographer handling and viewer fantasy shares (report only, no CI gate)
+- Deployed as v61
+
 ### Added - PUB-101: Voice Examples Learned From the Captions the Owner Rewrote
 - **Caption prompt:** when voice matching is on, up to two of an image's voice examples are captions the owner edited before publishing (`published_edited` drafts), picked per image from the ten newest; the rest still come from `content.voice_profile`
 - **Never learned:** drafts published unedited (the model's own text), captions still in the prompt's recent history (compared with hashtags and whitespace normalized), and edits longer than a quarter of the voice token budget

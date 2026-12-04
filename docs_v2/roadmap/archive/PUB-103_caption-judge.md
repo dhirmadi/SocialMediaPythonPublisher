@@ -6,9 +6,12 @@
 | **Category** | AI |
 | **Priority** | P1 |
 | **Effort** | M |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-12-04 |
 | **Issue** | none filed: step 3 (second half) of the 2026-12-03 caption improvement plan |
-| **Dependencies** | PUB-102 (deployed v61) |
+| **Dependencies** | PUB-102 (Done) |
+
+**Verified:** PR [#376](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/376), merge commit `fc8dadf`, first deployed as v64 (`Deploy b9161c94`); the judge had no production call site until PUB-105. No migrations. PR record: 2285 passed in random order, `caption_judge.py` 95% covered, ruff format/check and mypy clean; CI green; all 15 Test-first target names present verbatim. The judge is not calibrated for ranking (held-out figures in PUB-105), so production uses it only to reject. No issue to close (none filed).
 
 ## User Story
 

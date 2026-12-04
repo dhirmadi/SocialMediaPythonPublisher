@@ -6,9 +6,12 @@
 | **Category** | AI |
 | **Priority** | P1 |
 | **Effort** | S |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-12-04 |
 | **Issue** | none filed: step 4 of the 2026-12-03 caption improvement plan |
-| **Dependencies** | PUB-099 (Done), PUB-103 (In Progress: the judged rounds that found this) |
+| **Dependencies** | PUB-099 (Done), PUB-103 (Done: the judged rounds that found this) |
+
+**Verified:** PR [#377](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/377) (prompts, merge commit `1e7c554`, v62) and PR [#378](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/378) (AC4 high-detail default, merge commit `a314e5a`, v63). No migrations. PR record: 2276 passed; CI green on both; all 7 Test-first target names present verbatim. Rollout step 3 (the tenant persona line) is the owner's config edit, not part of this item. No issue to close (none filed).
 
 ## User Story
 
