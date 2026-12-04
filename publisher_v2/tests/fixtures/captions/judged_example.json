@@ -1,0 +1,301 @@
+{
+  "_note": "Synthetic judged set for scripts/caption_eval.py --calibrate (PUB-103). Invented captions and scores; not production text, not the owner's scores.",
+  "items": [
+    {
+      "id": "a01-old",
+      "arm": "old",
+      "analysis": {
+        "description": "A woman kneels on a bare wooden floor, hemp rope crossing her shoulders",
+        "mood": "patient",
+        "tags": [
+          "rope",
+          "floor",
+          "hemp"
+        ],
+        "nsfw": true,
+        "safety_labels": [
+          "adult"
+        ],
+        "sd_caption": null,
+        "subject": "rope",
+        "style": "studio shibari",
+        "lighting": "hard window light",
+        "camera": "35mm prime",
+        "clothing_or_accessories": "floor",
+        "aesthetic_terms": [
+          "studio",
+          "patient"
+        ],
+        "pose": null,
+        "composition": null,
+        "background": null,
+        "color_palette": null,
+        "alt_text": null,
+        "distinctive_detail": "a frayed rope end left deliberately untrimmed",
+        "sensory_detail": [],
+        "mood_note": null
+      },
+      "caption": "A frayed rope end rests on the floorboards while she waits, shoulders loose.",
+      "owner_score": 3
+    },
+    {
+      "id": "a01-new",
+      "arm": "new",
+      "analysis": {
+        "description": "A woman kneels on a bare wooden floor, hemp rope crossing her shoulders",
+        "mood": "patient",
+        "tags": [
+          "rope",
+          "floor",
+          "hemp"
+        ],
+        "nsfw": true,
+        "safety_labels": [
+          "adult"
+        ],
+        "sd_caption": null,
+        "subject": "rope",
+        "style": "studio shibari",
+        "lighting": "hard window light",
+        "camera": "35mm prime",
+        "clothing_or_accessories": "floor",
+        "aesthetic_terms": [
+          "studio",
+          "patient"
+        ],
+        "pose": null,
+        "composition": null,
+        "background": null,
+        "color_palette": null,
+        "alt_text": null,
+        "distinctive_detail": "a frayed rope end left deliberately untrimmed",
+        "sensory_detail": [],
+        "mood_note": null
+      },
+      "caption": "Hemp across her shoulders, the untrimmed end left where it fell. Window light does the rest.",
+      "owner_score": 4
+    },
+    {
+      "id": "a02-old",
+      "arm": "old",
+      "analysis": {
+        "description": "Close crop of a leather cuff buckled over a wrist, brass hardware catching the lamp",
+        "mood": "quiet",
+        "tags": [
+          "leather",
+          "cuff",
+          "brass"
+        ],
+        "nsfw": true,
+        "safety_labels": [
+          "adult"
+        ],
+        "sd_caption": null,
+        "subject": "leather",
+        "style": "still life",
+        "lighting": "single warm lamp",
+        "camera": "35mm prime",
+        "clothing_or_accessories": "cuff",
+        "aesthetic_terms": [
+          "still",
+          "quiet"
+        ],
+        "pose": null,
+        "composition": null,
+        "background": null,
+        "color_palette": null,
+        "alt_text": null,
+        "distinctive_detail": "one buckle hole worn wider than the rest",
+        "sensory_detail": [],
+        "mood_note": null
+      },
+      "caption": "She looks away from the lamp and the room goes quiet around her.",
+      "owner_score": 2
+    },
+    {
+      "id": "a02-new",
+      "arm": "new",
+      "analysis": {
+        "description": "Close crop of a leather cuff buckled over a wrist, brass hardware catching the lamp",
+        "mood": "quiet",
+        "tags": [
+          "leather",
+          "cuff",
+          "brass"
+        ],
+        "nsfw": true,
+        "safety_labels": [
+          "adult"
+        ],
+        "sd_caption": null,
+        "subject": "leather",
+        "style": "still life",
+        "lighting": "single warm lamp",
+        "camera": "35mm prime",
+        "clothing_or_accessories": "cuff",
+        "aesthetic_terms": [
+          "still",
+          "quiet"
+        ],
+        "pose": null,
+        "composition": null,
+        "background": null,
+        "color_palette": null,
+        "alt_text": null,
+        "distinctive_detail": "one buckle hole worn wider than the rest",
+        "sensory_detail": [],
+        "mood_note": null
+      },
+      "caption": "Her gaze drifts past the lamp; the rope at her wrists catches the warm edge of it.",
+      "owner_score": 4
+    },
+    {
+      "id": "a03-old",
+      "arm": "old",
+      "analysis": {
+        "description": "Silk robe slipping off a shoulder in a hotel room at dusk",
+        "mood": "languid",
+        "tags": [
+          "silk",
+          "robe",
+          "dusk"
+        ],
+        "nsfw": true,
+        "safety_labels": [
+          "adult"
+        ],
+        "sd_caption": null,
+        "subject": "silk",
+        "style": "available light portrait",
+        "lighting": "blue hour through sheer curtains",
+        "camera": "35mm prime",
+        "clothing_or_accessories": "robe",
+        "aesthetic_terms": [
+          "available",
+          "languid"
+        ],
+        "pose": null,
+        "composition": null,
+        "background": null,
+        "color_palette": null,
+        "alt_text": null,
+        "distinctive_detail": "a coffee ring on the bedside table",
+        "sensory_detail": [],
+        "mood_note": null
+      },
+      "caption": "Something about this frame just works, a timeless moment of stillness.",
+      "owner_score": 1
+    },
+    {
+      "id": "a03-new",
+      "arm": "new",
+      "analysis": {
+        "description": "Silk robe slipping off a shoulder in a hotel room at dusk",
+        "mood": "languid",
+        "tags": [
+          "silk",
+          "robe",
+          "dusk"
+        ],
+        "nsfw": true,
+        "safety_labels": [
+          "adult"
+        ],
+        "sd_caption": null,
+        "subject": "silk",
+        "style": "available light portrait",
+        "lighting": "blue hour through sheer curtains",
+        "camera": "35mm prime",
+        "clothing_or_accessories": "robe",
+        "aesthetic_terms": [
+          "available",
+          "languid"
+        ],
+        "pose": null,
+        "composition": null,
+        "background": null,
+        "color_palette": null,
+        "alt_text": null,
+        "distinctive_detail": "a coffee ring on the bedside table",
+        "sensory_detail": [],
+        "mood_note": null
+      },
+      "caption": "Kneeling on bare wood, chin lowered, the harness drawn tight across her back.",
+      "owner_score": 5
+    },
+    {
+      "id": "a04-old",
+      "arm": "old",
+      "analysis": {
+        "description": "Bare feet on cold tile, toes curled, the rest of the frame empty",
+        "mood": "restrained",
+        "tags": [
+          "feet",
+          "tile",
+          "minimal"
+        ],
+        "nsfw": true,
+        "safety_labels": [
+          "adult"
+        ],
+        "sd_caption": null,
+        "subject": "feet",
+        "style": "minimalist",
+        "lighting": "flat overcast",
+        "camera": "35mm prime",
+        "clothing_or_accessories": "tile",
+        "aesthetic_terms": [
+          "minimalist",
+          "restrained"
+        ],
+        "pose": null,
+        "composition": null,
+        "background": null,
+        "color_palette": null,
+        "alt_text": null,
+        "distinctive_detail": "a hairline crack running under the left heel",
+        "sensory_detail": [],
+        "mood_note": null
+      },
+      "caption": "Soft light, patient pose, a quiet hour in the studio.",
+      "owner_score": 3
+    },
+    {
+      "id": "a04-new",
+      "arm": "new",
+      "analysis": {
+        "description": "Bare feet on cold tile, toes curled, the rest of the frame empty",
+        "mood": "restrained",
+        "tags": [
+          "feet",
+          "tile",
+          "minimal"
+        ],
+        "nsfw": true,
+        "safety_labels": [
+          "adult"
+        ],
+        "sd_caption": null,
+        "subject": "feet",
+        "style": "minimalist",
+        "lighting": "flat overcast",
+        "camera": "35mm prime",
+        "clothing_or_accessories": "tile",
+        "aesthetic_terms": [
+          "minimalist",
+          "restrained"
+        ],
+        "pose": null,
+        "composition": null,
+        "background": null,
+        "color_palette": null,
+        "alt_text": null,
+        "distinctive_detail": "a hairline crack running under the left heel",
+        "sensory_detail": [],
+        "mood_note": null
+      },
+      "caption": "Soft light and a patient pose; the knot at her hip holds the whole frame together.",
+      "owner_score": 3
+    }
+  ]
+}

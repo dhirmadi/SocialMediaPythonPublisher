@@ -58,6 +58,15 @@ fictional example photographer's `system_prompt` and `role_prompt`, six
 production text. A real tenant file must never be committed here (the
 repository is public): keep it under `build/` or outside the checkout.
 
+## `judged_example.json` (PUB-103)
+
+A synthetic judged set in the `--calibrate` file format: eight items, two per
+analysis for `a01`-`a04` (analyses copied from `analyses/`), one caption per arm
+(`old`, `new`), each with an invented 1-5 `owner_score`. The captions and
+scores were written for the test; they are not production captions and not the
+owner's scores. The real judged set, the owner's scores and the tenant persona
+are never committed (the repository is public).
+
 ## `snapshot.json`, `baseline_runs/` and `caption_eval_thresholds.json`
 
 **Live model output, not hand-written fixtures** (PUB-080). The PUB-049
