@@ -13,7 +13,7 @@ def test_static_config_loads_packaged_defaults() -> None:
     cfg = get_static_config()
     assert isinstance(cfg, StaticConfig)
     # Basic sanity checks against known defaults
-    assert cfg.service_limits.ai.rate_per_minute == 20
+    assert cfg.service_limits.ai.rate_per_minute == 120  # PUB-105 AC7 raised the default from 20
     assert cfg.web_ui_text.values["title"] == "Publisher V2 Web"
 
 
@@ -22,7 +22,7 @@ def test_static_config_missing_dir_uses_defaults(tmp_path: Path, monkeypatch) ->
     monkeypatch.setenv("PV2_STATIC_CONFIG_DIR", str(tmp_path))
     cfg = load_static_config(None)
     assert cfg.platform_limits.generic.max_caption_length == 2200
-    assert cfg.service_limits.ai.rate_per_minute == 20
+    assert cfg.service_limits.ai.rate_per_minute == 120  # PUB-105 AC7 raised the default from 20
 
 
 def test_packaged_static_yaml_has_no_duplicate_keys() -> None:

@@ -16,10 +16,10 @@ import json
 import logging
 
 import pytest
-from caption_pipeline_fakes import FakeOpenAI, system_text, user_text
+from caption_pipeline_fakes import FakeCompletion, FakeOpenAI, fake_usage, system_text, user_text
 
 from publisher_v2.core.exceptions import AIServiceError
-from publisher_v2.core.models import ImageAnalysis
+from publisher_v2.core.models import AIUsage, ImageAnalysis
 
 JUDGE_MODEL = "judge-model-zqx"
 
@@ -246,3 +246,36 @@ async def test_judge_logs_score_only(caplog: pytest.LogCaptureFixture) -> None:
     assert fields == {"score", "model"}, f"caption_judge_scored must carry score and model only, got {fields}"
     assert scored[0]["score"] == 4
     assert scored[0]["model"] == JUDGE_MODEL
+
+
+# --- PUB-105 AC9: score_with_usage ---------------------------------------------
+
+
+async def test_judge_score_with_usage_returns_verdict_and_usage() -> None:
+    from publisher_v2.services.caption_judge import JudgeVerdict
+
+    reply = json.dumps({"score": 4, "reason": REASON})
+
+    def _metered() -> FakeCompletion:
+        return FakeCompletion(reply, usage=fake_usage(total=77, prompt=50, completion=27), id="resp-judge-qzusage")
+
+    expected = await _judge(FakeOpenAI(script=[_metered()])).score(_analysis(), CAPTION, PERSONA, voice_examples=VOICE)
+
+    fake = FakeOpenAI(script=[_metered()])
+    verdict, usage = await _judge(fake).score_with_usage(_analysis(), CAPTION, PERSONA, voice_examples=VOICE)
+    assert verdict == expected == JudgeVerdict(score=4, reason=REASON), "same verdict as score()"
+    assert usage == AIUsage(response_id="resp-judge-qzusage", total_tokens=77, prompt_tokens=50, completion_tokens=27)
+    assert len(fake.calls) == 1, "one call, as score() makes"
+
+    # A response without usage gives None.
+    bare = FakeOpenAI(script=[{"score": 3, "reason": REASON}])
+    verdict2, usage2 = await _judge(bare).score_with_usage(_analysis(), CAPTION, PERSONA)
+    assert verdict2.score == 3
+    assert usage2 is None
+
+    # An empty caption scores 1 without a call and has no usage.
+    silent = FakeOpenAI(script=[AssertionError("an empty caption must not reach OpenAI")])
+    verdict3, usage3 = await _judge(silent).score_with_usage(_analysis(), "   ", PERSONA)
+    assert verdict3.score == 1
+    assert usage3 is None
+    assert not silent.calls
