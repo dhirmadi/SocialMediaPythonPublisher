@@ -507,9 +507,11 @@ def build_service(
     systematically under-report exactly the mechanism the prompt PRs added —
     ``scripts/caption_sample.py`` makes the same argument in its own docstring.
 
-    The analyzer is never used (this harness captions stored analyses and never
-    looks at an image), but ``AIService`` requires one, so the real vision
-    analyzer is built and left idle rather than faked.
+    The analyzer never analyzes (this harness captions stored analyses and never
+    looks at an image), but it is not idle: with ``caption_candidates > 1`` in the
+    shipped ``service_limits.yaml`` (PUB-105), ``AIService`` builds its default
+    judge on the analyzer's client and model, so judge calls go through it and
+    the captions measured are the best-of-n selection production writes.
 
     The optional overrides are passed straight to :func:`build_generator`
     (PUB-102 ``--rolling``).

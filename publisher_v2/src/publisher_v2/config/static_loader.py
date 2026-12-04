@@ -284,8 +284,14 @@ class AIServiceLimits(BaseModel):
     """Client-side throttling defaults for the OpenAI calls."""
 
     rate_per_minute: int = Field(
-        default=20,
-        description="Default OpenAI rate limit in requests per minute",
+        default=120,
+        description="Default OpenAI rate limit in requests per minute (PUB-105 AC7 raised it from 20)",
+    )
+    caption_candidates: int = Field(
+        default=1,
+        ge=1,
+        le=5,
+        description="Caption drafts written per photo; above 1 a rule gate keeps one (PUB-105)",
     )
 
 

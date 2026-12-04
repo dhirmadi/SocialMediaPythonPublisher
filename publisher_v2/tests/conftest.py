@@ -84,6 +84,20 @@ def _bust_static_config_cache() -> Generator[None, None, None]:
     get_static_config.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def _single_caption_candidate(
+    _bust_static_config_cache: None, monkeypatch: pytest.MonkeyPatch
+) -> Generator[None, None, None]:
+    """Pin ``caption_candidates`` to 1 for every test (PUB-105).
+
+    The shipped YAML sets 3 (best-of-n), but the existing suite tests the single-candidate
+    path its assertions were written for. Depends on the cache bust so it patches the
+    instance the test will read; ``test_caption_candidates.py`` raises it per test.
+    """
+    monkeypatch.setattr(get_static_config().service_limits.ai, "caption_candidates", 1)
+    yield
+
+
 # ==============================================================================
 # ENVIRONMENT ISOLATION FIXTURES
 # ==============================================================================

@@ -1,7 +1,8 @@
 """LLM judge that scores one caption 1-5 for one photo against the tenant persona (PUB-103).
 
-The judge runs only from ``scripts/caption_eval.py`` (``--calibrate``, ``--judge``)
-until best-of-n selection (PUB-104) gives it a production call site. The OpenAI
+``scripts/caption_eval.py`` (``--calibrate``, ``--judge``) calls it for evaluation, and
+``AIService`` calls it in production to reject rule-breaking caption drafts when
+``caption_candidates > 1`` (PUB-105); there it only rejects, never ranks. The OpenAI
 client is injected, so the harness and the tests decide what it talks to.
 
 No caption, persona, voice-example or reason text is ever logged or put in an
@@ -19,8 +20,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from publisher_v2.core.exceptions import AIServiceError
-from publisher_v2.core.models import ImageAnalysis
-from publisher_v2.services.ai import _reasoning_request
+from publisher_v2.core.models import AIUsage, ImageAnalysis
+from publisher_v2.services.ai import _extract_usage, _reasoning_request
 from publisher_v2.utils.logging import log_json
 
 logger = logging.getLogger(__name__)
@@ -143,8 +144,23 @@ class CaptionJudge:
         empty or whitespace-only caption scores 1 without a call. A malformed reply
         raises :class:`AIServiceError` without the reply text.
         """
+        verdict, _ = await self.score_with_usage(analysis, caption, persona, voice_examples, image_url)
+        return verdict
+
+    async def score_with_usage(
+        self,
+        analysis: ImageAnalysis,
+        caption: str,
+        persona: str,
+        voice_examples: Sequence[str] = (),
+        image_url: str | None = None,
+    ) -> tuple[JudgeVerdict, AIUsage | None]:
+        """As :meth:`score`, also returning the call's token usage (PUB-105 AC9).
+
+        Usage is None when no call was made (empty caption) or the response has none.
+        """
         if not caption.strip():
-            return JudgeVerdict(score=1, reason=EMPTY_CAPTION_REASON)
+            return JudgeVerdict(score=1, reason=EMPTY_CAPTION_REASON), None
         try:
             # Reasoning models reject ``temperature``: the production adapter (PUB-095) runs
             # them at effort "low" and drops it, as it does for vision. Others keep 0.
@@ -170,4 +186,4 @@ class CaptionJudge:
             raise AIServiceError("caption judge reply has no content") from None
         verdict = _parse_verdict(content)
         log_json(logger, logging.INFO, "caption_judge_scored", score=verdict.score, model=self.model)
-        return verdict
+        return verdict, _extract_usage(response)

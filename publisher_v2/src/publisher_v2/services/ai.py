@@ -29,7 +29,7 @@ from publisher_v2.config.schema import OpenAIConfig
 from publisher_v2.config.static_loader import get_static_config
 from publisher_v2.core.exceptions import AIServiceError
 from publisher_v2.core.models import AIUsage, CaptionSpec, ImageAnalysis
-from publisher_v2.utils.caption_metrics import STOPWORDS, ends_with_question
+from publisher_v2.utils.caption_metrics import STOPWORDS, VIEWER_FANTASY_RE, ends_with_question
 from publisher_v2.utils.captions import (
     CONTENT_ANGLES,
     caption_ending,
@@ -1912,6 +1912,7 @@ class AIService:
         analyzer: VisionAnalyzerOpenAI,
         generator: CaptionGeneratorOpenAI,
         settings: RuntimeSettings | None = None,
+        judge: Any | None = None,
     ):
         """Wire the analyzer and generator together behind a shared rate limiter.
 
@@ -1922,9 +1923,13 @@ class AIService:
             settings: Runtime settings, read once here when omitted (#143). The
                 rate falls back to the static ``service_limits.ai`` default when
                 ``ai_rate_per_minute`` is unset.
+            judge: PUB-105 rule gate, an object with ``CaptionJudge.score``'s
+                signature. None builds ``CaptionJudge(analyzer.client, analyzer.model)``
+                on first use, and only when ``caption_candidates > 1``.
         """
         self.analyzer = analyzer
         self.generator = generator
+        self._judge = judge
         limits = get_static_config().service_limits.ai
         # #143: injected settings; None -> read once here. None rate -> static-config default.
         self._settings = settings if settings is not None else load_runtime_settings()
@@ -2016,10 +2021,10 @@ class AIService:
             caption, sd, fallback_usages = await self.create_caption_pair_from_analysis(analysis, spec)
             return {next(iter(specs)): caption}, sd, fallback_usages, {}
 
-        usages: list[AIUsage] = []
         stored_angles = history_angles or {}
         angles = _assign_angles(specs, stored_angles)
-        # PUB-094: same specs and history the prompt uses; logged once, not on the retry.
+        # PUB-094: same specs and history the prompt uses; logged once, not on the retry
+        # and not per candidate.
         log_json(
             logger,
             logging.INFO,
@@ -2028,6 +2033,63 @@ class AIService:
                 name for name, spec in specs.items() if needs_closing_nudge(spec, (history or {}).get(name))
             ),
         )
+
+        n = get_static_config().service_limits.ai.caption_candidates
+        if n <= 1:
+            captions, usages, kept_angles = await self._generate_candidate(
+                analysis, specs, history, voice_examples, angles, stored_angles
+            )
+            return captions, None, usages, kept_angles
+
+        # PUB-105: n candidates concurrently, each today's single path; the shared
+        # limiter still wraps every OpenAI call.
+        results = await asyncio.gather(
+            *(
+                self._generate_candidate(analysis, specs, history, voice_examples, dict(angles), stored_angles)
+                for _ in range(n)
+            ),
+            return_exceptions=True,
+        )
+        survivors: list[tuple[int, dict[str, str], dict[str, str]]] = []
+        all_usages: list[AIUsage] = []
+        for index, outcome in enumerate(results):
+            if isinstance(outcome, BaseException):
+                # Type only: the error text can quote the request or a partly masked key.
+                log_json(
+                    logger,
+                    logging.WARNING,
+                    "caption_candidate_failed",
+                    index=index,
+                    error_type=type(outcome).__name__,
+                )
+                continue
+            captions, candidate_usages, kept_angles = outcome
+            all_usages.extend(candidate_usages)
+            survivors.append((index, captions, kept_angles))
+        if not survivors:
+            # All raised: the lowest-index candidate's exception propagates, as today.
+            raise cast(BaseException, results[0])
+
+        chosen_captions, chosen_angles, judge_usages = await self._select_candidate(
+            analysis, survivors, history or {}, voice_examples, candidates=n
+        )
+        return chosen_captions, None, all_usages + judge_usages, chosen_angles
+
+    async def _generate_candidate(
+        self,
+        analysis: ImageAnalysis,
+        specs: dict[str, CaptionSpec],
+        history: dict[str, list[str]] | None,
+        voice_examples: list[str] | tuple[str, ...] | None,
+        angles: dict[str, str],
+        stored_angles: dict[str, list[str | None]],
+    ) -> tuple[dict[str, str], list[AIUsage], dict[str, str]]:
+        """One caption candidate: one generation, then the #82 similarity gate.
+
+        Returns ``(captions, usages, angles)``; ``angles`` is updated in place when
+        the gate's regeneration is kept.
+        """
+        usages: list[AIUsage] = []
 
         async def _generate_once(
             diversity_clause: str | None, directives: dict[str, str] | None = None
@@ -2054,7 +2116,113 @@ class AIService:
         captions, _ = await self._apply_similarity_gate(
             captions, None, history or {}, _generate_once, specs, angles=angles, history_angles=stored_angles
         )
-        return captions, None, usages, angles
+        return captions, usages, angles
+
+    def _get_judge(self) -> Any:
+        """Return the injected judge, building the default one on first use (PUB-105)."""
+        if self._judge is None:
+            # Lazy: caption_judge imports this module.
+            from publisher_v2.services.caption_judge import CaptionJudge
+
+            self._judge = CaptionJudge(self.analyzer.client, self.analyzer.model)
+        return self._judge
+
+    async def _select_candidate(
+        self,
+        analysis: ImageAnalysis,
+        survivors: list[tuple[int, dict[str, str], dict[str, str]]],
+        history: dict[str, list[str]],
+        voice_examples: list[str] | tuple[str, ...] | None,
+        *,
+        candidates: int,
+    ) -> tuple[dict[str, str], dict[str, str], list[AIUsage]]:
+        """PUB-105 rule gate and selection over the generated candidates.
+
+        A platform caption is rejected when empty, when it matches
+        ``VIEWER_FANTASY_RE``, or when the judge scores it 1; a judge call that
+        raises, or a default-judge build that raises, counts as a pass. Passing
+        candidates are ordered by similarity then index; with none passing, by
+        rejected platforms, similarity, index. Returns the chosen captions and
+        angles plus every non-None judge usage (AC9).
+        """
+        persona = self.generator.system_prompt
+        voice = tuple(voice_examples or ())
+        counts = {"rejected_regex": 0, "rejected_judge": 0, "judge_failed": 0}
+        judge_usages: list[AIUsage] = []
+
+        # Regex first; the judge sees only what passed it, and is built only if something did.
+        regex_rejected: list[int] = []
+        to_judge: list[list[str]] = []
+        for _, captions, _ in survivors:
+            passing = [text for text in captions.values() if text.strip() and not VIEWER_FANTASY_RE.search(text)]
+            regex_rejected.append(len(captions) - len(passing))
+            to_judge.append(passing)
+        counts["rejected_regex"] = sum(regex_rejected)
+
+        judge: Any = None
+        if any(to_judge):
+            try:
+                judge = self._get_judge()
+            except Exception as exc:
+                # Building the judge is part of judging: every regex-passing caption passes.
+                counts["judge_failed"] = sum(len(texts) for texts in to_judge)
+                log_json(logger, logging.WARNING, "caption_candidate_judge_failed", error_type=type(exc).__name__)
+
+        async def _judge_one(caption: str) -> bool:
+            """True when the judge rejects ``caption`` (score 1)."""
+            try:
+                async with self._rate_limiter:
+                    if hasattr(judge, "score_with_usage"):
+                        verdict, usage = await judge.score_with_usage(analysis, caption, persona, voice_examples=voice)
+                        if usage is not None:
+                            judge_usages.append(usage)
+                    else:
+                        verdict = await judge.score(analysis, caption, persona, voice_examples=voice)
+            except Exception as exc:
+                counts["judge_failed"] += 1
+                log_json(logger, logging.WARNING, "caption_candidate_judge_failed", error_type=type(exc).__name__)
+                return False
+            if verdict.score == 1:
+                counts["rejected_judge"] += 1
+                return True
+            return False
+
+        async def _gate(rejected: int, texts: list[str]) -> int:
+            """Number of rejected platform captions in one candidate."""
+            if judge is None:
+                return rejected
+            verdicts = await asyncio.gather(*(_judge_one(text) for text in texts))
+            return rejected + sum(verdicts)
+
+        rejections = await asyncio.gather(
+            *(_gate(rejected, texts) for rejected, texts in zip(regex_rejected, to_judge, strict=True))
+        )
+
+        def _similarity(captions: dict[str, str]) -> float:
+            if not captions:
+                return 0.0
+            sims = [
+                max((trigram_jaccard(text, past) for past in history.get(platform, [])), default=0.0)
+                for platform, text in captions.items()
+            ]
+            return sum(sims) / len(sims)
+
+        ranked = sorted(
+            zip(survivors, rejections, strict=True),
+            key=lambda item: (item[1] > 0, item[1], _similarity(item[0][1]), item[0][0]),
+        )
+        (chosen_index, chosen_captions, chosen_angles), _ = ranked[0]
+        log_json(
+            logger,
+            logging.INFO,
+            "caption_candidates_selected",
+            candidates=candidates,
+            generated=len(survivors),
+            passed=sum(1 for r in rejections if r == 0),
+            chosen=chosen_index,
+            **counts,
+        )
+        return chosen_captions, chosen_angles, judge_usages
 
     async def _apply_similarity_gate(
         self,

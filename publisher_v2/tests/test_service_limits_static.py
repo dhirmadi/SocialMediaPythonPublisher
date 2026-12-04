@@ -10,7 +10,8 @@ class _DummyAnalyzer(VisionAnalyzerOpenAI):
 
 
 def test_ai_service_uses_default_rate_limit(monkeypatch) -> None:
+    monkeypatch.delenv("AI_RATE_PER_MINUTE", raising=False)
     cfg = OpenAIConfig(api_key="sk-xxxxxxxxxxxxxxxxxxxxxxxx", vision_model="gpt-4o", caption_model="gpt-4o-mini")
     ai = AIService(analyzer=_DummyAnalyzer(), generator=CaptionGeneratorOpenAI(cfg))
-    # Access the internal limiter to verify configured rate; attribute exists by construction.
-    assert getattr(ai._rate_limiter, "rate_per_minute", 20) == 20  # type: ignore[attr-defined]
+    # PUB-105 AC7 raised the default from 20 to 120; the limiter exposes it as its minimum interval.
+    assert ai._rate_limiter._min_interval == 60.0 / 120
