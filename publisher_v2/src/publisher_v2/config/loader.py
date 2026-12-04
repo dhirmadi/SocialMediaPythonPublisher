@@ -241,8 +241,8 @@ def _load_openai_settings_from_env() -> dict | None:
         "sd_caption_system_prompt": parsed.get("sd_caption_system_prompt"),
         "sd_caption_role_prompt": parsed.get("sd_caption_role_prompt"),
         # PUB-041: vision cost optimization
-        "vision_max_dimension": parsed.get("vision_max_dimension", 1024),
-        "vision_detail": parsed.get("vision_detail", "low"),
+        "vision_max_dimension": parsed.get("vision_max_dimension", 2048),
+        "vision_detail": parsed.get("vision_detail", "high"),
         "vision_fallback_enabled": parsed.get("vision_fallback_enabled", True),
         "vision_fallback_max_dimension": parsed.get("vision_fallback_max_dimension", 2048),
         "vision_fallback_detail": parsed.get("vision_fallback_detail", "high"),
@@ -532,8 +532,8 @@ def load_application_config(config_file_path: str | None = None, env_path: str |
         # =====================================================================
         openai_settings = _load_openai_settings_from_env()
         # PUB-041 vision fields default to schema values; only overridden when env-mode in use.
-        vision_max_dimension: int = 1024
-        vision_detail: str = "low"
+        vision_max_dimension: int = 2048
+        vision_detail: str = "high"
         vision_fallback_enabled: bool = True
         vision_fallback_max_dimension: int = 2048
         vision_fallback_detail: str = "high"

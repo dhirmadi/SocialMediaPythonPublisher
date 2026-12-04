@@ -122,6 +122,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-101 | AI | [Learn Voice Examples From the Captions the Owner Rewrote](archive/PUB-101_learned-voice-examples.md) | P1 | S | PUB-100 (Done), PUB-050 (Done) | Done |
 | PUB-102 | AI | [Measure Captions the Way Production Writes Them](PUB-102_rolling-caption-eval.md) | P1 | M | PUB-049 (Done), PUB-099 (Done) | In Progress |
 | PUB-103 | AI | [An LLM Judge Calibrated Against the Owner's Scores](PUB-103_caption-judge.md) | P1 | M | PUB-102 (In Progress) | In Progress |
+| PUB-104 | AI | [The Vision Analysis Sees the Model, Not Only the Rope](PUB-104_vision-sees-the-model.md) | P1 | S | PUB-099 (Done), PUB-103 (In Progress) | In Progress |
 | **New Platforms** ||||||
 | PUB-027 | Publishing | [Bluesky Publisher](PUB-027_bluesky-publisher.md) | P1 | S | PUB-059 | Not Started |
 | PUB-030 | Publishing | [Mastodon / Fediverse Publisher](PUB-030_mastodon-fediverse-publisher.md) | P1 | S | PUB-059 | Not Started |

@@ -204,9 +204,11 @@ class TestResizeImageBytes:
 
 class TestOpenAIConfigVisionFields:
     def test_ac17_defaults(self) -> None:
+        # PUB-104 changed the primary defaults from 1024/low to 2048/high (owner decision
+        # 2026-12-04); the fallback defaults are unchanged.
         cfg = OpenAIConfig()
-        assert cfg.vision_max_dimension == 1024
-        assert cfg.vision_detail == "low"
+        assert cfg.vision_max_dimension == 2048
+        assert cfg.vision_detail == "high"
         assert cfg.vision_fallback_enabled is True
         assert cfg.vision_fallback_max_dimension == 2048
         assert cfg.vision_fallback_detail == "high"
@@ -260,8 +262,9 @@ class TestStandaloneLoaderEnv:
         monkeypatch.setenv("OPENAI_SETTINGS", json.dumps(payload))
         result = _load_openai_settings_from_env()
         assert result is not None
-        assert result["vision_max_dimension"] == 1024
-        assert result["vision_detail"] == "low"
+        # PUB-104: defaults are 2048/high (were 1024/low).
+        assert result["vision_max_dimension"] == 2048
+        assert result["vision_detail"] == "high"
         assert result["vision_fallback_enabled"] is True
 
 
@@ -324,8 +327,9 @@ class TestOrchestratorAIMapping:
         apply_orchestrator_ai_to_openai_cfg(ai, openai_cfg)
 
         # Schema defaults preserved
-        assert openai_cfg.vision_max_dimension == 1024
-        assert openai_cfg.vision_detail == "low"
+        # PUB-104: defaults are 2048/high (were 1024/low).
+        assert openai_cfg.vision_max_dimension == 2048
+        assert openai_cfg.vision_detail == "high"
         assert openai_cfg.vision_fallback_enabled is True
         assert openai_cfg.vision_fallback_max_dimension == 2048
         assert openai_cfg.vision_fallback_detail == "high"

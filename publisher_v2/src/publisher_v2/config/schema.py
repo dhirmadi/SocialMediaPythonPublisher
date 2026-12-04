@@ -145,12 +145,14 @@ class OpenAIConfig(BaseModel):
     )
 
     # PUB-041: Vision cost optimization
+    # PUB-104: high/2048 by default (owner decision 2026-12-04); the orchestrator does not
+    # project these fields, so tenants run on the default.
     vision_max_dimension: int = Field(
-        default=1024,
+        default=2048,
         description="Longest side in pixels for vision input. 0 disables resize (legacy: send presigned URL).",
     )
     vision_detail: str = Field(
-        default="low",
+        default="high",
         description="OpenAI vision 'detail' parameter (low|high|auto).",
     )
     vision_fallback_enabled: bool = Field(

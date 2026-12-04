@@ -74,7 +74,7 @@ def _make_service(
     assert service.config.features.voice_matching_enabled is bool(profile), (
         "voice matching must follow the presence of a profile"
     )
-    expected_dimension = 1024 if vision_max_dimension is None else vision_max_dimension
+    expected_dimension = 2048 if vision_max_dimension is None else vision_max_dimension
     assert service.config.openai.vision_max_dimension == expected_dimension, "the vision branch was not selected"
     return service
 
