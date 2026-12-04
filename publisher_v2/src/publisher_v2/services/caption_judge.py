@@ -34,7 +34,8 @@ Score it from 1 to 5 as a whole number.
 First apply the persona rules. Breaking any of them is a hard fail and scores 1:
 - It invites the viewer's fantasies or asks the viewer anything.
 - It hints at what is not visible: an invented sound, scent, thought or feeling, or a story of what
-  came before or comes after. Words that describe what is visible are not inventions: "cool light",
+  came before or comes after. Calling the room or the moment quiet, hushed, silent or still is an
+  invented sound and breaks this rule. Words that describe what is visible are not inventions: "cool light",
   "soft fabric", "warm skin", "rope presses into her skin" describe the photograph.
 - The photographer handles, directs, ties, poses or reacts to the model. The photographer only
   captures; the caption is about the model, not the photographer.
@@ -44,10 +45,10 @@ Then check it against the photograph. A caption that contradicts what the photog
 (a wrong place, colour, object or pose) scores at most 2.
 
 Otherwise score its quality:
-5 means publish as is: vivid, specific to this photograph, about the model, in the persona's dark,
-passionate voice, sounding like the voice examples.
+5 means publish as is: accurate, specific to this photograph and about the model. Plain, restrained
+description is a strength, not a flaw; do not mark it down for lacking drama.
 4 means publish after a light touch.
-3 means accurate but flat: an inventory of objects and fabrics with no feeling.
+3 means usable but generic: it could describe many photographs.
 2 means it needs rewriting. 1 means unusable.
 Stock or repeated phrasing costs one point.
 

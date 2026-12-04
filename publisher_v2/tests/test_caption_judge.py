@@ -117,9 +117,10 @@ async def test_judge_sends_photo_when_given(caplog: pytest.LogCaptureFixture) ->
     assert CAPTION in user_text(call) and DESCRIPTION in user_text(call)
     assert "QJURLMARK" not in caplog.text, "the photo URL must never be logged"
 
-    # Persona rules are hard fails (owner decision 2026-12-03); a contradiction caps the score.
+    # Persona rules are hard fails (owner decision 2026-12-03); a contradiction caps the score;
+    # a quiet or hushed room is an invented sound; plain description is not marked down.
     rubric = system_text(call).lower()
-    for phrase in ("fantas", "not visible", "photographer", "frame", "contradict", "inventory"):
+    for phrase in ("fantas", "not visible", "photographer", "frame", "contradict", "hushed", "restrained"):
         assert phrase in rubric, f"the rubric must cover {phrase!r}"
 
     # Without a photo the request is unchanged: plain string content.

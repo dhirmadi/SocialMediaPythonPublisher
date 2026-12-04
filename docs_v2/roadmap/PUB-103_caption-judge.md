@@ -31,9 +31,12 @@ captions 3–5 although nearly all end in a fantasy question or stock phrase, wh
 bans; the judge gave them 1. The owner decided the judge follows the written persona rules, not the
 blind scores: a rule break is a hard fail. Agreement is therefore measured only on captions that
 keep the rules (the new-persona arm), where the owner's scores reflect quality, not rule tolerance.
-That run also showed two blind spots: the judge saw only the text analysis, so it could not catch a
-caption that misplaces what is in the photo, and it rewarded flat inventories of objects, which the
-owner scored lowest.
+That run also showed the judge saw only the text analysis, so it could not catch a caption that
+misplaces what is in the photo; with the photo attached it caught both new captions the owner
+scored 1. A second round (rubric v3, held-out Spearman 0.35) showed the owner scores plain,
+restrained description highly, so the rubric no longer marks it down, and that "quiet" or "hushed"
+rooms were the main remaining disagreement; the owner ruled them invented sound. Acceptance is then
+measured on 20 fresh captions the owner scores after the rubric is frozen.
 
 The repository is public: the judged set, the owner's scores and the tenant persona are never
 committed.
@@ -68,11 +71,13 @@ the rolling comparison (`--judge`).
   caption, plus the photo as an `image_url` part when `image_url` is given (the URL is never
   logged). The rubric applies the persona rules first as hard fails, scoring 1: the caption invites
   the viewer's fantasies or asks the viewer anything; it hints at what is not visible (an invented
-  sound, scent, sensation, before or after); the photographer handles, directs or reacts to the
-  model; it uses "frame", "framed" or "framing". A caption that contradicts the photograph scores
-  at most 2. Otherwise it scores quality: 5 vivid, specific and about the model, in the persona's
-  dark, passionate voice; 3 accurate but a flat inventory of objects with no feeling; stock or
-  repeated phrasing costs a point. 5 means publish as is, 1 unusable.
+  sound, scent, thought or feeling, before or after; calling the room quiet, hushed, silent or still
+  counts as an invented sound; words describing what is visible, such as "cool light", do not); the
+  photographer handles, directs or reacts to the model; it uses "frame", "framed" or "framing". A
+  caption that contradicts the photograph scores at most 2. Otherwise it scores quality: 5
+  accurate, specific and about the model, with plain restrained description counted as a strength;
+  3 generic, fitting many photographs; stock or repeated phrasing costs a point. 5 means publish as
+  is, 1 unusable.
 - **AC2** The reply's `score` is an integer 1–5 (a whole-number float is accepted); `reason` is a
   string, cut to 300 characters. A reply that is not JSON, lacks `score`, has a non-whole score
   (4.5) or a score outside 1–5 raises `AIServiceError` without the reply text. An empty or
@@ -126,9 +131,9 @@ monkeypatched `build_judge()` for the harness modes. No network.
 
 ## Risks
 
-- Acceptance is measured on the rule-keeping arm only (about 29 scores), split into a half used to
-  tune the rubric and a held-out half that reports the agreement; on 14 or 15 items Spearman is
-  noisy, so the held-out number is a sanity check, not proof.
+- Acceptance is measured on 20 fresh captions the owner scores after the rubric is frozen; on 20
+  items Spearman is noisy, so it is a sanity check, not proof. The earlier 58 scores were used to
+  shape the rubric and are no longer a fair test of it.
 
 - 60 owner scores from one session are a small sample; Spearman on them is a rough check, so 0.6 is
   a floor for using the judge to rank drafts, not proof that it reads like the owner.
