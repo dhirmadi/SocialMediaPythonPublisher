@@ -211,6 +211,7 @@ class PlatformLimitsConfig(BaseModel):
     )
     email: PlatformLimit = PlatformLimit(
         max_caption_length=240,
+        resize_width_px=2048,
         caption_target="subject",
         subject_mode="normal",
     )

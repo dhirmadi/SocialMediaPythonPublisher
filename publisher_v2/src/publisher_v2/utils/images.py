@@ -66,5 +66,11 @@ def ensure_max_width(image_path: str, max_width: int = 1280, out_path: str | Non
         new_height = int((max_width / width) * height)
         resized = oriented.resize((max_width, new_height), Image.Resampling.LANCZOS)
         target = out_path or image_path
-        resized.save(target, quality=quality)
+        # PUB-130: keep the colour profile, or non-sRGB images shift colour. EXIF is
+        # still dropped on purpose (orientation is already applied; strips GPS).
+        icc = img.info.get("icc_profile")
+        if icc:
+            resized.save(target, quality=quality, icc_profile=icc)
+        else:
+            resized.save(target, quality=quality)
         return target

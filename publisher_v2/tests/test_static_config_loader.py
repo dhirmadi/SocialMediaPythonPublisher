@@ -56,3 +56,10 @@ def test_packaged_static_yaml_has_no_duplicate_keys() -> None:
     for path in yaml_files:
         with path.open(encoding="utf-8") as handle:
             yaml.load(handle, Loader=_DuplicateKeyGuard)  # noqa: S506 — guarded SafeLoader subclass
+
+
+def test_email_resize_width_yaml_and_default_agree(tmp_path: Path, monkeypatch) -> None:
+    """PUB-130 AC5: the packaged YAML and the PlatformLimitsConfig default both cap email at 2048 px."""
+    assert get_static_config().platform_limits.email.resize_width_px == 2048
+    monkeypatch.setenv("PV2_STATIC_CONFIG_DIR", str(tmp_path))
+    assert load_static_config(None).platform_limits.email.resize_width_px == 2048
