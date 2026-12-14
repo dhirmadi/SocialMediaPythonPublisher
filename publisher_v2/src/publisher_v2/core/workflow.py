@@ -1290,7 +1290,7 @@ class WorkflowOrchestrator:
         """Render one resized variant per publisher before the publish gather (#83).
 
         Widths come from platform_limits.yaml (``resize_width_px``); platforms
-        without a width (e.g. email) get the untouched source path. Publishers
+        without a width (e.g. generic) get the untouched source path. Publishers
         never resize — the same shared temp file used to be rewritten to 1280
         and 1080 concurrently while email attached it mid-write.
         """
