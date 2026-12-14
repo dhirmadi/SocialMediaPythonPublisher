@@ -6,7 +6,7 @@
 | **Category** | Publishing |
 | **Priority** | P2 |
 | **Effort** | XS |
-| **Status** | Not Started |
+| **Status** | In Progress |
 | **Dependencies** | — |
 
 ## User Story
@@ -65,6 +65,7 @@ The email width is **2048 px**. "Width" means the width after EXIF orientation i
 - Preview, debug and dry-publish never reach `_render_publish_variants`: the call is inside the `not preview_mode and not dry_publish and not debug` branch of `execute`. No code change is needed for AC8; the test pins it.
 - The existing #83 tests in `test_publish_variants.py` use a 2000×1000 source, below 2048, so their `received["email"]["bytes"] == source` assertions stay true. Only their docstring and comments ("email the untouched original", "Email has no resize_width_px") become wrong and must be reworded. The `_render_publish_variants` docstring's "(e.g. email)" example changes to `generic`.
 - `ensure_max_width` saves without passing `exif=`, so resized email variants lose EXIF (camera, time, any GPS). That is a privacy plus. Images under the width are copied with EXIF intact, as today.
+- The ICC colour profile is kept on resize (added after the final review, 2026-12-14): before this item email sent the original with its profile, and dropping it would shift the colours of Adobe RGB, Display P3 and CMYK exports. Telegram variants gain the profile too.
 
 ## Risks
 

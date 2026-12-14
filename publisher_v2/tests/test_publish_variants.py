@@ -245,3 +245,21 @@ async def test_email_variant_rotated_under_width_is_copied() -> None:
     source = _jpeg_bytes(3000, 2000, orientation=6)
     received = await _run_publish(source, "test.jpg")
     assert received["email"]["bytes"] == source
+
+
+async def test_email_variant_keeps_icc_profile() -> None:
+    """PUB-130 final review: a resized variant keeps the source's ICC colour profile.
+
+    Before PUB-130 email sent the original, profile included; dropping it on resize
+    would shift colours of Adobe RGB, Display P3 and CMYK exports.
+    """
+    from PIL import ImageCms
+
+    icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    buf = BytesIO()
+    with Image.new("RGB", (3000, 2000), color="red") as img:
+        img.save(buf, format="JPEG", quality=95, icc_profile=icc)
+    received = await _run_publish(buf.getvalue(), "test.jpg")
+    with Image.open(BytesIO(received["email"]["bytes"])) as out:
+        assert out.size == (2048, 1365)
+        assert out.info.get("icc_profile") == icc
