@@ -4,6 +4,8 @@ telegram:
 
 email:
   max_caption_length: 240
+  # PUB-130: cap emailed images; camera originals were going out at ~15 MB
+  resize_width_px: 2048
   # FetLife-specific email behavior
   caption_target: subject  # subject | body | both
   subject_mode: normal     # normal | private | avatar

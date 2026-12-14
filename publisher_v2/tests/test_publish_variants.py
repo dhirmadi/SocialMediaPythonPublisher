@@ -24,6 +24,25 @@ def _png_bytes(width: int = 2000, height: int = 1000) -> bytes:
     return buf.getvalue()
 
 
+def _jpeg_bytes(
+    width: int,
+    height: int,
+    *,
+    orientation: int | None = None,
+    mode: str = "RGB",
+    quality: int = 95,
+) -> bytes:
+    """A JPEG of the given raw size; ``orientation`` writes EXIF tag 0x0112."""
+    buf = BytesIO()
+    color: Any = (0, 0, 0, 0) if mode == "CMYK" else "red"
+    with Image.new(mode, (width, height), color=color) as img:
+        exif = Image.Exif()
+        if orientation is not None:
+            exif[0x0112] = orientation
+        img.save(buf, format="JPEG", quality=quality, exif=exif.tobytes())
+    return buf.getvalue()
+
+
 class _RecordingPublisher(Publisher):
     """Records the path and bytes it was handed at publish time."""
 
@@ -88,3 +107,25 @@ async def test_source_temp_file_unchanged_and_variants_cleaned_up() -> None:
 
     for info in received.values():
         assert not os.path.exists(info["path"])  # noqa: ASYNC240 — test assertion
+
+
+async def _run_publish(source: bytes, filename: str) -> dict[str, dict[str, Any]]:
+    """Run one real publish of ``source`` to recording telegram and email publishers."""
+    storage = BaseDummyStorage(images=[filename], content=source)
+    received: dict[str, dict[str, Any]] = {}
+    publishers: list[Publisher] = [
+        _RecordingPublisher("telegram", received),
+        _RecordingPublisher("email", received),
+    ]
+    orchestrator = WorkflowOrchestrator(make_app_config(), storage, stub_ai_service(), publishers)
+    result = await orchestrator.execute()
+    assert result.success, result.error
+    return received
+
+
+async def test_email_variant_capped_to_2048_wide_jpeg() -> None:
+    """PUB-130 AC1: a 3000x2000 JPEG reaches email as a 2048x1365 JPEG."""
+    received = await _run_publish(_jpeg_bytes(3000, 2000), "test.jpg")
+    with Image.open(BytesIO(received["email"]["bytes"])) as img:
+        assert img.format == "JPEG"
+        assert img.size == (2048, 1365)
