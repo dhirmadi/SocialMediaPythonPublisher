@@ -84,7 +84,8 @@ no content) when the SD prompt comes from vision, and the old `sd_caption_start`
 - multi-platform captions use `model`.
 
 A reply that is not JSON is asked for once more at the same resolution and detail before the
-fallback pass runs.
+fallback pass runs. A refused, filtered, length-truncated, blank or description-less reply goes
+straight to the fallback pass, and fails the analysis if that pass is unusable too (PUB-132).
 
 ## 3. Caption Prompt (OpenAI)
 System (shipped default, `config/static/ai_prompts.yaml` `caption.system`, PUB-051): the persona is
