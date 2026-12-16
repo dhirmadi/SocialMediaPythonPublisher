@@ -657,7 +657,18 @@ class VisionAnalyzerOpenAI:
             for attempt in (1, 2):
                 resp = await self._create_vision_completion(messages)
                 ai_usage = _combine_usages(ai_usage, _extract_usage(resp))
-                content = resp.choices[0].message.content or "{}"
+                choice = resp.choices[0] if resp.choices else None
+                message = choice.message if choice else None
+                reason = getattr(choice, "finish_reason", None)
+                content = (message.content if message else None) or ""
+                if getattr(message, "refusal", None):
+                    error_type = "refusal"
+                elif reason in ("length", "content_filter"):
+                    error_type = reason
+                elif not content.strip():
+                    error_type = "empty_content"
+                if error_type:
+                    raise AIServiceError(f"Unusable vision response: {error_type}")
                 try:
                     data = json.loads(content)
                     break
@@ -681,8 +692,12 @@ class VisionAnalyzerOpenAI:
                         detail=detail,
                         max_dimension=max_dimension,
                     )
+            description = data.get("description") if isinstance(data, dict) else None
+            if not isinstance(description, str) or not description.strip():
+                error_type = "invalid_description"
+                raise AIServiceError(f"Unusable vision response: {error_type}")
             analysis = ImageAnalysis(
-                description=str(data.get("description", "")).strip(),
+                description=description.strip(),
                 mood=str(data.get("mood", "")).strip(),
                 tags=[str(t) for t in (data.get("tags") or [])],
                 nsfw=bool(data.get("nsfw", False)),
