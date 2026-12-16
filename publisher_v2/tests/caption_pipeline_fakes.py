@@ -132,10 +132,25 @@ def default_caption_text(call_number: int, platform: str) -> str:
 
 
 class FakeCompletion:
-    """A ``chat.completions.create`` result: one choice carrying ``content``, plus usage and id."""
+    """A ``chat.completions.create`` result: one choice carrying ``content``, plus usage and id.
 
-    def __init__(self, content: str, *, usage: Any = None, id: str = "resp-test", model: str | None = None) -> None:
-        self.choices = [SimpleNamespace(message=SimpleNamespace(content=content))]
+    ``refusal`` is the message's refusal text (the SDK sets it, with ``content`` None, when the
+    model declines) and ``finish_reason`` the choice's (``stop``, ``length``, ``content_filter``).
+    """
+
+    def __init__(
+        self,
+        content: str | None,
+        *,
+        usage: Any = None,
+        id: str = "resp-test",
+        model: str | None = None,
+        refusal: str | None = None,
+        finish_reason: str | None = "stop",
+    ) -> None:
+        self.choices = [
+            SimpleNamespace(message=SimpleNamespace(content=content, refusal=refusal), finish_reason=finish_reason)
+        ]
         self.usage = usage
         self.id = id
         self.model = model
