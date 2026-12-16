@@ -14,7 +14,7 @@ The spec's "Delivery phases" section defines three PRs. Each one passes every qu
 |---|---|
 | 1. Catalog core, sync mode | AC1–AC4, AC5a, AC5b, AC6, AC9, AC11, AC14, AC15, AC16 (007), AC18, AC19, AC20 |
 | 2. Hooks | AC12, AC13 |
-| 3. Batch mode | AC5c, AC7, AC8, AC10, AC16 (008) |
+| 3. Batch mode | AC5c, AC7, AC8, AC10, AC16 (009) |
 
 AC17 closes no issues. #388 is related and is not closed by any phase.
 
@@ -94,7 +94,7 @@ All paths are relative to `publisher_v2/`.
 | AC8 | `tests/tools/test_catalog_batch.py` | `test_failed_expired_or_cancelled_batch_files_are_deleted` |
 | AC8 | `tests/tools/test_catalog_batch.py` | `test_no_local_batch_file_remains_after_upload` |
 | AC10 | `tests/tools/test_catalog_batch.py` | `test_sync_and_batch_send_identical_payloads_and_share_parser` |
-| AC16 | `tests/test_alembic_migrations.py` | `test_migration_008_creates_and_drops_catalog_batch_table` |
+| AC16 | `tests/test_alembic_migrations.py` | `test_migration_009_creates_and_drops_catalog_batch_table` |
 
 ### Mock boundaries
 
@@ -123,7 +123,7 @@ Paths are relative to `publisher_v2/src/publisher_v2/`.
 | Storage and sidecar (P1) | **`services/sidecar.py`:** optional `folder` on `generate_and_upload_sidecar`, used for both `get_file_metadata` (:64) and `write_sidecar_text` (:104). **`services/managed_storage.py`:** public `sidecar_exists(folder, filename)` | — |
 | CLI (P1, P3) | — | `tools/catalog.py`: `plan`, `--mode sync`, `--dry-run`, `--host`, `--limit`, `--folder` in P1; `submit`, `status`, `collect` in P3 |
 | Hooks (P2) | **`core/workflow.py`:** `_curate_image` :1404-1456, `delete_image` :1496, archive :1053, after the `analyze` call :540. **`web/service.py`:** after the `analyze` call :962; hash the bytes when present. **`web/routers/library.py`:** `_move_in_storage` :520, `_delete_from_storage` :481, `_upload_to_storage` :463. Folders are resolved via `resolve_library_folder`. | — |
-| Batch (P3) | `db/models.py` (`CatalogBatch`, plus the `batch_id`/`custom_id` columns) | `alembic/versions/008_create_catalog_batch.py` |
+| Batch (P3) | `db/models.py` (`CatalogBatch`, plus the `batch_id`/`custom_id` columns) | `alembic/versions/009_create_catalog_batch.py` |
 | Tests | `tests/caption_pipeline_fakes.py` (extend `FakeCompletion`; add the batch fake in P3); `tests/test_alembic_migrations.py` (append) | the test files in the tables above |
 | Docs | **P1:** the operator runbook section, and `.claude/rules/captions-sidecars.md` (the AC4 exception). **P2:** `docs_v2/03_Architecture/ARCHITECTURE.md`, `docs_v2/02_Specifications/SPECIFICATION.md`, `docs_v2/roadmap/README.md` | — |
 
@@ -219,7 +219,7 @@ Run it once per phase, naming the phase.
 - **Reconciliation.** Added AC18, so phase 1 alone keeps paths correct, including direct R2 changes.
 - **AC3.** Now retries non-`ok` or empty rows, up to 3 attempts.
 - **Error handling.** AC19 and AC20 add crash/resume, stop rules and one run per tenant.
-- **Batch table.** `pv2_catalog_batch` moved to migration 008 in phase 3.
+- **Batch table.** `pv2_catalog_batch` moved to migration 008 in phase 3 (renumbered to 009 by PUB-133, which took 008).
 - **CLI config.** `--env --tenant` dropped; `--host` uses `get_config_source()`. The OpenAI resolver is shared with the web service.
 - **CLI options.** Added `--limit` and `--folder`, which the 50-image tie check needs.
 - **Store errors.** The store raises; only the hooks swallow errors.
