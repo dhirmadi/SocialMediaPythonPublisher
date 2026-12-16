@@ -1,7 +1,8 @@
 """PUB-131 AC5a, AC6, AC14: closed-choice labels, empty-reply classification, label isolation.
 
-``publisher_v2.services.catalog_labels`` holds the closed-choice tables, ``normalise_labels``
-and ``classify_reply``; ``publisher_v2.services.ai`` gains ``parse_vision_payload`` and
+``publisher_v2.services.catalog_labels`` holds the closed-choice tables and ``normalise_labels``;
+unusable replies raise PUB-132's ``VisionReplyError``, which the catalog maps to a status.
+``publisher_v2.services.ai`` gains ``parse_vision_payload`` and
 ``VisionAnalyzerOpenAI.analyze_detailed``. OpenAI is the suite's ``FakeOpenAI``; the analyzer,
 caption generator and caption judge are the real code. New symbols are imported inside each test.
 """
@@ -14,23 +15,34 @@ from typing import Any
 
 import pytest
 from caption_pipeline_fakes import FakeOpenAI, install_fake_openai, jpeg_bytes, system_text, user_text
-from catalog_fakes import LABEL_FIELDS, LABELS, catalog_openai_config, vision_payload, vision_reply
+from catalog_fakes import (
+    LABEL_FIELDS,
+    LABELS,
+    TENANT,
+    CatalogS3,
+    catalog_app_config,
+    catalog_openai_config,
+    catalog_rows,
+    image,
+    managed_storage,
+    memory_db,
+    vision_payload,
+    vision_reply,
+)
 
 from publisher_v2.core.models import CaptionSpec, ImageAnalysis
 
 # --- AC5a --------------------------------------------------------------------------------
-
-VALID_CONTENT = json.dumps(vision_payload())
 
 
 @pytest.mark.parametrize(
     ("reply", "expected"),
     [
         pytest.param(
-            {"content": "", "finish_reason": "stop", "refusal": None}, ("empty_reply", "empty_content"), id="empty"
+            {"content": "", "finish_reason": "stop", "refusal": None}, ("empty_reply", "empty_reply"), id="empty"
         ),
         pytest.param(
-            {"content": None, "finish_reason": "stop", "refusal": None}, ("empty_reply", "empty_content"), id="none"
+            {"content": None, "finish_reason": "stop", "refusal": None}, ("empty_reply", "empty_reply"), id="none"
         ),
         pytest.param(
             {"content": None, "finish_reason": "stop", "refusal": "I can't help with that."},
@@ -55,52 +67,50 @@ VALID_CONTENT = json.dumps(vision_payload())
 async def test_empty_or_refused_reply_gets_status_and_category(
     reply: dict[str, Any], expected: tuple[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """AC5a: an empty, refused, truncated or filtered reply, or an empty description, is classified.
+    """AC5a: an empty, refused, truncated or filtered reply, or an empty description, gets a status and category.
 
-    The reply runs through the real analyzer (``analyze_detailed``), whose ``VisionResult`` carries
-    ``finish_reason`` and ``refusal`` from the response; ``classify_reply`` turns it into a status
-    and category. A normal reply classifies as ``ok`` with no category.
+    PUB-132 contract: the real analyzer raises ``VisionReplyError`` with the reply's category. The
+    catalog maps refusal/content_filter to ``refused`` and length/empty_reply/empty_description to
+    ``empty_reply``, and stores the category as is. With the analyzer's fallback off, the catalog
+    makes its one extra pass (AC5b); both passes get the same unusable reply here.
     """
+    from publisher_v2.core.exceptions import VisionReplyError
     from publisher_v2.services.ai import VisionAnalyzerOpenAI
-    from publisher_v2.services.catalog_labels import classify_reply
+    from publisher_v2.tools.catalog import run_catalog
 
-    fake = install_fake_openai(
-        monkeypatch,
-        FakeOpenAI(
-            script=[
-                vision_reply(content=reply["content"], finish_reason=reply["finish_reason"], refusal=reply["refusal"])
-            ]
-        ),
-    )
-    analyzer = VisionAnalyzerOpenAI(catalog_openai_config(vision_fallback_enabled=False))
+    status, category = expected
+    openai_cfg = catalog_openai_config(vision_fallback_enabled=False)
+    unusable = vision_reply(content=reply["content"], finish_reason=reply["finish_reason"], refusal=reply["refusal"])
 
-    result = await analyzer.analyze_detailed(jpeg_bytes(32, 24, (200, 10, 10)))
-
+    # The analyzer names the category.
+    fake = install_fake_openai(monkeypatch, FakeOpenAI(script=[unusable]))
+    with pytest.raises(VisionReplyError) as raised:
+        await VisionAnalyzerOpenAI(openai_cfg).analyze_detailed(jpeg_bytes(32, 24, (200, 10, 10)))
+    assert raised.value.category == category
     assert len(fake.calls) == 1
-    assert result.finish_reason == reply["finish_reason"]
-    assert result.refusal == reply["refusal"]
-    status, category = classify_reply(
-        content=result.raw_json,
-        refusal=result.refusal,
-        finish_reason=result.finish_reason,
-        description=result.analysis.description,
-    )
-    assert (status, category) == expected
 
-    # Pure classification, without the analyzer, agrees.
-    assert (
-        classify_reply(
-            content=reply["content"],
-            refusal=reply["refusal"],
-            finish_reason=reply["finish_reason"],
-            description=result.analysis.description,
+    # The catalog stores the mapped status and the category.
+    fake = install_fake_openai(monkeypatch, FakeOpenAI(script=[unusable]))
+    s3 = CatalogS3()
+    s3.add("Photos/a.jpg", image("red"))
+    cfg = catalog_app_config(openai_cfg=openai_cfg)
+    async with memory_db() as db:
+        run = await run_catalog(
+            command="sync",
+            storage=managed_storage(s3),
+            config=cfg,
+            tenant=TENANT,
+            session_factory=db,
+            analyzer=VisionAnalyzerOpenAI(cfg.openai),
         )
-        == expected
-    )
-    # And a normal reply is ok.
-    assert classify_reply(
-        content=VALID_CONTENT, refusal=None, finish_reason="stop", description="A kneeling figure"
-    ) == ("ok", None)
+        rows = await catalog_rows(db)
+
+    assert run.exit_code == 0
+    assert len(fake.calls) == 2, "the primary pass and the catalog's one fallback pass"
+    assert [(r.filename, r.status, r.error_category) for r in rows] == [("a.jpg", status, category)]
+    assert rows[0].attempts == 1
+    assert run.summary["status"] == {status: 1}
+    assert run.summary["categories"] == {category: 1}
 
 
 # --- AC6 ---------------------------------------------------------------------------------

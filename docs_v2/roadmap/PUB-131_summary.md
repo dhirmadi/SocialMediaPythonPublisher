@@ -10,8 +10,9 @@ AC18, AC19, AC20.
 
 New (paths under `publisher_v2/src/publisher_v2/` unless stated):
 - `services/catalog_labels.py` — closed-choice tables, `CatalogLabels`, `normalise_labels` (case-fold,
-  synonyms, rope rule, intensity rules, substitution count), `classify_reply`, `PROMPT_VERSION`,
-  `SCHEMA_VERSION`.
+  synonyms, rope rule, intensity rules, substitution count), `PROMPT_VERSION`, `SCHEMA_VERSION`.
+  Unusable replies are classified by PUB-132's `VisionReplyError` in the analyzer; `tools/catalog.py`
+  maps its category to a row status (`_REPLY_STATUS`).
 - `config/openai_resolver.py` — shared `resolve_openai_config(source, runtime)` (deep copies).
 - `db/image_catalog_store.py` — `ImageCatalogStore`: upsert/get/find_by_sha/copy_analysis/list_rows/
   move/delete; every write raises.
@@ -101,8 +102,12 @@ Remaining nits (not blocking):
 
 ## Linked Issues
 
-None closed (AC17). #388 is related and stays open; the catalog classifies empty replies only in its own
-path, and `analyze()` behaviour for existing callers is unchanged.
+None closed (AC17). #388 was closed separately by PUB-132 (merged to main first). In the merge, PUB-132's
+behaviour wins in the shared analyzer: an unusable reply raises `VisionReplyError(category)` and falls
+back by itself. The catalog maps the category: refusal and content_filter → `refused`; length,
+empty_reply and empty_description → `empty_reply`. It makes its own extra fallback call only when the
+analyzer's fallback is off, so each image still gets at most 2 vision passes. `classify_reply` was removed.
+The AC5a, AC5b and AC15 tests were updated to this contract; their names are unchanged.
 
 ## Merge gate still open
 

@@ -209,8 +209,11 @@ uv run python -m publisher_v2.tools.catalog --mode sync --host <tenant host>    
   what the plan selects: images that are new, changed, analysed at an older version, with an empty
   description, or not `ok` with fewer than 3 attempts.
 - **Sync** analyses one image at a time and commits its row before the next image, so a rerun after a
-  crash picks up where it stopped. An empty or refused reply gets one more call at the fallback
-  settings. The same bytes at a second path copy the first row's analysis without an OpenAI call
+  crash picks up where it stopped. An unusable reply (PUB-132 `VisionReplyError`) is stored with its
+  category: `refusal` and `content_filter` as `refused`; `length`, `empty_reply` and
+  `empty_description` as `empty_reply`; `json_decode_error` (including a truncated partial-JSON reply)
+  as `failed`/`openai`. At most 2 vision passes per image: the analyzer's own fallback, or, when that
+  is off, one more catalog call at the fallback settings. The same bytes at a second path copy the first row's analysis without an OpenAI call
   (`duplicates`). A missing sidecar is written beside the image with a conditional PUT
   (`If-None-Match: *`); an existing sidecar is never touched, and if the sidecar check fails with
   anything but 404 the write is skipped. A failed download keeps the row's earlier analysis.

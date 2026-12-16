@@ -137,25 +137,3 @@ def normalise_labels(raw: Mapping[str, Any]) -> tuple[CatalogLabels, list[str]]:
     if sub:
         substituted.append("intensity")
     return CatalogLabels(**values), substituted
-
-
-def classify_reply(
-    *, content: str | None, refusal: str | None, finish_reason: str | None, description: str | None
-) -> tuple[str, str | None]:
-    """``(status, error category)`` of one vision reply (AC5a).
-
-    Precedence: refusal, content filter, length, empty content, empty description. A usable
-    reply is ``("ok", None)``. A truncated partial-JSON reply never gets here: it fails the
-    analyzer's JSON re-ask and is stored as ``failed``/``openai``.
-    """
-    if refusal:
-        return "refused", "refusal"
-    if finish_reason == "content_filter":
-        return "refused", "content_filter"
-    if finish_reason == "length":
-        return "empty_reply", "length"
-    if content is None or not content.strip():
-        return "empty_reply", "empty_content"
-    if not (description or "").strip():
-        return "empty_reply", "empty_description"
-    return "ok", None

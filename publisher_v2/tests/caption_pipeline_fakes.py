@@ -134,8 +134,9 @@ def default_caption_text(call_number: int, platform: str) -> str:
 class FakeCompletion:
     """A ``chat.completions.create`` result: one choice carrying ``content``, plus usage and id.
 
-    PUB-131: ``finish_reason`` (default ``"stop"``) and ``message.refusal`` (default None) let a
-    test script an empty, truncated, filtered or refused reply. The defaults are a normal reply.
+    ``refusal`` is the message's refusal text (the SDK sets it, with ``content`` None, when the
+    model declines) and ``finish_reason`` the choice's (``stop``, ``length``, ``content_filter``).
+    PUB-131 scripts empty, truncated, filtered and refused replies with the same two fields.
     """
 
     def __init__(
@@ -145,8 +146,8 @@ class FakeCompletion:
         usage: Any = None,
         id: str = "resp-test",
         model: str | None = None,
-        finish_reason: str | None = "stop",
         refusal: str | None = None,
+        finish_reason: str | None = "stop",
     ) -> None:
         self.choices = [
             SimpleNamespace(message=SimpleNamespace(content=content, refusal=refusal), finish_reason=finish_reason)

@@ -39,12 +39,13 @@ from publisher_v2.config.openai_resolver import resolve_openai_config
 from publisher_v2.config.runtime_settings import load_runtime_settings
 from publisher_v2.config.schema import ApplicationConfig
 from publisher_v2.config.source import get_config_source
-from publisher_v2.core.models import ImageAnalysis
+from publisher_v2.core.exceptions import AIServiceError, VisionReplyError
+from publisher_v2.core.models import AIUsage, ImageAnalysis
 from publisher_v2.db import init_db
 from publisher_v2.db.image_catalog_store import ImageCatalogStore
 from publisher_v2.db.models import ImageCatalog
 from publisher_v2.services.ai import VisionAnalyzerOpenAI, VisionResult
-from publisher_v2.services.catalog_labels import LABEL_FIELDS, PROMPT_VERSION, SCHEMA_VERSION, classify_reply
+from publisher_v2.services.catalog_labels import LABEL_FIELDS, PROMPT_VERSION, SCHEMA_VERSION
 from publisher_v2.services.managed_storage import ManagedStorage
 from publisher_v2.services.sidecar import generate_and_upload_sidecar
 from publisher_v2.utils.images import image_features
@@ -65,6 +66,16 @@ PRICES_PER_MILLION: dict[str, tuple[float, float]] = {
 EST_PROMPT_TOKENS_PER_IMAGE = 3_900
 EST_COMPLETION_TOKENS_PER_IMAGE = 950
 
+# PUB-132 VisionReplyError categories → row status; the category is stored as is.
+# json_decode_error is not here (a truncated partial-JSON reply fails the analyzer's JSON re-ask
+# with it): it is stored as failed/openai like any other OpenAI failure.
+_REPLY_STATUS = {
+    "refusal": "refused",
+    "content_filter": "refused",
+    "length": "empty_reply",
+    "empty_reply": "empty_reply",
+    "empty_description": "empty_reply",
+}
 MAX_ATTEMPTS = 3  # a non-ok row is retried while attempts is below this (AC3)
 STOP_AFTER = 3  # consecutive fatal OpenAI errors, or database write failures, that stop a run (AC19)
 FOLDER_CHOICES = ("root", "keep", "archive")
@@ -123,10 +134,10 @@ class _Tally:
         if category:
             self.categories[category] += 1
 
-    def add_usage(self, result: VisionResult) -> None:
-        if result.usage is not None:
-            self.prompt_tokens += result.usage.prompt_tokens
-            self.completion_tokens += result.usage.completion_tokens
+    def add_tokens(self, usage: AIUsage | None) -> None:
+        if usage is not None:
+            self.prompt_tokens += usage.prompt_tokens
+            self.completion_tokens += usage.completion_tokens
 
     def summary(self) -> dict[str, Any]:
         if self.command == "plan":
@@ -377,21 +388,27 @@ class _SyncRun:
         if await self._copy_duplicate(item, sha):
             return
 
+        status: str = "ok"
+        category: str | None = None
+        result: VisionResult | None = None
         try:
-            result = await self.analyzer.analyze_detailed(data)
-            self.tally.add_usage(result)
-            status, category = self._classify(result)
-            if status != "ok":
-                # AC5b: one more call, at the fallback settings.
-                result = await self.analyzer.analyze_detailed(data, fallback=True)
-                self.tally.add_usage(result)
-                status, category = self._classify(result)
+            result = await self._analyze(data)
+        except VisionReplyError as exc:
+            # PUB-132: the analyzer raises on an unusable reply; map its category to a row status.
+            self.fatal_streak = 0
+            self._log_failure(item, exc.category, exc)
+            reply_status = _REPLY_STATUS.get(exc.category)
+            if reply_status is None:  # json_decode_error: as any other OpenAI failure
+                await self.record(item, "failed", "openai", sha256=sha, attempts=failed_attempts, **cleared)
+                return
+            status, category = reply_status, exc.category
         except Exception as exc:
             self.fatal_streak = self.fatal_streak + 1 if _is_fatal(exc) else 0
             self._log_failure(item, "openai", exc)
             await self.record(item, "failed", "openai", sha256=sha, attempts=failed_attempts, **cleared)
             return
-        self.fatal_streak = 0
+        else:
+            self.fatal_streak = 0
 
         feature_values = {
             "sha256": sha,
@@ -401,7 +418,7 @@ class _SyncRun:
             "dhash": f"{features.dhash:016x}",
             "captured_at": features.captured_at,
         }
-        if status != "ok":
+        if result is None:
             await self.record(
                 item,
                 status,
@@ -469,14 +486,29 @@ class _SyncRun:
                     )
         return True
 
-    @staticmethod
-    def _classify(result: VisionResult) -> tuple[str, str | None]:
-        return classify_reply(
-            content=result.raw_json,
-            refusal=result.refusal,
-            finish_reason=result.finish_reason,
-            description=result.analysis.description,
-        )
+    async def _analyze(self, data: bytes) -> VisionResult:
+        """At most 2 vision passes per image (AC5b); every pass's tokens are counted, failed ones too.
+
+        With the analyzer's own fallback enabled, ``analyze_detailed`` already ran primary and
+        fallback, so no further call. Without it, an unusable reply gets one more pass at the
+        fallback settings.
+        """
+        try:
+            result = await self.analyzer.analyze_detailed(data)
+        except VisionReplyError as exc:
+            self.tally.add_tokens(exc.usage)
+            if self.config.openai.vision_fallback_enabled:
+                raise
+            try:
+                result = await self.analyzer.analyze_detailed(data, fallback=True)
+            except AIServiceError as retry_exc:
+                self.tally.add_tokens(retry_exc.usage)
+                raise
+        except AIServiceError as exc:
+            self.tally.add_tokens(exc.usage)
+            raise
+        self.tally.add_tokens(result.usage)
+        return result
 
     @staticmethod
     def _log_failure(item: _Listed, category: str, exc: BaseException) -> None:

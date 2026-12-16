@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings
 from publisher_v2.config.schema import ApplicationConfig
 from publisher_v2.config.static_loader import get_static_config
-from publisher_v2.core.exceptions import AIServiceError, PublishStoreUnavailableError, StorageError
+from publisher_v2.core.exceptions import AIServiceError, PublishStoreUnavailableError, StorageError, VisionReplyError
 from publisher_v2.core.models import CaptionSpec, ImageAnalysis, PublishResult, WorkflowResult
 from publisher_v2.services.ai import AIService
 from publisher_v2.services.publishers.base import Publisher
@@ -542,10 +542,27 @@ class WorkflowOrchestrator:
                     )
                 except TimeoutError as exc:
                     raise AIServiceError("ai stage timeout") from exc
+                except AIServiceError as exc:
+                    # PUB-132: a failed vision call still cost tokens.
+                    if self._usage_meter and exc.usage:
+                        await self._usage_meter.emit(exc.usage)
+                    if not isinstance(exc, VisionReplyError) or not self._every_target_has_operator_caption(
+                        publish_targets, caption_override, caption_overrides
+                    ):
+                        raise
+                    # The operator wrote every caption: publish those, without alt text or tags.
+                    log_json(
+                        self.logger,
+                        logging.WARNING,
+                        "vision_unusable_reply_publish_continues",
+                        category=exc.category,
+                        correlation_id=correlation_id,
+                    )
+                    analysis, vision_usage = None, None
                 vision_analysis_ms = elapsed_ms(analysis_start)
                 if self._usage_meter and vision_usage:
                     await self._usage_meter.emit(vision_usage)
-                if not preview_mode:
+                if not preview_mode and analysis is not None:
                     log_json(
                         self.logger,
                         logging.INFO,
@@ -1389,6 +1406,18 @@ class WorkflowOrchestrator:
             alt_text=alt_text if isinstance(alt_text, str) and alt_text.strip() else None,
         )
         return captions, analysis, dict(view.get("caption_angles") or {})
+
+    @staticmethod
+    def _every_target_has_operator_caption(
+        targets: list[Publisher], caption_override: str | None, caption_overrides: dict[str, str] | None
+    ) -> bool:
+        """True when the operator supplied a non-blank caption for every publish target (PUB-132)."""
+        if not targets:
+            return False
+        if caption_override and caption_override.strip():
+            return True
+        supplied = {p for p, c in (caption_overrides or {}).items() if c and c.strip()}
+        return all(t.platform_name in supplied for t in targets)
 
     def _build_publisher_context(self, analysis: ImageAnalysis | None) -> dict[str, Any] | None:
         if analysis is None:

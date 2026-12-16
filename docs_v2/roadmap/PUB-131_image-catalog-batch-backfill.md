@@ -312,6 +312,12 @@ and no automatic primary-to-fallback chain, so those become a retry batch.
   - An `AIServiceError` after `analyze()`'s own fallback triggers none.
   - Each image therefore makes at most 2 `analyze_detailed` calls. Transient retries inside
     `_ai_retry` are unchanged.
+- **AC5a/AC5b after PUB-132 (2026-12-16).** PUB-132 (#388) shipped first. The shared analyzer now raises
+  `VisionReplyError(category)` for an unusable reply and falls back by itself. The catalog maps the
+  category as follows: refusal and content_filter → `refused`; length, empty_reply and
+  empty_description → `empty_reply`. The category is stored as is. The limit is now 2 vision passes
+  per image. With the analyzer's fallback on, the catalog makes no extra call. With it off, the catalog
+  makes exactly one `analyze_detailed(fallback=True)` call.
 - **AC5c (batch, phase 3).** Failed, `empty_reply` and `refused` images go into exactly one retry
   batch at the fallback settings.
 - **AC6.** Given a reply with an out-of-list value for a closed field, the field is stored as `other`
@@ -513,3 +519,4 @@ while writing; the owner can overturn any call.
 ## Change log
 
 - 2026-12-16: owner approved; hardened for Claude Code handoff (AC14 reworked, delivery phases added, code facts folded in).
+- 2026-12-16: phase 1 implemented. AC5a/AC5b were adapted to PUB-132, which fixed #388 first (see the note under AC5b).

@@ -964,6 +964,11 @@ class WebImageService:
             )
         except TimeoutError as exc:
             raise AIServiceError("ai stage timeout") from exc
+        except AIServiceError as exc:
+            # PUB-132: a failed vision call still cost tokens; meter them, then fail as before.
+            if self._usage_meter and exc.usage:
+                await self._usage_meter.emit(exc.usage)
+            raise
         if self._usage_meter and vision_usage:
             await self._usage_meter.emit(vision_usage)
 

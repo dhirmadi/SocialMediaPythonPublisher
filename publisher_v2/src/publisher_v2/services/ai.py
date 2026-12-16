@@ -28,7 +28,7 @@ from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponen
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings
 from publisher_v2.config.schema import OpenAIConfig
 from publisher_v2.config.static_loader import get_static_config
-from publisher_v2.core.exceptions import AIServiceError
+from publisher_v2.core.exceptions import AIServiceError, VisionReplyError
 from publisher_v2.core.models import AIUsage, CaptionSpec, ImageAnalysis
 from publisher_v2.services.catalog_labels import CatalogLabels, normalise_labels
 from publisher_v2.utils.caption_metrics import STOPWORDS, VIEWER_FANTASY_RE, ends_with_question
@@ -513,10 +513,13 @@ def parse_vision_payload(content: str) -> tuple[ImageAnalysis, CatalogLabels, li
     Raises:
         json.JSONDecodeError: ``content`` is not JSON.
     """
-    data = json.loads(content)
+    parsed = json.loads(content)
+    data: dict[str, Any] = parsed if isinstance(parsed, dict) else {}
+    description, mood = data.get("description"), data.get("mood")
     analysis = ImageAnalysis(
-        description=str(data.get("description", "")).strip(),
-        mood=str(data.get("mood", "")).strip(),
+        # PUB-132: a null description or mood is empty, not the text "None".
+        description="" if description is None else str(description).strip(),
+        mood="" if mood is None else str(mood).strip(),
         tags=[str(t) for t in (data.get("tags") or [])],
         nsfw=bool(data.get("nsfw", False)),
         safety_labels=[str(s) for s in (data.get("safety_labels") or [])],
@@ -623,6 +626,11 @@ class VisionAnalyzerOpenAI:
             return await self._download_and_resize(source, max_dimension), True
         return source, False
 
+    @staticmethod
+    def _unusable_reply(category: str, usage: AIUsage | None) -> VisionReplyError:
+        """The error for an unusable vision reply (PUB-132); its message names only the category."""
+        return VisionReplyError(f"Vision returned no usable analysis ({category})", category=category, usage=usage)
+
     async def analyze(self, url_or_bytes: str | bytes) -> tuple[ImageAnalysis, AIUsage | None]:
         """Analyze an image, with optional quality-escalation fallback (PUB-041).
 
@@ -660,7 +668,6 @@ class VisionAnalyzerOpenAI:
                 source, self._vision_fallback_max_dimension, self._vision_fallback_detail, owner_section
             )
 
-        primary_usage: AIUsage | None = None
         try:
             return await self._analyze_pass(source, self._vision_max_dimension, self._vision_detail, owner_section)
         except AIServiceError as primary_err:
@@ -680,7 +687,7 @@ class VisionAnalyzerOpenAI:
                 fallback_result = await self._analyze_pass(
                     source, self._vision_fallback_max_dimension, self._vision_fallback_detail, owner_section
                 )
-            except AIServiceError:
+            except AIServiceError as fallback_err:
                 log_json(
                     self.logger,
                     logging.INFO,
@@ -689,6 +696,8 @@ class VisionAnalyzerOpenAI:
                     ok=False,
                     vision_tokens=0,
                 )
+                # PUB-132: both failed passes still cost tokens; the raised error carries them all.
+                fallback_err.usage = _combine_usages(primary_err.usage, fallback_err.usage)
                 raise
             fallback_usage = fallback_result.usage
             log_json(
@@ -699,7 +708,8 @@ class VisionAnalyzerOpenAI:
                 ok=True,
                 vision_tokens=(fallback_usage.total_tokens if fallback_usage else 0),
             )
-            return dataclasses.replace(fallback_result, usage=_combine_usages(primary_usage, fallback_usage))
+            # PUB-132: the failed primary pass still cost tokens.
+            return dataclasses.replace(fallback_result, usage=_combine_usages(primary_err.usage, fallback_usage))
 
     async def _analyze_pass(
         self, source: str | bytes, max_dimension: int, detail: str, owner_section: str
@@ -728,6 +738,7 @@ class VisionAnalyzerOpenAI:
         start = time.perf_counter()
         ok = False
         error_type: str | None = None
+        ai_usage: AIUsage | None = None
         try:
             section = owner_section or build_owner_voice_section(0, self._owner_persona)
             messages = build_vision_messages(
@@ -736,14 +747,25 @@ class VisionAnalyzerOpenAI:
                 owner_section=section,
                 sd_caption_enabled=self._sd_caption_enabled,
             )
-            ai_usage: AIUsage | None = None
             for attempt in (1, 2):
                 resp = await self._create_vision_completion(messages)
                 ai_usage = _combine_usages(ai_usage, _extract_usage(resp))
                 choice = resp.choices[0]
+                # PUB-132 (#388): a refused, filtered, truncated or blank reply is a failure,
+                # not an empty analysis. Read with getattr: older test doubles lack both fields.
+                refusal = getattr(choice.message, "refusal", None)
+                finish_reason = getattr(choice, "finish_reason", None)
                 raw_content = choice.message.content
+                if isinstance(refusal, str) and refusal.strip():
+                    error_type = "refusal"
+                elif finish_reason in ("content_filter", "length"):
+                    error_type = finish_reason
+                elif raw_content is None or not raw_content.strip():
+                    error_type = "empty_reply"
+                if error_type is not None:
+                    raise self._unusable_reply(error_type, ai_usage)
                 try:
-                    analysis, labels, substitutions = parse_vision_payload(raw_content or "{}")
+                    analysis, labels, substitutions = parse_vision_payload(raw_content)
                     break
                 except json.JSONDecodeError as exc:
                     # Vision should always return JSON because we requested
@@ -756,7 +778,9 @@ class VisionAnalyzerOpenAI:
                     # can fall through to the fallback pass.
                     if attempt == 2:
                         error_type = "json_decode_error"
-                        raise AIServiceError("Vision returned non-JSON response") from exc
+                        raise VisionReplyError(
+                            "Vision returned non-JSON response", category=error_type, usage=ai_usage
+                        ) from exc
                     log_json(
                         self.logger,
                         logging.WARNING,
@@ -765,6 +789,9 @@ class VisionAnalyzerOpenAI:
                         detail=detail,
                         max_dimension=max_dimension,
                     )
+            if not analysis.description:
+                error_type = "empty_description"
+                raise self._unusable_reply(error_type, ai_usage)
             if self._sd_caption_enabled and not analysis.sd_caption:
                 # Review N7: flag the gap without echoing any model output.
                 log_json(self.logger, logging.WARNING, "vision_sd_caption_missing", event="vision_sd_caption_missing")
@@ -773,8 +800,8 @@ class VisionAnalyzerOpenAI:
                 analysis=analysis,
                 labels=labels,
                 raw_json=raw_content,
-                finish_reason=getattr(choice, "finish_reason", None),
-                refusal=getattr(choice.message, "refusal", None),
+                finish_reason=finish_reason,
+                refusal=refusal,
                 usage=ai_usage,
                 substitutions=substitutions,
             )
@@ -785,7 +812,9 @@ class VisionAnalyzerOpenAI:
         except Exception as exc:
             if error_type is None:
                 error_type = "openai_error"
-            raise AIServiceError(f"OpenAI analysis failed: {exc}") from exc
+            err = AIServiceError(f"OpenAI analysis failed: {exc}")
+            err.usage = ai_usage
+            raise err from exc
         finally:
             elapsed_ms = (time.perf_counter() - start) * 1000.0
             # Emit structured telemetry; avoid logging sensitive payloads (no URLs/data).

@@ -381,7 +381,7 @@ async def test_plan_stops_retrying_after_three_attempts(
     cases = {
         "failed-3.jpg": ("red", "failed", "decode", 3),
         "refused-3.jpg": ("green", "refused", "refusal", 3),
-        "empty-4.jpg": ("blue", "empty_reply", "empty_content", 4),
+        "empty-4.jpg": ("blue", "empty_reply", "empty_reply", 4),
         "failed-2.jpg": ("yellow", "failed", "storage", 2),
     }
     s3 = CatalogS3()
@@ -451,10 +451,29 @@ async def test_existing_or_shared_stem_sidecar_is_never_touched(
 # --- AC5b --------------------------------------------------------------------------------
 
 
+def _request_width(kwargs: dict[str, Any]) -> int:
+    """The pixel width of the image a vision request embeds."""
+    from io import BytesIO
+
+    from caption_pipeline_fakes import image_part
+    from PIL import Image
+
+    part = image_part(kwargs)
+    assert part is not None
+    with Image.open(BytesIO(base64.b64decode(str(part["url"]).split(",", 1)[1]))) as img:
+        return img.width
+
+
+@pytest.mark.parametrize("analyzer_fallback", [False, True], ids=["analyzer-fallback-off", "analyzer-fallback-on"])
 async def test_sync_empty_or_refused_result_retried_once_at_fallback_settings(
-    db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+    analyzer_fallback: bool, db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """AC5b: an empty or refused result gets exactly one more ``analyze_detailed`` call, at the fallback settings."""
+    """AC5b: an unusable reply gets exactly one more vision pass, at the fallback settings; never a third.
+
+    PUB-132: the analyzer raises ``VisionReplyError`` for an unusable reply. With its own fallback
+    off, the catalog makes one ``analyze_detailed(fallback=True)`` call. With it on, the analyzer's
+    primary+fallback chain is the second pass and the catalog adds nothing.
+    """
     s3 = CatalogS3()
     s3.add("Photos/truncated.jpg", image("red"))
     s3.add("Photos/refused.jpg", image("green"))
@@ -472,25 +491,37 @@ async def test_sync_empty_or_refused_result_retried_once_at_fallback_settings(
         ),
     )
     detailed = _spy_analyze_detailed(monkeypatch)
+    # Primary at full size (64 px wide), fallback resized to 32 px, so the dimension is visible too.
+    cfg = catalog_app_config(
+        openai_cfg=catalog_openai_config(vision_fallback_enabled=analyzer_fallback, vision_fallback_max_dimension=32)
+    )
 
-    run = await _run("sync", s3, db)
+    run = await _run("sync", s3, db, cfg=cfg)
 
     assert run.exit_code == 0
     per_image: dict[str, list[bool]] = {}
     for colour, fallback in detailed:
         per_image.setdefault(colour, []).append(fallback)
-    assert per_image == {"red": [False, True], "green": [False, True], "blue": [False], "yellow": [False, True]}
+    if analyzer_fallback:
+        assert per_image == {"red": [False], "green": [False], "blue": [False], "yellow": [False]}
+    else:
+        assert per_image == {"red": [False, True], "green": [False, True], "blue": [False], "yellow": [False, True]}
     assert _calls_by_colour(fake) == {
         "red": [PRIMARY_DETAIL, FALLBACK_DETAIL],
         "green": [PRIMARY_DETAIL, FALLBACK_DETAIL],
         "blue": [PRIMARY_DETAIL],
         "yellow": [PRIMARY_DETAIL, FALLBACK_DETAIL],
     }
+    widths: dict[str, list[int]] = {}
+    for call in fake.calls:
+        widths.setdefault(colour_of_request(call), []).append(_request_width(call))
+    assert widths == {"red": [64, 32], "green": [64, 32], "blue": [64], "yellow": [64, 32]}
     rows = rows_by_name(await catalog_rows(db))
     assert rows["truncated.jpg"].status == "ok"
     assert (rows["refused.jpg"].status, rows["refused.jpg"].error_category) == ("refused", "refusal")
-    assert rows["refused.jpg"].attempts >= 1
+    assert rows["refused.jpg"].attempts == 1
     assert rows["fine.jpg"].status == "ok"
+    # Primary filtered, fallback with an empty description: the last pass's category is stored.
     assert (rows["filtered.jpg"].status, rows["filtered.jpg"].error_category) == ("empty_reply", "empty_description")
 
 
@@ -667,7 +698,7 @@ async def test_run_summary_reports_status_duplicates_moves_tokens_cost_substitut
     assert sorted(colour_of_request(c) for c in fake.calls) == ["green", "green", "red"]
     assert summary["status"].get("empty_reply") == 1
     assert summary["status"].get("ok", 0) >= 1
-    assert summary["categories"].get("empty_content") == 1
+    assert summary["categories"].get("empty_reply") == 1
     assert summary["duplicates"] == 1
     assert summary["moved"] == 1
     assert summary["removed"] == 1
