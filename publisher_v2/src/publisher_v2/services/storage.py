@@ -13,7 +13,7 @@ Object-level operations from the protocol are not supported here and raise
 
 import asyncio
 import contextlib
-import os
+import posixpath
 from typing import cast
 
 import dropbox
@@ -126,7 +126,7 @@ def _dropbox_move_destination_dir(folder: str, target_subfolder: str) -> str:
     ts_n = ts.rstrip("/")
     if ts_n.startswith(fn + "/") or ts_n == fn:
         return ts
-    return os.path.join(folder, target_subfolder)
+    return posixpath.join(folder, target_subfolder)
 
 
 class DropboxStorage:
@@ -160,9 +160,9 @@ class DropboxStorage:
         try:
 
             def _upload() -> None:
-                stem = os.path.splitext(filename)[0]
+                stem = posixpath.splitext(filename)[0]
                 sidecar_name = f"{stem}.txt"
-                path = os.path.join(folder, sidecar_name)
+                path = posixpath.join(folder, sidecar_name)
                 data = text.encode("utf-8")
                 self.client.files_upload(
                     data,
@@ -209,9 +209,9 @@ class DropboxStorage:
         try:
 
             def _download() -> bytes:
-                stem = os.path.splitext(filename)[0]
+                stem = posixpath.splitext(filename)[0]
                 sidecar_name = f"{stem}.txt"
-                path = os.path.join(folder, sidecar_name)
+                path = posixpath.join(folder, sidecar_name)
                 _, response = self.client.files_download(path)
                 return cast(bytes, response.content)
 
@@ -230,7 +230,7 @@ class DropboxStorage:
         try:
 
             def _meta() -> FileMetadata:
-                path = os.path.join(folder, filename)
+                path = posixpath.join(folder, filename)
                 md = self.client.files_get_metadata(path)
                 if isinstance(md, dropbox.files.FileMetadata):
                     return FileMetadata(
@@ -315,7 +315,7 @@ class DropboxStorage:
         try:
 
             def _download() -> bytes:
-                path = os.path.join(folder, filename)
+                path = posixpath.join(folder, filename)
                 _, response = self.client.files_download(path)
                 return cast(bytes, response.content)
 
@@ -336,7 +336,7 @@ class DropboxStorage:
         try:
 
             def _link() -> str:
-                path = os.path.join(folder, filename)
+                path = posixpath.join(folder, filename)
                 res = self.client.files_get_temporary_link(path)
                 return cast(str, res.link)
 
@@ -378,17 +378,17 @@ class DropboxStorage:
         try:
 
             def _move() -> None:
-                src = os.path.join(folder, filename)
+                src = posixpath.join(folder, filename)
                 dst_dir = _dropbox_move_destination_dir(folder, target_subfolder)
                 # Ensure destination folder exists
                 with contextlib.suppress(ApiError):
                     self.client.files_create_folder_v2(dst_dir)
-                dst = os.path.join(dst_dir, filename)
+                dst = posixpath.join(dst_dir, filename)
                 self.client.files_move_v2(src, dst, autorename=True)
                 # Attempt to move sidecar if present
-                sidecar_name = f"{os.path.splitext(filename)[0]}.txt"
-                sidecar_src = os.path.join(folder, sidecar_name)
-                sidecar_dst = os.path.join(dst_dir, sidecar_name)
+                sidecar_name = f"{posixpath.splitext(filename)[0]}.txt"
+                sidecar_src = posixpath.join(folder, sidecar_name)
+                sidecar_dst = posixpath.join(dst_dir, sidecar_name)
                 with contextlib.suppress(ApiError):
                     self.client.files_move_v2(sidecar_src, sidecar_dst, autorename=True)
 
@@ -406,12 +406,12 @@ class DropboxStorage:
 
             def _delete() -> None:
                 # Delete main image file
-                path = os.path.join(folder, filename)
+                path = posixpath.join(folder, filename)
                 self.client.files_delete_v2(path)
 
                 # Attempt to delete sidecar if present
-                sidecar_name = f"{os.path.splitext(filename)[0]}.txt"
-                sidecar_path = os.path.join(folder, sidecar_name)
+                sidecar_name = f"{posixpath.splitext(filename)[0]}.txt"
+                sidecar_path = posixpath.join(folder, sidecar_name)
                 with contextlib.suppress(ApiError):
                     self.client.files_delete_v2(sidecar_path)
 
@@ -498,7 +498,7 @@ class DropboxStorage:
         try:
 
             def _get_thumb() -> bytes:
-                path = os.path.join(folder, filename)
+                path = posixpath.join(folder, filename)
                 _, response = self.client.files_get_thumbnail_v2(
                     resource=PathOrLink.path(path),
                     size=dbx_size,
