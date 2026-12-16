@@ -322,7 +322,7 @@ def _w2web_sources() -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     for sub in _W2WEB_DIRS:
         for path in sorted((TESTS_ROOT / sub).rglob("*.py")):
-            out.append((str(path.relative_to(TESTS_ROOT)), path.read_text(encoding="utf-8")))
+            out.append((path.relative_to(TESTS_ROOT).as_posix(), path.read_text(encoding="utf-8")))
     return out
 
 
