@@ -140,6 +140,37 @@ def log_json(logger: logging.Logger, level: int, message: str, **kwargs: Any) ->
     logger.log(level, json.dumps(entry), exc_info=exc_info)
 
 
+def root_cause(exc: BaseException) -> BaseException:
+    """The innermost ``__cause__`` of ``exc`` (``exc`` itself when it has none)."""
+    root = exc
+    seen = {id(root)}
+    while root.__cause__ is not None and id(root.__cause__) not in seen:
+        root = root.__cause__
+        seen.add(id(root))
+    return root
+
+
+def describe_error(exc: BaseException) -> str:
+    """Summarise an error as class, HTTP status and API error code; never its message (PUB-131 AC9).
+
+    A wrapper (``AIServiceError``, ``StorageError``) is described by its innermost ``__cause__``.
+    Messages can carry keys, endpoints or signed URLs, so they are never included.
+    """
+    root = root_cause(exc)
+    status = getattr(root, "status_code", None)
+    code = getattr(root, "code", None)
+    response = getattr(root, "response", None)
+    if isinstance(response, dict):  # botocore ClientError
+        status = response.get("ResponseMetadata", {}).get("HTTPStatusCode", status)
+        code = response.get("Error", {}).get("Code", code)
+    parts = [type(root).__name__]
+    if isinstance(status, int):
+        parts.append(f"status={status}")
+    if isinstance(code, str) and code:
+        parts.append(f"code={code}")
+    return " ".join(parts)
+
+
 def now_monotonic() -> float:
     """Return a monotonically increasing timestamp suitable for measuring durations."""
     return time.perf_counter()

@@ -136,6 +136,7 @@ class FakeCompletion:
 
     ``refusal`` is the message's refusal text (the SDK sets it, with ``content`` None, when the
     model declines) and ``finish_reason`` the choice's (``stop``, ``length``, ``content_filter``).
+    PUB-131 scripts empty, truncated, filtered and refused replies with the same two fields.
     """
 
     def __init__(

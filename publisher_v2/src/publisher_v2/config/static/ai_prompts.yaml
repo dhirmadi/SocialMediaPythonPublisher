@@ -40,6 +40,19 @@ vision:
       without describing explicit anatomy or acts.
     - A mirror reflection that shows the person from another side is part of the subject: say what it shows.
 
+    LABELS (PUB-131: also include these keys; each value is exactly one of the listed values, in lowercase):
+    - location: bed, bedroom, window, studio_light, studio_dark, couch, dojo, bathroom, terrace, other.
+    - restraint: rope, leather_or_strap, other, none.
+    - tie_type: chest_harness, karada, hishi, futomomo, hip_harness, ebi, suspension, column_tie, other, unsure, none.
+      A takate kote, gote or tengu is chest_harness. none unless restraint is rope.
+    - rope_material: natural_jute_hemp, white_cotton, coloured, other, none. none unless restraint is rope.
+    - pose_family: standing, seated, kneeling, reclining, floor, suspended.
+    - framing: close_up, half_body, full_body.
+    - colour_mode: bw, colour.
+    - light_key: high_key, low_key, mixed.
+    - intensity: an integer from 1 (calm) to 5 (intense).
+    - face_visible: yes, partly, no.
+
     sensory_detail and mood_note are not metadata: write them as the OWNER-VOICE SECTION of the system
     message says.
 

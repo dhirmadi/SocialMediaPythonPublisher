@@ -31,8 +31,9 @@ from pydantic import ValidationError
 # Called at module import time to avoid test interference.
 load_dotenv()
 
-from publisher_v2.config.credentials import OpenAICredentials, SMTPCredentials, TelegramCredentials  # noqa: E402
+from publisher_v2.config.credentials import SMTPCredentials, TelegramCredentials  # noqa: E402
 from publisher_v2.config.loader import load_application_config  # noqa: E402
+from publisher_v2.config.openai_resolver import resolve_openai_config  # noqa: E402
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings  # noqa: E402
 from publisher_v2.config.schema import ApplicationConfig  # noqa: E402
 from publisher_v2.config.source import ConfigSource, RuntimeConfig  # noqa: E402
@@ -433,9 +434,8 @@ class WebImageService:
             return None
 
         try:
-            data = await self._config_source.get_credentials(self._runtime.host, ref, tenant=self._runtime.tenant)
-            creds = OpenAICredentials.model_validate(data)
-            new_openai = self.config.openai.model_copy(update={"api_key": creds.api_key})
+            # PUB-131 D1: the resolver the catalog command shares.
+            new_openai = await resolve_openai_config(self._config_source, self._runtime)
             self.config = self.config.model_copy(update={"openai": new_openai})
             analyzer = VisionAnalyzerOpenAI(new_openai)
             generator = CaptionGeneratorOpenAI(new_openai)

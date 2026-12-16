@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import dataclasses
 import hashlib
 import json
 import logging
@@ -29,6 +30,7 @@ from publisher_v2.config.schema import OpenAIConfig
 from publisher_v2.config.static_loader import get_static_config
 from publisher_v2.core.exceptions import AIServiceError, VisionReplyError
 from publisher_v2.core.models import AIUsage, CaptionSpec, ImageAnalysis
+from publisher_v2.services.catalog_labels import CatalogLabels, normalise_labels
 from publisher_v2.utils.caption_metrics import STOPWORDS, VIEWER_FANTASY_RE, ends_with_question
 from publisher_v2.utils.captions import (
     CONTENT_ANGLES,
@@ -42,7 +44,7 @@ from publisher_v2.utils.captions import (
     words,
 )
 from publisher_v2.utils.images import resize_image_bytes
-from publisher_v2.utils.logging import log_json
+from publisher_v2.utils.logging import describe_error, log_json
 from publisher_v2.utils.rate_limit import AsyncRateLimiter
 
 if TYPE_CHECKING:
@@ -435,6 +437,113 @@ def _combine_usages(a: AIUsage | None, b: AIUsage | None) -> AIUsage | None:
     )
 
 
+@dataclasses.dataclass(frozen=True)
+class VisionResult:
+    """One vision analysis with its labels and reply metadata (PUB-131).
+
+    ``raw_json`` is the reply content as received (None or empty for an empty reply);
+    ``substitutions`` lists the label fields normalised to ``other`` or null.
+    """
+
+    analysis: ImageAnalysis
+    labels: CatalogLabels
+    raw_json: str | None
+    finish_reason: str | None
+    refusal: str | None
+    usage: AIUsage | None
+    substitutions: list[str]
+
+
+def build_vision_messages(
+    *, image_url: str, detail: str, owner_section: str, sd_caption_enabled: bool
+) -> list[ChatCompletionSystemMessageParam | ChatCompletionUserMessageParam]:
+    """The vision ``messages``: neutral system prompt plus owner section, then the image and user prompt."""
+    static_cfg = get_static_config().ai_prompts
+    neutral_system = (static_cfg.vision.system or "").strip()
+    system_prompt = f"{neutral_system}\n\n{owner_section}" if neutral_system else owner_section
+    user_prompt = static_cfg.vision.user or "Return one JSON object describing this image."
+    # PUB-051: the SD prompt is only asked for when the tenant has SD prompts enabled.
+    if sd_caption_enabled and static_cfg.vision.sd_caption:
+        user_prompt = f"{user_prompt.rstrip()}\n{static_cfg.vision.sd_caption.strip()}"
+
+    # OpenAI's TypedDict expects detail as Literal["auto","low","high"]; the config
+    # validator already enforces that exact set.
+    image_url_payload: dict[str, str] = {
+        "url": image_url,
+        "detail": cast(Literal["auto", "low", "high"], detail),
+    }
+    user_content: list[ChatCompletionContentPartImageParam | ChatCompletionContentPartTextParam] = [
+        ChatCompletionContentPartImageParam(
+            type="image_url",
+            image_url=cast(Any, image_url_payload),
+        ),
+        ChatCompletionContentPartTextParam(
+            type="text",
+            text=user_prompt,
+        ),
+    ]
+    return [
+        ChatCompletionSystemMessageParam(role="system", content=system_prompt),
+        ChatCompletionUserMessageParam(role="user", content=user_content),
+    ]
+
+
+def build_vision_request(model: str, messages: list[Any], cap: int) -> dict[str, Any]:
+    """The vision ``chat.completions.create`` keyword arguments, adapted for reasoning models."""
+    request: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "response_format": {"type": "json_object"},
+        "temperature": VISION_TEMPERATURE,
+        "max_tokens": cap,
+    }
+    return _reasoning_request(request, stage="vision")
+
+
+def _opt_str(v: object) -> str | None:
+    if v is None:
+        return None
+    s = str(v).strip()
+    return s or None
+
+
+def parse_vision_payload(content: str) -> tuple[ImageAnalysis, CatalogLabels, list[str]]:
+    """Parse a vision reply into ``ImageAnalysis`` plus the normalised labels and their substitutions.
+
+    Raises:
+        json.JSONDecodeError: ``content`` is not JSON.
+    """
+    parsed = json.loads(content)
+    data: dict[str, Any] = parsed if isinstance(parsed, dict) else {}
+    description, mood = data.get("description"), data.get("mood")
+    analysis = ImageAnalysis(
+        # PUB-132: a null description or mood is empty, not the text "None".
+        description="" if description is None else str(description).strip(),
+        mood="" if mood is None else str(mood).strip(),
+        tags=[str(t) for t in (data.get("tags") or [])],
+        nsfw=bool(data.get("nsfw", False)),
+        safety_labels=[str(s) for s in (data.get("safety_labels") or [])],
+        subject=_opt_str(data.get("subject")),
+        style=_opt_str(data.get("style")),
+        lighting=_opt_str(data.get("lighting")),
+        camera=_opt_str(data.get("camera")),
+        clothing_or_accessories=_opt_str(data.get("clothing_or_accessories")),
+        aesthetic_terms=[str(t) for t in (data.get("aesthetic_terms") or [])],
+        pose=_opt_str(data.get("pose")),
+        composition=_opt_str(data.get("composition")),
+        background=_opt_str(data.get("background")),
+        color_palette=_opt_str(data.get("color_palette")),
+        alt_text=_opt_str(data.get("alt_text")),
+        distinctive_detail=_opt_str(data.get("distinctive_detail")),
+        sensory_detail=_as_detail_list(data.get("sensory_detail")),
+        mood_note=_opt_str(data.get("mood_note")),
+        # PUB-051: the SD prompt comes from this neutral-register call, not the caption stage.
+        sd_caption=_opt_str(data.get("sd_caption")),
+    )
+    labels, substitutions = normalise_labels(data)
+    return analysis, labels, substitutions
+
+
 class VisionAnalyzerOpenAI:
     """Analyze an image with the OpenAI vision model and return structured JSON fields.
 
@@ -481,21 +590,9 @@ class VisionAnalyzerOpenAI:
         """One vision ``chat.completions.create`` call, pacing on the shared limiter when one is wired in."""
         if self._rate_limiter is not None:
             await self._rate_limiter.acquire()
-        request: dict[str, Any] = {
-            "model": self.model,
-            "messages": messages,
-            "response_format": {"type": "json_object"},
-            "temperature": VISION_TEMPERATURE,
-            "max_tokens": self.max_completion_tokens,
-        }
-        return await self.client.chat.completions.create(**_reasoning_request(request, stage="vision"))
-
-    @staticmethod
-    def _opt_str(v: object) -> str | None:
-        if v is None:
-            return None
-        s = str(v).strip()
-        return s or None
+        return await self.client.chat.completions.create(
+            **build_vision_request(self.model, messages, self.max_completion_tokens)
+        )
 
     async def _download_and_resize(self, url: str, max_dimension: int) -> str:
         """Download image at url and return a base64 JPEG data URL resized to max_dimension."""
@@ -548,23 +645,31 @@ class VisionAnalyzerOpenAI:
           analyst prompt followed by an owner-voice section (``OWNER_PERSONA_MARKER``)
           that governs ``sensory_detail``/``mood_note``, with a senses pool seeded
           from the image content (or the URL string when only a URL is given).
+        - PUB-131: a thin wrapper over ``analyze_detailed``.
         """
-        source = url_or_bytes
+        result = await self.analyze_detailed(url_or_bytes)
+        return result.analysis, result.usage
+
+    async def analyze_detailed(self, source: str | bytes, *, fallback: bool = False) -> VisionResult:
+        """Analyze an image and return the analysis, labels and reply metadata (PUB-131).
+
+        ``fallback=False`` runs the same primary-then-fallback chain as ``analyze``.
+        ``fallback=True`` goes straight to the fallback dimension and detail, with no further chain.
+
+        Raises:
+            AIServiceError: The analysis failed (after the fallback, when it applies).
+        """
         # Hashing the image bytes is CPU work; keep it off the event loop.
         seed = await asyncio.to_thread(senses_seed, source)
         owner_section = build_owner_voice_section(seed, self._owner_persona)
 
-        primary_usage: AIUsage | None = None
-        try:
-            primary_image_url, primary_resized = await self._prepare_image_url(source, self._vision_max_dimension)
-            result, primary_usage = await self._analyze_core(
-                primary_image_url,
-                self._vision_max_dimension,
-                self._vision_detail,
-                primary_resized,
-                owner_section=owner_section,
+        if fallback:
+            return await self._analyze_pass(
+                source, self._vision_fallback_max_dimension, self._vision_fallback_detail, owner_section
             )
-            return result, primary_usage
+
+        try:
+            return await self._analyze_pass(source, self._vision_max_dimension, self._vision_detail, owner_section)
         except AIServiceError as primary_err:
             if not self._vision_fallback_enabled:
                 raise
@@ -573,18 +678,14 @@ class VisionAnalyzerOpenAI:
                 logging.WARNING,
                 "vision_fallback_triggered",
                 event="vision_fallback_triggered",
-                original_error=str(primary_err),
+                # PUB-131 AC9: class, HTTP status and API code only; the message can carry key fragments.
+                original_error=describe_error(primary_err),
                 fallback_max_dimension=self._vision_fallback_max_dimension,
                 fallback_detail=self._vision_fallback_detail,
             )
             try:
-                fb_image_url, fb_resized = await self._prepare_image_url(source, self._vision_fallback_max_dimension)
-                fallback_result, fallback_usage = await self._analyze_core(
-                    fb_image_url,
-                    self._vision_fallback_max_dimension,
-                    self._vision_fallback_detail,
-                    fb_resized,
-                    owner_section=owner_section,
+                fallback_result = await self._analyze_pass(
+                    source, self._vision_fallback_max_dimension, self._vision_fallback_detail, owner_section
                 )
             except AIServiceError as fallback_err:
                 log_json(
@@ -598,7 +699,7 @@ class VisionAnalyzerOpenAI:
                 # PUB-132: both failed passes still cost tokens; the raised error carries them all.
                 fallback_err.usage = _combine_usages(primary_err.usage, fallback_err.usage)
                 raise
-            combined = _combine_usages(primary_err.usage, fallback_usage)
+            fallback_usage = fallback_result.usage
             log_json(
                 self.logger,
                 logging.INFO,
@@ -607,7 +708,15 @@ class VisionAnalyzerOpenAI:
                 ok=True,
                 vision_tokens=(fallback_usage.total_tokens if fallback_usage else 0),
             )
-            return fallback_result, combined
+            # PUB-132: the failed primary pass still cost tokens.
+            return dataclasses.replace(fallback_result, usage=_combine_usages(primary_err.usage, fallback_usage))
+
+    async def _analyze_pass(
+        self, source: str | bytes, max_dimension: int, detail: str, owner_section: str
+    ) -> VisionResult:
+        """One pass: prepare the image once at ``max_dimension``, then the retried OpenAI call."""
+        image_url, resized = await self._prepare_image_url(source, max_dimension)
+        return await self._analyze_core(image_url, max_dimension, detail, resized, owner_section=owner_section)
 
     @_ai_retry
     async def _analyze_core(
@@ -618,7 +727,7 @@ class VisionAnalyzerOpenAI:
         resized: bool,
         *,
         owner_section: str | None = None,
-    ) -> tuple[ImageAnalysis, AIUsage | None]:
+    ) -> VisionResult:
         """Single OpenAI vision attempt (with internal retries on transient errors).
 
         ``image_url`` is already prepared (either a presigned URL or a data URL);
@@ -631,36 +740,13 @@ class VisionAnalyzerOpenAI:
         error_type: str | None = None
         ai_usage: AIUsage | None = None
         try:
-            static_cfg = get_static_config().ai_prompts
-            neutral_system = (static_cfg.vision.system or "").strip()
             section = owner_section or build_owner_voice_section(0, self._owner_persona)
-            system_prompt = f"{neutral_system}\n\n{section}" if neutral_system else section
-            user_prompt = static_cfg.vision.user or "Return one JSON object describing this image."
-            # PUB-051: the SD prompt is only asked for when the tenant has SD prompts enabled.
-            if self._sd_caption_enabled and static_cfg.vision.sd_caption:
-                user_prompt = f"{user_prompt.rstrip()}\n{static_cfg.vision.sd_caption.strip()}"
-
-            # OpenAI's TypedDict expects detail as Literal["auto","low","high"]; the config
-            # validator already enforces that exact set.
-            image_url_payload: dict[str, str] = {
-                "url": image_url,
-                "detail": cast(Literal["auto", "low", "high"], detail),
-            }
-            user_content: list[ChatCompletionContentPartImageParam | ChatCompletionContentPartTextParam] = [
-                ChatCompletionContentPartImageParam(
-                    type="image_url",
-                    image_url=cast(Any, image_url_payload),
-                ),
-                ChatCompletionContentPartTextParam(
-                    type="text",
-                    text=user_prompt,
-                ),
-            ]
-            messages: list[ChatCompletionSystemMessageParam | ChatCompletionUserMessageParam] = [
-                ChatCompletionSystemMessageParam(role="system", content=system_prompt),
-                ChatCompletionUserMessageParam(role="user", content=user_content),
-            ]
-            data: Any = None
+            messages = build_vision_messages(
+                image_url=image_url,
+                detail=detail,
+                owner_section=section,
+                sd_caption_enabled=self._sd_caption_enabled,
+            )
             for attempt in (1, 2):
                 resp = await self._create_vision_completion(messages)
                 ai_usage = _combine_usages(ai_usage, _extract_usage(resp))
@@ -669,17 +755,17 @@ class VisionAnalyzerOpenAI:
                 # not an empty analysis. Read with getattr: older test doubles lack both fields.
                 refusal = getattr(choice.message, "refusal", None)
                 finish_reason = getattr(choice, "finish_reason", None)
-                content = choice.message.content
+                raw_content = choice.message.content
                 if isinstance(refusal, str) and refusal.strip():
                     error_type = "refusal"
                 elif finish_reason in ("content_filter", "length"):
                     error_type = finish_reason
-                elif content is None or not content.strip():
+                elif raw_content is None or not raw_content.strip():
                     error_type = "empty_reply"
                 if error_type is not None:
                     raise self._unusable_reply(error_type, ai_usage)
                 try:
-                    data = json.loads(content)
+                    analysis, labels, substitutions = parse_vision_payload(raw_content)
                     break
                 except json.JSONDecodeError as exc:
                     # Vision should always return JSON because we requested
@@ -703,39 +789,22 @@ class VisionAnalyzerOpenAI:
                         detail=detail,
                         max_dimension=max_dimension,
                     )
-            description = data.get("description") if isinstance(data, dict) else None
-            if description is None or not str(description).strip():
+            if not analysis.description:
                 error_type = "empty_description"
                 raise self._unusable_reply(error_type, ai_usage)
-            mood = data.get("mood")
-            analysis = ImageAnalysis(
-                description=str(description).strip(),
-                mood="" if mood is None else str(mood).strip(),
-                tags=[str(t) for t in (data.get("tags") or [])],
-                nsfw=bool(data.get("nsfw", False)),
-                safety_labels=[str(s) for s in (data.get("safety_labels") or [])],
-                subject=self._opt_str(data.get("subject")),
-                style=self._opt_str(data.get("style")),
-                lighting=self._opt_str(data.get("lighting")),
-                camera=self._opt_str(data.get("camera")),
-                clothing_or_accessories=self._opt_str(data.get("clothing_or_accessories")),
-                aesthetic_terms=[str(t) for t in (data.get("aesthetic_terms") or [])],
-                pose=self._opt_str(data.get("pose")),
-                composition=self._opt_str(data.get("composition")),
-                background=self._opt_str(data.get("background")),
-                color_palette=self._opt_str(data.get("color_palette")),
-                alt_text=self._opt_str(data.get("alt_text")),
-                distinctive_detail=self._opt_str(data.get("distinctive_detail")),
-                sensory_detail=_as_detail_list(data.get("sensory_detail")),
-                mood_note=self._opt_str(data.get("mood_note")),
-                # PUB-051: the SD prompt comes from this neutral-register call, not the caption stage.
-                sd_caption=self._opt_str(data.get("sd_caption")),
-            )
             if self._sd_caption_enabled and not analysis.sd_caption:
                 # Review N7: flag the gap without echoing any model output.
                 log_json(self.logger, logging.WARNING, "vision_sd_caption_missing", event="vision_sd_caption_missing")
             ok = True
-            return analysis, ai_usage
+            return VisionResult(
+                analysis=analysis,
+                labels=labels,
+                raw_json=raw_content,
+                finish_reason=finish_reason,
+                refusal=refusal,
+                usage=ai_usage,
+                substitutions=substitutions,
+            )
         except AIServiceError:
             if error_type is None:
                 error_type = "openai_error"

@@ -22,7 +22,7 @@ from publisher_v2.utils.captions import (
     build_metadata_phase1,
     build_metadata_phase2,
 )
-from publisher_v2.utils.logging import elapsed_ms, log_json, now_monotonic
+from publisher_v2.utils.logging import describe_error, elapsed_ms, log_json, now_monotonic
 
 logger = logging.getLogger("publisher_v2.services.sidecar")
 
@@ -42,6 +42,8 @@ async def generate_and_upload_sidecar(
     platform_captions: dict[str, str] | None = None,
     caption_angles: dict[str, str] | None = None,
     sd_caption_version: str | None = None,
+    folder: str | None = None,
+    if_absent: bool = False,
 ) -> float:
     """Generate and upload a caption sidecar file.
 
@@ -52,6 +54,9 @@ async def generate_and_upload_sidecar(
     those captions was written under; metadata only, never shown as a caption.
     ``sd_caption_version`` (PUB-051): the version recorded for a kept SD prompt;
     None means "v1.0" when there is an SD prompt and nothing otherwise.
+    ``folder`` (PUB-131): the image's own folder; defaults to the root image folder.
+    ``if_absent`` (PUB-131): write only when no sidecar exists (a conditional write); an
+    existing sidecar makes the write raise instead of being overwritten.
 
     Returns:
         float: Duration of the operation in milliseconds.
@@ -62,7 +67,8 @@ async def generate_and_upload_sidecar(
         created_iso = datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
         # 1. Get file metadata from Dropbox for ID/Rev linkage
-        file_meta = await storage.get_file_metadata(config.storage_paths.image_folder, filename)
+        image_folder = folder if folder is not None else config.storage_paths.image_folder
+        file_meta = await storage.get_file_metadata(image_folder, filename)
 
         # 2. Build metadata
         phase1 = build_metadata_phase1(
@@ -104,7 +110,10 @@ async def generate_and_upload_sidecar(
         # 4. Upload
         log_json(logger, logging.INFO, f"{log_prefix}_start", image=filename, correlation_id=correlation_id)
 
-        await storage.write_sidecar_text(config.storage_paths.image_folder, filename, content)
+        if if_absent:
+            await storage.write_sidecar_text(image_folder, filename, content, if_absent=True)
+        else:
+            await storage.write_sidecar_text(image_folder, filename, content)
 
         duration = elapsed_ms(start_time)
 
@@ -125,7 +134,8 @@ async def generate_and_upload_sidecar(
             logging.ERROR,
             f"{log_prefix}_error",
             image=filename,
-            error=str(exc),
+            # PUB-131 AC9: class, HTTP status and code only; storage messages can name the endpoint.
+            error=describe_error(exc),
             correlation_id=correlation_id,
             sidecar_write_ms=duration,
         )

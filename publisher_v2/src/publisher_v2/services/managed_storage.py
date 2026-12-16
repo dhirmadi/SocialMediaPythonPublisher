@@ -402,8 +402,11 @@ class ManagedStorage:
             raise StorageError(f"Failed to get metadata for {filename}: {exc}") from exc
 
     @_managed_retry
-    async def write_sidecar_text(self, folder: str, filename: str, text: str) -> None:
+    async def write_sidecar_text(self, folder: str, filename: str, text: str, *, if_absent: bool = False) -> None:
         """Write the UTF-8 caption sidecar next to ``filename``, overwriting any existing one.
+
+        ``if_absent`` (PUB-131) sends ``IfNoneMatch="*"``: an existing sidecar makes the PUT fail
+        with 412 PreconditionFailed (raised as ``StorageError``) instead of being overwritten.
 
         Raises:
             StorageError: The upload failed after retries.
@@ -413,11 +416,13 @@ class ManagedStorage:
             def _upload() -> None:
                 key = self._sidecar_key(folder, filename)
                 self._count_ops()  # PUB-045: count put_object
+                extra: dict[str, str] = {"IfNoneMatch": "*"} if if_absent else {}
                 self.client.put_object(
                     Bucket=self._bucket,
                     Key=key,
                     Body=text.encode("utf-8"),
                     ContentType="text/plain; charset=utf-8",
+                    **extra,
                 )
 
             await asyncio.to_thread(_upload)
@@ -673,6 +678,32 @@ class ManagedStorage:
             }
 
         return await asyncio.to_thread(_head)
+
+    async def sidecar_exists(self, folder: str, filename: str) -> bool:
+        """True when the ``.txt`` sidecar for ``filename`` in ``folder`` exists (PUB-131). One head_object.
+
+        Unlike ``head_object``, only a 404 means "absent": any other answer (403, 503) raises, so a
+        caller that writes only where no sidecar exists never mistakes a fault for absence.
+
+        Raises:
+            StorageError: The HEAD failed with anything but 404.
+        """
+        key = self._sidecar_key(folder, filename)
+
+        def _head() -> bool:
+            self._count_ops()
+            try:
+                self.client.head_object(Bucket=self._bucket, Key=key)
+            except ClientError as exc:
+                if _is_missing_key_error(exc):
+                    return False
+                raise
+            return True
+
+        try:
+            return await asyncio.to_thread(_head)
+        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
+            raise StorageError(f"Failed to check the sidecar for {filename}: {exc}") from exc
 
     async def exists(self, key: str) -> bool:
         """True when the object is present (#142). One head_object, counted."""
