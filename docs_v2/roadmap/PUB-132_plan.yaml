@@ -1,0 +1,48 @@
+version: 1
+roadmap_id: PUB-132
+summary: >-
+  Raise a categorised VisionReplyError for an unusable vision reply (refusal, content filter,
+  length, empty content, no description, non-JSON), keep the tokens of failed calls metered,
+  and let a publish with an operator caption for every target continue without an analysis.
+repo_constraints:
+  allowed_paths:
+    - publisher_v2/src/publisher_v2/core/exceptions.py
+    - publisher_v2/src/publisher_v2/services/ai.py
+    - publisher_v2/src/publisher_v2/core/workflow.py
+    - publisher_v2/src/publisher_v2/web/service.py
+    - publisher_v2/tests/caption_pipeline_fakes.py
+    - publisher_v2/tests/test_vision_unusable_reply.py
+    - publisher_v2/tests/test_workflow_vision_unusable_reply.py
+    - publisher_v2/tests/web/test_web_analyze_unusable_reply.py
+    - docs_v2/roadmap/PUB-132_*
+    - docs_v2/02_Specifications/SPECIFICATION.md
+    - docs_v2/07_AI/AI_PROMPTS_AND_MODELS.md
+  excluded_paths:
+    - code_v1/**
+    - docs_v1/**
+acceptance_criteria: [AC1, AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14, AC15, AC16, AC17, AC18, AC19, AC20, AC21, AC22, AC23, AC24]
+tasks:
+  - id: T1
+    role: test-engineer
+    what: Extend FakeCompletion (refusal, finish_reason, content None); write the three new test files; confirm each test fails for the right reason.
+  - id: T2
+    role: developer
+    what: VisionReplyError and AIServiceError.usage in core/exceptions.py.
+  - id: T3
+    role: developer
+    what: Reply guard, null-safe description/mood, usage on errors in _analyze_core; usage combining in analyze().
+  - id: T4
+    role: developer
+    what: Workflow - emit failed vision usage; continue without analysis when every publish target has an operator caption and the error is a VisionReplyError.
+  - id: T5
+    role: developer
+    what: Web service - emit failed vision usage, then re-raise.
+  - id: T6
+    role: code-reviewer + security-auditor
+    what: Full quality gates, spec/test-name traceability, no model output in logs or errors.
+quality_gates:
+  format: uv run ruff format --check .
+  lint: uv run ruff check .
+  types: uv run mypy publisher_v2/src --ignore-missing-imports
+  tests: uv run pytest -v --tb=short
+  coverage: ">=80% affected modules, >=85% overall"
