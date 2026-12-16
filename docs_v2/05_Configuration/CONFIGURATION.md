@@ -182,6 +182,59 @@ JSON summary (`built`, `skipped`, `failed`; `would_build` with `--dry-run`, whic
 Stored thumbnails are not deleted when a photo is deleted or moved (a move reuses them, since the copy keeps
 its ETag); orphans are about 9 KB each.
 
+**Image catalog (PUB-131).** `tools/catalog.py` analyses each image once with the vision model and keeps
+the result in `pv2_image_catalog`: the full analysis, fixed labels (location, restraint, tie type, rope
+material, pose, framing, colour mode, light key, intensity, face visibility), deterministic features
+(size, orientation, dHash, EXIF capture time) and the model, prompt and schema versions. Apply migration
+007 (`alembic upgrade head`) on the live database first.
+
+```bash
+uv run python -m publisher_v2.tools.catalog plan --host <tenant host>                  # read-only
+uv run python -m publisher_v2.tools.catalog --mode sync --host <tenant host> --dry-run # reads and hashes only
+uv run python -m publisher_v2.tools.catalog --mode sync --host <tenant host>           # analyse and write
+```
+
+- `--host`: the tenant host as the web app sees it. Config comes from the orchestrator when
+  `ORCHESTRATOR_BASE_URL` is set (it also needs `ORCHESTRATOR_SERVICE_TOKEN`), otherwise from the
+  environment as tenant `default`. The OpenAI key is resolved the same way as for web Analyze.
+- `--folder root|keep|archive`: analyse one folder only (default: all three, by the tenant's configured
+  names). The remove folder is never catalogued.
+- `--limit N`: analyse at most N planned images.
+- `--folder` and `--limit` narrow only what is analysed. Reconciliation always lists root, keep and
+  archive, so a row whose image moved to another folder is followed, not deleted.
+- `--dry-run`: downloads and hashes the planned images; writes no row, nothing to R2, calls no OpenAI.
+- **Plan first.** `plan` lists the folders, follows moved images to their new path (by size and ETag,
+  else by downloading and hashing same-size images that have no row), counts rows whose image is gone, and prints one JSON line: `selected`, `reasons` (`new`, `changed`, `outdated`, `retry`,
+  `empty`), `moved`, `removed` and `estimated_cost_usd`. It writes nothing. A sync run then analyses only
+  what the plan selects: images that are new, changed, analysed at an older version, with an empty
+  description, or not `ok` with fewer than 3 attempts.
+- **Sync** analyses one image at a time and commits its row before the next image, so a rerun after a
+  crash picks up where it stopped. An empty or refused reply gets one more call at the fallback
+  settings. The same bytes at a second path copy the first row's analysis without an OpenAI call
+  (`duplicates`). A missing sidecar is written beside the image with a conditional PUT
+  (`If-None-Match: *`); an existing sidecar is never touched, and if the sidecar check fails with
+  anything but 404 the write is skipped. A failed download keeps the row's earlier analysis.
+  The summary line adds `status`, `categories`, `tokens` and `substitutions` (labels stored as `other`
+  or null).
+- **Where to run it.** A Heroku one-off dyno of the app, which already holds the orchestrator service
+  credentials and `DATABASE_URL`: `heroku run --app <app> -- python -m publisher_v2.tools.catalog ...`.
+  A full sync run takes about 1.5 h. The command opens at most 2 database connections.
+- **One run per tenant.** Every command, `plan` included, holds a Postgres advisory lock for its tenant.
+  A second run, or a `plan` started while a sync holds the lock, stops with "a catalog run is already
+  active" before listing anything.
+- **Stop rules.** Without a database every step except `plan` and `--dry-run` stops at once. A listing
+  failure stops the run. A failed download (`storage`), an undecodable image (`decode`) or an OpenAI
+  error (`openai`) marks that image `failed` and the run goes on. Three non-retryable OpenAI errors in a
+  row (401, 403, or 429 `insufficient_quota`) or three database write failures in a row stop the run
+  with exit code 1, after printing the summary. Any setup error (config, database, lock) exits 1 with
+  one line, `catalog: <class status code>`. Errors show only class, HTTP status and API error code.
+  `plan` and `--dry-run` never fetch the OpenAI key.
+- **Cost.** The estimate uses dated per-model prices in `tools/catalog.py` (`PRICES_AS_OF`). For
+  gpt-6-luna the whole library costs about $2 one image at a time.
+- **Tie check before the full run.** Run `--mode sync --host <tenant host> --limit 50`, then check about
+  20 `tie_type` labels by hand. If fewer than about 70% are right, `tie_type` stays stored but is
+  documented as unreliable, and the later planner must not rely on it.
+
 ### Removed
 
 - 2026-09-19 (#137): the password admin login is removed: the `web_admin_pw` env var, `POST /api/admin/login`, `verify_admin_password` and `WEB_LOGIN_BACKOFF_CAP_SECONDS` no longer exist. Auth0 is the only admin login; admin cookies minted by the old password route are rejected. Analyze, publish, keep, remove and delete now always require the Auth0 admin cookie: a `WEB_AUTH_TOKEN`/Basic header alone gets 503 (no Auth0 configured) or 403 (no admin cookie), and a tenant without Auth0 gets 403. `WEB_ALLOW_UNAUTHENTICATED` no longer opens these routes either.

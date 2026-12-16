@@ -6,9 +6,11 @@ decoded.
 """
 
 import shutil
+from dataclasses import dataclass
+from datetime import datetime
 from io import BytesIO
 
-from PIL import Image, ImageOps
+from PIL import ExifTags, Image, ImageOps
 
 # #90 (SEC-6): global Pillow decompression-bomb ceiling. Pillow raises
 # DecompressionBombError above 2x this pixel count; upload maps it to 415,
@@ -44,6 +46,58 @@ def resize_image_bytes(data: bytes, max_dimension: int, quality: int = 85) -> by
     buf = BytesIO()
     img.save(buf, format="JPEG", quality=quality)
     return buf.getvalue()
+
+
+@dataclass(frozen=True)
+class ImageFeatures:
+    """Deterministic features of the original image bytes (PUB-131), after EXIF rotation."""
+
+    width: int
+    height: int
+    orientation: str  # "landscape", "portrait" or "square"
+    dhash: int  # 64-bit difference hash
+    captured_at: datetime | None  # EXIF DateTimeOriginal (naive), when present
+
+
+# EXIF orientations that swap width and height when applied.
+_SWAPPING_ORIENTATIONS = (5, 6, 7, 8)
+
+
+def _exif_capture_time(exif: Image.Exif) -> datetime | None:
+    raw = exif.get_ifd(ExifTags.IFD.Exif).get(ExifTags.Base.DateTimeOriginal)
+    if isinstance(raw, bytes):
+        raw = raw.decode("ascii", "ignore")
+    if not isinstance(raw, str):
+        return None
+    try:
+        return datetime.strptime(raw.strip("\x00 "), "%Y:%m:%d %H:%M:%S")
+    except ValueError:
+        return None
+
+
+def image_features(data: bytes) -> ImageFeatures:
+    """Width, height and orientation after EXIF rotation, a 64-bit dHash and the EXIF capture time.
+
+    Reads the original bytes (the resized JPEG sent to vision has no EXIF). CPU-bound: call it
+    via ``asyncio.to_thread`` from async code.
+    """
+    with Image.open(BytesIO(data)) as src:
+        exif = src.getexif()
+        captured_at = _exif_capture_time(exif)
+        width, height = src.size
+        if exif.get(ExifTags.Base.Orientation) in _SWAPPING_ORIENTATIONS:
+            width, height = height, width
+        # Decode a JPEG at a reduced DCT scale: the hash needs only 9x8 pixels.
+        src.draft("L", (64, 64))
+        oriented = ImageOps.exif_transpose(src) or src
+        small = oriented.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+    pixels = small.tobytes()  # mode "L": one byte per pixel, row by row
+    dhash = 0
+    for row in range(8):
+        for col in range(8):
+            dhash = (dhash << 1) | int(pixels[row * 9 + col] > pixels[row * 9 + col + 1])
+    orientation = "landscape" if width > height else "portrait" if height > width else "square"
+    return ImageFeatures(width=width, height=height, orientation=orientation, dhash=dhash, captured_at=captured_at)
 
 
 def ensure_max_width(image_path: str, max_width: int = 1280, out_path: str | None = None, quality: int = 90) -> str:

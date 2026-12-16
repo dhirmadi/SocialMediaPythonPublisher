@@ -155,8 +155,11 @@ class DropboxStorage:
         )
 
     @_dropbox_retry
-    async def write_sidecar_text(self, folder: str, filename: str, text: str) -> None:
-        """Write or overwrite a .txt sidecar beside the image. For 'image.jpg' writes 'image.txt'."""
+    async def write_sidecar_text(self, folder: str, filename: str, text: str, *, if_absent: bool = False) -> None:
+        """Write or overwrite a .txt sidecar beside the image. For 'image.jpg' writes 'image.txt'.
+
+        ``if_absent`` writes in add mode without renaming, so an existing sidecar is a conflict error.
+        """
         try:
 
             def _upload() -> None:
@@ -167,7 +170,7 @@ class DropboxStorage:
                 self.client.files_upload(
                     data,
                     path,
-                    mode=dropbox.files.WriteMode.overwrite,
+                    mode=dropbox.files.WriteMode.add if if_absent else dropbox.files.WriteMode.overwrite,
                     mute=True,
                 )
 
