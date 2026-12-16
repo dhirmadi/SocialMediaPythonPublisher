@@ -71,7 +71,7 @@ def test_the_docs_do_not_recommend_a_missing_requirements_file() -> None:
     stale = [
         f"{doc.relative_to(REPO_ROOT)} instructs installing from {target!r}, which does not exist"
         for doc in _tracked("*.md")
-        if not str(doc.relative_to(REPO_ROOT)).startswith(ARCHIVED_TREES)
+        if not doc.relative_to(REPO_ROOT).as_posix().startswith(ARCHIVED_TREES)
         for target in _install_targets(doc.read_text(encoding="utf-8"))
         if not (REPO_ROOT / target).exists()
     ]
