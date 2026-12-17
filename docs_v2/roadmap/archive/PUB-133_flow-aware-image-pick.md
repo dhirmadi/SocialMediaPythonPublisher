@@ -6,8 +6,11 @@
 | **Category** | Workflow |
 | **Priority** | P2 |
 | **Effort** | M |
-| **Status** | Implemented (awaiting release) |
+| **Status** | Done |
 | **Dependencies** | PUB-131 phase 1 (merged in #392); a complete catalog run in production |
+
+**Shipped date:** 2026-12-17
+**Verified:** PR #396, merge commit `865a3f5`; 2575 passed / 2 skipped, coverage 95% overall; ruff check, ruff format --check and mypy clean. Production v74: migration 008 applied, `backfill-history` matched 58 hashes (7 unmatched) and updated 58 records, a second run updated 0. A production publish-mode pick logged `flow_pick mode=flow` (target `studio_light`, tier 1, 1,447 candidates). The 30-day success metrics are not measured yet.
 
 ## User Story
 

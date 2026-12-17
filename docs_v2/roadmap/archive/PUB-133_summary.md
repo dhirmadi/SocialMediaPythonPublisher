@@ -1,6 +1,6 @@
 # PUB-133 — Flow-Aware Image Pick: Implementation Summary
 
-**Status:** Implemented on `feat/pub-133-flow-pick` (2026-12-17); not pushed. Release is an owner step.
+**Status:** Done. Merged in #396 (`865a3f5`) and released to production (v74) on 2026-12-17; backfill run (58 records updated). First production pick logged `mode=flow`.
 PUB-131 phase 2 had already merged (#395) when this branch was cut, so the store wiring and folder
 helper were reused, not duplicated.
 
@@ -27,7 +27,7 @@ Docs: ARCHITECTURE.md, CONFIGURATION.md (runbook), IMAGE_CATALOG_REFERENCE.md, P
 roadmap README, this summary and the plan.
 
 ## AC → tests
-Every test name in `PUB-133_handoff.md` exists unchanged (AC18 parametrised over six reasons). Extras:
+Every test name in the (deleted) handoff exists unchanged (AC18 parametrised over six reasons). Extras:
 `test_constants_are_named_and_match_the_spec`, `test_malformed_catalog_value_falls_back_to_random_instead_of_raising`.
 
 ## Deviations
