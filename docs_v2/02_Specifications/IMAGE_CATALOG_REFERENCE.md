@@ -128,8 +128,12 @@ Only the sync run writes to the catalog in phase 1. Until phase 2 (hooks) lands:
 | Image re-analysed in the web UI | The catalog is not updated. |
 
 A sync handles only new, changed, failed or out-of-date images, so a rerun after uploads is quick and
-cheap: about 10 seconds and $0.001 per new image. Phase 2 adds writes after web Analyze, publish, move
-and delete.
+cheap: about 10 seconds and $0.001 per new image.
+
+Phase 2 (decided 2026-12-17, not built yet) changes this. Web Analyze and publish write the row.
+Keep, publish-archive and move update the folder. Remove and delete delete the row. A web upload starts
+a background sync about a minute after the last file arrives, so new uploads get rows without a CLI
+run (PUB-131 AC21).
 
 ## Store API (`ImageCatalogStore`)
 
