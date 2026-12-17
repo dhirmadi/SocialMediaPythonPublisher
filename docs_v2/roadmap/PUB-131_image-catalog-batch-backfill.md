@@ -6,7 +6,7 @@
 | **Category** | AI |
 | **Priority** | P2 |
 | **Effort** | L |
-| **Status** | In Progress (phase 1 implemented) |
+| **Status** | In Progress (phase 1 live, backfill done; phase 2 open; phase 3 parked) |
 | **Dependencies** | Production vision model is gpt-6-luna (orchestrator AI_05); PUB-129 for local defaults |
 
 ## User Story
@@ -520,3 +520,4 @@ while writing; the owner can overturn any call.
 
 - 2026-12-16: owner approved; hardened for Claude Code handoff (AC14 reworked, delivery phases added, code facts folded in).
 - 2026-12-16: phase 1 implemented. AC5a/AC5b were adapted to PUB-132, which fixed #388 first (see the note under AC5b).
+- 2026-12-17: phase 1 released (prod v72). Sync backfill catalogued all 2,424 images, all `ok`, est $2.10. Owner's tie_type check: 74% (bar 70%). Phase 3 (batch) parked by the owner. Consumer reference: `02_Specifications/IMAGE_CATALOG_REFERENCE.md`.
