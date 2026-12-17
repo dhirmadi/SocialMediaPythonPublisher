@@ -18,6 +18,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 
+from publisher_v2.config.library_folders import resolve_folder
 from publisher_v2.config.runtime_settings import RuntimeSettings
 from publisher_v2.config.schema import StoragePathConfig
 from publisher_v2.services.storage_protocol import ObjectStorageProtocol
@@ -33,28 +34,17 @@ logger = logging.getLogger("publisher_v2.web.library")
 router = APIRouter(prefix="/api/library", tags=["library"])
 
 
-def _resolved_folder_under_image_root(image_folder: str, configured: str) -> str:
-    """Resolve a storage path that may be a short segment (``archive``) or full key prefix."""
-    root = image_folder.strip("/")
-    cfg = configured.strip("/")
-    if not cfg:
-        return root
-    if cfg.startswith(root + "/") or cfg == root:
-        return cfg
-    return f"{root}/{cfg}"
-
-
 def _library_list_prefix(paths: StoragePathConfig, logical: str) -> str:
     """S3 list prefix with trailing slash. ``logical`` is '', 'archive', 'keep', or 'remove'."""
     root = paths.image_folder.strip("/")
     if not logical:
         return f"{root}/"
     if logical == "archive":
-        block = _resolved_folder_under_image_root(paths.image_folder, paths.archive_folder)
+        block = resolve_folder(paths, "archive")
     elif logical == "keep":
-        block = _resolved_folder_under_image_root(paths.image_folder, paths.folder_keep or "keep")
+        block = resolve_folder(paths, "keep")
     elif logical == "remove":
-        block = _resolved_folder_under_image_root(paths.image_folder, paths.folder_remove or "reject")
+        block = resolve_folder(paths, "remove")
     else:
         return f"{root}/"
     return f"{block.strip('/')}/"
@@ -506,18 +496,13 @@ async def _delete_from_storage(service: WebImageService, filename: str) -> dict[
 def resolve_library_folder(paths: StoragePathConfig, logical: str) -> str:
     """Resolve a logical folder name (VALID_TARGET_FOLDERS) to a storage key prefix.
 
-    INI-era configs may use short segments; the orchestrator uses full key
-    prefixes — ``_resolved_folder_under_image_root`` normalizes both.
+    The rule lives in ``config.library_folders`` (shared with the catalog, PUB-131), so INI-era
+    short segments and the orchestrator's full prefixes resolve the same way everywhere.
     """
-    if logical == "root":
-        return paths.image_folder
-    if logical == "archive":
-        return _resolved_folder_under_image_root(paths.image_folder, paths.archive_folder)
-    if logical == "keep":
-        return _resolved_folder_under_image_root(paths.image_folder, paths.folder_keep or "keep")
-    if logical == "remove":
-        return _resolved_folder_under_image_root(paths.image_folder, paths.folder_remove or "reject")
-    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid folder: {logical}")
+    try:
+        return resolve_folder(paths, logical)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 async def _move_in_storage(

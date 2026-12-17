@@ -35,6 +35,7 @@ import openai
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from publisher_v2.config.library_folders import catalog_folders
 from publisher_v2.config.openai_resolver import resolve_openai_config
 from publisher_v2.config.runtime_settings import load_runtime_settings
 from publisher_v2.config.schema import ApplicationConfig
@@ -205,27 +206,6 @@ def _plan_reason(row: ImageCatalog | None, item: _Listed, model: str) -> str | N
     if row.size != item.size or row.etag != item.etag:
         return "changed"
     return _stale_reason(row, model)
-
-
-def _under_root(root: str, configured: str) -> str:
-    """A configured folder as a key prefix: a short segment goes under the root, a full prefix stays."""
-    cfg = configured.strip("/")
-    if not cfg:
-        return root
-    if not root or cfg == root or cfg.startswith(root + "/"):
-        return cfg
-    return f"{root}/{cfg}"
-
-
-def _catalog_folders(config: ApplicationConfig) -> dict[str, str]:
-    """The root, keep and archive key prefixes (tenant-configured names); never the remove folder (AC2)."""
-    paths = config.storage_paths
-    root = paths.image_folder.strip("/")
-    return {
-        "root": root,
-        "keep": _under_root(root, paths.folder_keep or "keep"),
-        "archive": _under_root(root, paths.archive_folder),
-    }
 
 
 async def _list_images(storage: ManagedStorage, folders: list[str]) -> list[_Listed]:
@@ -636,7 +616,7 @@ async def _run_locked(
     folder: str | None,
 ) -> CatalogRun:
     model = tally.model
-    folders = _catalog_folders(config)
+    folders = catalog_folders(config.storage_paths)
     try:
         # B1: reconciliation always sees root, keep and archive; --folder only narrows the analysis.
         listed = await _list_images(storage, list(dict.fromkeys(folders.values())))
