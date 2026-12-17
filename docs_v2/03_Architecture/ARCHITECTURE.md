@@ -29,6 +29,7 @@ External Services (Dropbox, OpenAI, Telegram, SMTP)
 - **ImageStorage (Protocol) + DropboxStorage / ManagedStorage**: List, download, temporary link, archive (S3-compatible via PUB-024)
 - **AIService**: Composes VisionAnalyzer + CaptionGenerator and applies style templates
 - **Publishers**: TelegramPublisher, EmailPublisher
+- **Image catalog** (PUB-131): `pv2_image_catalog`, one vision analysis, closed labels and image features per image, filled by `tools/catalog.py`; read through `ImageCatalogStore`. See [Image Catalog Reference](../02_Specifications/IMAGE_CATALOG_REFERENCE.md).
 
 ### Configuration (Three-Layer Model)
 - **Config Loader** (Pydantic): Loads and validates all three config layers
@@ -258,3 +259,4 @@ Migration CLI (PUB-031, standalone tool):
 - [Configuration Documentation](../05_Configuration/CONFIGURATION.md)
 - [Feature 012: Central Config & i18n](../08_Epics/004_deployment_ops_modernization/012_central_config_i18n_text/012_feature.md)
 - [System Design](./SYSTEM_DESIGN.md)
+- [Image Catalog Reference](../02_Specifications/IMAGE_CATALOG_REFERENCE.md)

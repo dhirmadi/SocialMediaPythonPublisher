@@ -1,6 +1,7 @@
 # PUB-131 — Image Catalog With a Batch Backfill: Implementation Summary (Phase 1)
 
-**Status:** Phase 1 implementation complete. Phase 2 (hooks) and phase 3 (batch) not started.
+**Status:** Phase 1 shipped and the production backfill is done (2026-12-17). Phase 2 (hooks) is not
+started. Phase 3 (batch) is parked: the owner decided it is not needed once the backfill completed.
 **Date:** 2026-12-16
 
 Phase 1 = catalog core in sync mode: AC1–AC4, AC5a, AC5b, AC6, AC9, AC11, AC14, AC15, AC16 (007),
@@ -147,12 +148,36 @@ Deviations from the spec text, with reasons:
   `tools/` loads dotenv. The copy already differs: root is slash-stripped in the catalog but not in the
   router. It must move into a shared module before the phase-2 hooks land (N4).
 
+## Production backfill (2026-12-16/17)
+
+Released to production as v72 (`d681e49`); migration 007 ran on Hetzner prod.
+
+- 50-image trial: all `ok`, est $0.043.
+- Full sync (`run.4723`, 18:15–00:23 CET): 2,331 selected, all `ok`, 0 refused/empty/failed, 0
+  duplicates, moved or removed. 9.41M prompt + 2.25M completion tokens, est $2.06. Together with the
+  trial and a first run cut off by Eco idling, all 2,424 images are catalogued.
+- Labels replaced by `other` (substitutions): 4–6 per field, none for `tie_type` and `intensity`.
+- About 9.5 s per image in sync mode, about 8 s of it the vision call.
+- Heroku Eco idles after 30 minutes without web traffic and kills one-off dynos (the first run died
+  with exit 143 after 43 images). Ping `/health/live` every 10 minutes during long runs.
+
+**Owner check of `tie_type` (50 images):** 37 right, 13 wrong, 74% (bar 70%). 10 of the 13 should have
+been `other`: the model names a tie (mostly `karada`/`chest_harness`) where there is none, clustered in
+one shoot (160328_FL_65xx–66xx). One row marked right with a correction to `other` gives 72% if counted
+wrong. `tie_type` is fit for soft ranking, not hard filtering.
+
+**Batch parked.** Batch mode only made the first backfill cheaper. Sync finished it for about $2, and
+later syncs only analyse new, changed or failed images. Phase 3 stays in the spec but will not be built
+unless a full re-catalogue (a new model or schema version) makes it worth it.
+
+Consumer reference: `docs_v2/02_Specifications/IMAGE_CATALOG_REFERENCE.md`.
+
 ## Left for phases 2 and 3
 
 - Phase 2 (AC12, AC13):
   - catalog upsert after web Analyze and after a publish that runs vision; move/delete/overwrite hooks
   - first, share the folder-resolution helper with `resolve_library_folder` (N4)
-  - architecture, specification and roadmap index docs
+  - architecture and roadmap index docs (consumer reference written 2026-12-17)
   - the open owner question about how the daily publish is triggered (cron in env mode vs web)
-- Phase 3 (AC5c, AC7, AC8, AC10, AC16/008): batch mode with `submit`/`status`/`collect`,
+- Phase 3, parked (AC5c, AC7, AC8, AC10, AC16/008): batch mode with `submit`/`status`/`collect`,
   `pv2_catalog_batch`, the `batch_id`/`custom_id` columns, file cleanup and the batch fake.
