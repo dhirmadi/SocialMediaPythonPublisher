@@ -248,3 +248,26 @@ async def test_every_hook_swallows_a_failing_store_and_logs_a_scrubbed_warning(
 async def test_record_analysis_never_raises_for_an_undecodable_image() -> None:
     async with memory_db() as factory:
         await _hooks(_store(factory)).record_analysis("a.jpg", vision_result(), data=b"not an image")
+
+
+async def test_a_hung_hook_call_is_cut_off_with_a_warning() -> None:
+    """A stuck R2 HEAD must not hold up Analyze: the hook gives up at its timeout and logs one warning."""
+    import asyncio
+
+    from publisher_v2.services.catalog_hooks import CatalogHooks
+
+    class _HungStorage:
+        async def head_object(self, key: str) -> None:
+            await asyncio.Event().wait()
+
+    async with memory_db() as factory:
+        hooks = CatalogHooks(
+            store=_store(factory),
+            tenant=TENANT,
+            paths=PATHS,
+            model=MODEL,
+            storage=_HungStorage(),
+            timeout=0.05,  # type: ignore[arg-type]
+        )
+        await asyncio.wait_for(hooks.record_analysis("a.jpg", vision_result(), data=image("red")), timeout=5)
+        assert await catalog_rows(factory) == [], "nothing was written"

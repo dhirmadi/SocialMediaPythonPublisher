@@ -210,6 +210,7 @@ class WebImageService:
 
     # Class default so services built without __init__ (test doubles) read "no catalog".
     catalog_hooks: CatalogHooks | None = None
+    image_catalog_store: ImageCatalogStore | None = None
 
     # PUB-100: class default so a service built without __init__ (tests, partial wiring)
     # treats drafts as a no-op, like having no database.
@@ -300,6 +301,8 @@ class WebImageService:
         self._tenant = runtime.tenant if runtime is not None else "default"
 
         # PUB-131 phase 2: catalog hooks need a database and managed (R2) storage.
+        # The store is kept for PUB-133, which reads and marks rows through it; hooks wrap their own.
+        self.image_catalog_store: ImageCatalogStore | None = ImageCatalogStore(sf) if sf is not None else None
         self.catalog_hooks: CatalogHooks | None = None
         if sf is not None and isinstance(storage, ManagedStorage):
             self.catalog_hooks = CatalogHooks(
@@ -325,6 +328,7 @@ class WebImageService:
                 settings=self._settings,
                 caption_draft_store=self._caption_draft_store,
                 catalog_hooks=self.catalog_hooks,
+                image_catalog_store=self.image_catalog_store,
             )
         else:
             self.orchestrator = None
@@ -561,6 +565,7 @@ class WebImageService:
             settings=self._settings,
             caption_draft_store=self._caption_draft_store,
             catalog_hooks=self.catalog_hooks,
+            image_catalog_store=self.image_catalog_store,
         )
         return self.orchestrator
 

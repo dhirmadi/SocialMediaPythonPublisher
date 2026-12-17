@@ -251,6 +251,15 @@ coverage).
 - The workflow archive step passes the raw `archive_folder` to storage, while the hook resolves it under
   the image root. With the orchestrator's full prefixes they agree; with an INI-era short segment the row
   can sit under another folder until the next sync reconciles it (AC18).
+- Each hook call is bounded by `HOOK_TIMEOUT_SECONDS` (10 s, `CatalogHooks(timeout=...)`): a hung R2 HEAD or
+  database call logs the usual warning and the action goes on. This closes the code-reviewer's Analyze
+  latency nit.
+- PUB-133 coordination: `WorkflowOrchestrator(image_catalog_store=...)` is built from the session factory
+  in `app.py` (CLI), `web/service.py` and the lazy orchestrator, and `WebImageService.image_catalog_store`
+  keeps a reference. Phase 2 does not write through it. `execute` has a commented seam between a
+  successful publish and the archive step for PUB-133's `mark_published`. The archive hook moves the row
+  in place (`store.move`), which a test pins by row id. No migration added (PUB-133 owns 008). The shared
+  folder helper strips leading and trailing slashes on both sides (AC22 normalisation).
 - Hooks cost one R2 HEAD (size and ETag) per recorded analysis, so the next `plan` does not select the
   image as changed.
 - Upload with overwrite clears the row's size and ETag instead of deleting the row.

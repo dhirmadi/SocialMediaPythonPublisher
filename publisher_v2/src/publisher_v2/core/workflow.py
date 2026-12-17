@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from publisher_v2.db.caption_draft_store import CaptionDraftStore
     from publisher_v2.db.caption_store import CaptionStore
+    from publisher_v2.db.image_catalog_store import ImageCatalogStore
     from publisher_v2.db.publish_store import PublishStore
     from publisher_v2.services.catalog_hooks import CatalogHooks
 
@@ -88,6 +89,7 @@ class WorkflowOrchestrator:
         settings: RuntimeSettings | None = None,
         caption_draft_store: CaptionDraftStore | None = None,
         catalog_hooks: CatalogHooks | None = None,
+        image_catalog_store: ImageCatalogStore | None = None,
     ):
         """Wire the collaborators one run needs.
 
@@ -106,6 +108,8 @@ class WorkflowOrchestrator:
             settings: Runtime tunables, read once here rather than per step (#143).
             caption_draft_store: Optional caption draft store (PUB-100); None makes every
                 draft call a no-op.
+            image_catalog_store: Optional image-catalog store (PUB-131); the publish path keeps it for
+                PUB-133's flow-aware pick and does not write through it in phase 2.
             catalog_hooks: Optional image-catalog hooks (PUB-131 phase 2); None leaves the
                 catalog alone and keeps ``analyze`` as the vision entry point.
         """
@@ -120,6 +124,7 @@ class WorkflowOrchestrator:
         self._publish_store = publish_store
         self._caption_draft_store = caption_draft_store
         self._catalog_hooks = catalog_hooks
+        self._image_catalog_store = image_catalog_store
         # #139: platform -> the leased_at this run stamped, used to fence marks.
         self._lease_tokens: dict[str, datetime] = {}
         # #143: tunables are read once, when the orchestrator is built.
@@ -1081,6 +1086,10 @@ class WorkflowOrchestrator:
                 if selected_content_hash:
                     with contextlib.suppress(OSError):
                         save_posted_content_hash(selected_content_hash)
+
+            # PUB-131/PUB-133 seam: a publish has succeeded and the image has not moved yet. PUB-133 records
+            # the publish on the catalog row here (via self._image_catalog_store), so the archive hook below
+            # must keep updating that row in place (store.move) for the column to survive.
 
             # 7. Archive if any success and not debug
             archived = False

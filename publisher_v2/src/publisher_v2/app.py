@@ -106,9 +106,11 @@ async def main_async() -> int:
     caption_store = None
     publish_store = None
     caption_draft_store = None
+    image_catalog_store = None
     from publisher_v2.db import init_db, is_db_available
     from publisher_v2.db.caption_draft_store import CaptionDraftStore
     from publisher_v2.db.caption_store import CaptionStore
+    from publisher_v2.db.image_catalog_store import ImageCatalogStore
     from publisher_v2.db.publish_store import PublishStore
 
     if is_db_available():
@@ -117,6 +119,7 @@ async def main_async() -> int:
             caption_store = CaptionStore(sf, settings=settings)
             publish_store = PublishStore(sf, lease_ttl_seconds=settings.publish_lease_ttl_seconds)
             caption_draft_store = CaptionDraftStore(sf, settings=settings)
+            image_catalog_store = ImageCatalogStore(sf)
             log_json(logger, logging.INFO, "caption_history_db_enabled")
 
     orchestrator = WorkflowOrchestrator(
@@ -127,6 +130,7 @@ async def main_async() -> int:
         caption_store=caption_store,
         publish_store=publish_store,
         caption_draft_store=caption_draft_store,
+        image_catalog_store=image_catalog_store,
         settings=settings,
     )
 
