@@ -126,7 +126,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-105 | AI | [Write Several Caption Drafts and Keep One That Breaks No Rule](archive/PUB-105_best-of-n-captions.md) | P1 | M | PUB-103 (Done), PUB-104 (Done) | Done |
 | **Image Catalog** ||||||
 | PUB-131 | AI | [Image Catalog With a Batch Backfill](PUB-131_image-catalog-batch-backfill.md) | P1 | L | PUB-132 (Done) | Phase 1 shipped (v72, 2,424 rows); phase 2 (hooks, sync after upload) implemented; phase 3 (batch) parked |
-| PUB-133 | Workflow | [Flow-Aware Image Pick](PUB-133_flow-aware-image-pick.md) | P2 | M | PUB-131 phase 1 (Done) | Implemented, awaiting release (migration 008, then `backfill-history`) |
+| PUB-133 | Workflow | [Flow-Aware Image Pick](archive/PUB-133_flow-aware-image-pick.md) | P2 | M | PUB-131 phase 1 (Done) | Done |
 | **New Platforms** ||||||
 | PUB-027 | Publishing | [Bluesky Publisher](PUB-027_bluesky-publisher.md) | P1 | S | PUB-059 | Not Started |
 | PUB-030 | Publishing | [Mastodon / Fediverse Publisher](PUB-030_mastodon-fediverse-publisher.md) | P1 | S | PUB-059 | Not Started |
