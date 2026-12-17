@@ -140,6 +140,8 @@ Runtime tunables below the web/auth bootstrap layer are parsed centrally in `pub
 | `PUBLISH_CLAIM_TIMEOUT_SECONDS` | Budget for the publish-store claim (the `posted_platforms` + `acquire_lease` pair) at the start of a publishing run (PUB-047). **If the claim fails or exceeds this budget while `DATABASE_URL` is set, the run aborts and publishes nothing** — it no longer falls open and publishes without a lease. The CLI exits 1 and the run logs `publish_store_unavailable`; `POST /api/publish` returns 200 with `any_success=false` and an empty `results`, not a 500. No effect when no publish store is configured | 10.0 |
 | `DB_CONNECT_TIMEOUT_SECONDS` | asyncpg connection timeout passed as `connect_args["timeout"]` (PUB-047). Bounds how long a new Postgres connection may take to establish | 10.0 |
 | `DB_COMMAND_TIMEOUT_SECONDS` | asyncpg per-statement timeout passed as `connect_args["command_timeout"]` (PUB-047). Bounds every DB call, including `CaptionStore` calls that are not covered by `PUBLISH_CLAIM_TIMEOUT_SECONDS` | 30.0 |
+| `CATALOG_SYNC_ON_UPLOAD` | Web only (PUB-131 phase 2): after a successful library upload, start a background catalog sync once uploads stop. `false` turns it off. Needs `DATABASE_URL`, managed storage and an OpenAI key; without them nothing runs and an INFO line `catalog_sync_skipped` gives the reason | true |
+| `CATALOG_SYNC_DEBOUNCE_SECONDS` | Quiet period after the last successful upload before the catalog sync starts, so a queue of N files gives one run (PUB-131). Below 0 is treated as 0 | 60 |
 | `WEB_IMAGE_CACHE_TTL_SECONDS` | Override web image-listing cache TTL | (from static config) |
 | `WEB_THUMBNAIL_CACHE_TTL_SECONDS` | Managed-storage thumbnail cache TTL. A hit inside the TTL costs zero storage ops; past it the object's ETag is re-checked (#140). The cache is **per process** and is invalidated by writes made through that same process — run a single web worker, or lower the TTL, if you scale out | 900 |
 | `WEB_THUMBNAIL_MAX_CONCURRENCY` | Process-wide cap on managed-storage thumbnail renders (download + Pillow) in flight at once, shared by all tenants. Cache hits are not counted. Each render logs `queue_wait_ms`/`render_ms` (`thumbnail_render`): raise the cap if waits approach the 30 s router timeout, lower it if memory nears the dyno quota (#345). Default raised from 3 to 6 in PUB-092, matching production (v45) | 6 |
@@ -235,6 +237,15 @@ uv run python -m publisher_v2.tools.catalog --mode sync --host <tenant host>    
   `plan` and `--dry-run` never fetch the OpenAI key.
 - **Cost.** The estimate uses dated per-model prices in `tools/catalog.py` (`PRICES_AS_OF`). For
   gpt-6-luna the whole library costs about $2 one image at a time.
+- **Sync after uploads (phase 2).** A successful web upload requests a sync of the web app's tenant. It
+  starts once no upload has succeeded for `CATALOG_SYNC_DEBOUNCE_SECONDS`, runs in the web process
+  (reconciliation plus new, changed and failed images) and never delays the upload response. If the
+  tenant lock is held, one follow-up run waits for it (it retries every 30 seconds for up to an hour, then gives up with a warning; the next upload starts again). The run is a full sync with no cap: if hundreds of images are waiting (a backlog, a new model or schema version), the upload that triggers it starts paid vision calls for all of them, so clear a large backlog with the CLI first. A failed run logs a warning (class, status and code
+  only) and the next upload or a CLI sync resumes it. It needs at most 2 database connections.
+  **Eco caveat:** a web dyno idles after 30 minutes without web traffic, and a sync still running then can
+  be killed. Rows commit per image, so the next trigger resumes it, but after a very large upload (a few
+  hundred images) run the CLI sync instead, pinging `/health/live` every 10 minutes as in the production
+  backfill notes in `roadmap/PUB-131_summary.md`.
 - **Tie check before the full run.** Run `--mode sync --host <tenant host> --limit 50`, then check about
   20 `tie_type` labels by hand. If fewer than about 70% are right, `tie_type` stays stored but is
   documented as unreliable, and the later planner must not rely on it.

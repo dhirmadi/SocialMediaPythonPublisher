@@ -23,7 +23,9 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from publisher_v2.db.caption_draft_store import CaptionDraftStore
     from publisher_v2.db.caption_store import CaptionStore
+    from publisher_v2.db.image_catalog_store import ImageCatalogStore
     from publisher_v2.db.publish_store import PublishStore
+    from publisher_v2.services.catalog_hooks import CatalogHooks
 
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings
 from publisher_v2.config.schema import ApplicationConfig
@@ -86,6 +88,8 @@ class WorkflowOrchestrator:
         publish_store: PublishStore | None = None,
         settings: RuntimeSettings | None = None,
         caption_draft_store: CaptionDraftStore | None = None,
+        catalog_hooks: CatalogHooks | None = None,
+        image_catalog_store: ImageCatalogStore | None = None,
     ):
         """Wire the collaborators one run needs.
 
@@ -104,6 +108,10 @@ class WorkflowOrchestrator:
             settings: Runtime tunables, read once here rather than per step (#143).
             caption_draft_store: Optional caption draft store (PUB-100); None makes every
                 draft call a no-op.
+            image_catalog_store: Optional image-catalog store (PUB-131); the publish path keeps it for
+                PUB-133's flow-aware pick and does not write through it in phase 2.
+            catalog_hooks: Optional image-catalog hooks (PUB-131 phase 2); None leaves the
+                catalog alone and keeps ``analyze`` as the vision entry point.
         """
         self.config = config
         self.storage = storage
@@ -115,6 +123,8 @@ class WorkflowOrchestrator:
         self._caption_store = caption_store
         self._publish_store = publish_store
         self._caption_draft_store = caption_draft_store
+        self._catalog_hooks = catalog_hooks
+        self._image_catalog_store = image_catalog_store
         # #139: platform -> the leased_at this run stamped, used to fence marks.
         self._lease_tokens: dict[str, datetime] = {}
         # #143: tunables are read once, when the orchestrator is built.
@@ -535,11 +545,32 @@ class WorkflowOrchestrator:
                 analysis_start = now_monotonic()
                 # #84: one shared deadline covers vision AND caption generation.
                 ai_stage_deadline = now_monotonic() + self._settings.ai_stage_timeout_seconds
+                # PUB-131 AC12: a real run with catalog hooks asks for the labels too; preview,
+                # debug and dry-publish keep calling ``analyze`` exactly as before.
+                detailed = (
+                    getattr(self.ai_service.analyzer, "analyze_detailed", None)
+                    if self._catalog_hooks is not None
+                    and not preview_mode
+                    and not dry_publish
+                    and not self.config.content.debug
+                    else None
+                )
                 try:
-                    analysis, vision_usage = await asyncio.wait_for(
-                        self.ai_service.analyzer.analyze(analysis_source),
-                        timeout=max(0.05, ai_stage_deadline - now_monotonic()),
-                    )
+                    if detailed is not None:
+                        vision = await asyncio.wait_for(
+                            detailed(analysis_source),
+                            timeout=max(0.05, ai_stage_deadline - now_monotonic()),
+                        )
+                        analysis, vision_usage = vision.analysis, vision.usage
+                        if self._catalog_hooks is not None:
+                            await self._catalog_hooks.record_analysis(
+                                selected_image, vision, data=sel.content if vision_uses_bytes else None
+                            )
+                    else:
+                        analysis, vision_usage = await asyncio.wait_for(
+                            self.ai_service.analyzer.analyze(analysis_source),
+                            timeout=max(0.05, ai_stage_deadline - now_monotonic()),
+                        )
                 except TimeoutError as exc:
                     raise AIServiceError("ai stage timeout") from exc
                 except AIServiceError as exc:
@@ -1056,6 +1087,10 @@ class WorkflowOrchestrator:
                     with contextlib.suppress(OSError):
                         save_posted_content_hash(selected_content_hash)
 
+            # PUB-131/PUB-133 seam: a publish has succeeded and the image has not moved yet. PUB-133 records
+            # the publish on the catalog row here (via self._image_catalog_store), so the archive hook below
+            # must keep updating that row in place (store.move) for the column to survive.
+
             # 7. Archive if any success and not debug
             archived = False
             if (
@@ -1073,6 +1108,8 @@ class WorkflowOrchestrator:
                         self.config.storage_paths.archive_folder,
                     )
                     archived = True
+                    if self._catalog_hooks is not None:
+                        await self._catalog_hooks.moved(selected_image, source="root", target="archive")
                 except Exception:
                     # Idempotent archive: a previous run may have already moved
                     # the file (state-saved-then-crash before archive completed
@@ -1501,6 +1538,8 @@ class WorkflowOrchestrator:
             preview_mode=preview_mode,
             dry_run=dry_run,
         )
+        if self._catalog_hooks is not None and not preview_mode and not dry_run:
+            await self._catalog_hooks.moved(filename, source="root", target="keep")
 
     async def remove_image(
         self,
@@ -1519,6 +1558,8 @@ class WorkflowOrchestrator:
             preview_mode=preview_mode,
             dry_run=dry_run,
         )
+        if self._catalog_hooks is not None and not preview_mode and not dry_run:
+            await self._catalog_hooks.removed(filename)
         if self._caption_draft_store is not None and not preview_mode and not dry_run:
             await self._caption_draft_store.close_image(self._tenant, filename, "removed")
 
@@ -1545,5 +1586,7 @@ class WorkflowOrchestrator:
             self.config.storage_paths.image_folder,
             filename,
         )
+        if self._catalog_hooks is not None:
+            await self._catalog_hooks.removed(filename)
         if self._caption_draft_store is not None:
             await self._caption_draft_store.close_image(self._tenant, filename, "deleted")

@@ -19,9 +19,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import re
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -1390,3 +1391,60 @@ async def test_duplicate_copies_from_current_ok_source(
     assert copy.location == "dojo"
     assert {k: getattr(copy, k) for k in current_versions()} == current_versions()
     assert run.summary["duplicates"] == 1
+
+
+# --- phase 2: the web sync shares run_catalog (AC21) ---------------------------------------------
+
+
+async def test_run_catalog_reports_lock_held_and_quiet_run_prints_no_summary(
+    db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``lock_held`` tells the web scheduler to retry; ``report=False`` keeps the web process's stdout clean."""
+    from publisher_v2.tools import catalog
+
+    s3 = _five_images()
+    _fake(monkeypatch)
+
+    quiet = await _run_quiet(s3, db)
+    assert quiet.exit_code == 0 and quiet.lock_held is False
+    assert capsys.readouterr().out == "", "report=False prints no summary line"
+
+    @asynccontextmanager
+    async def _held(session_factory: Any, tenant: str) -> AsyncIterator[bool]:
+        yield False
+
+    monkeypatch.setattr(catalog, "tenant_lock", _held)
+    held = await _run_quiet(s3, db)
+    assert held.exit_code == 1 and held.lock_held is True
+
+
+async def _run_quiet(s3: CatalogS3, factory: async_sessionmaker[AsyncSession]) -> Any:
+    from publisher_v2.services.ai import VisionAnalyzerOpenAI
+    from publisher_v2.tools.catalog import run_catalog
+
+    cfg = catalog_app_config()
+    return await run_catalog(
+        command="sync",
+        storage=managed_storage(s3),
+        config=cfg,
+        tenant=TENANT,
+        session_factory=factory,
+        analyzer=VisionAnalyzerOpenAI(cfg.openai),
+        report=False,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_stale_console_handlers() -> Iterator[None]:
+    """Other tests (lifespan, ``setup_logging``) leave a console handler bound to a closed capture stream.
+
+    A log line through it prints "Logging error" on the stderr these tests assert on, so the result would
+    depend on test order. Drop plain console handlers for the test and put them back afterwards.
+    """
+    root = logging.getLogger()
+    saved = list(root.handlers)
+    root.handlers[:] = [h for h in saved if type(h) is not logging.StreamHandler]
+    try:
+        yield
+    finally:
+        root.handlers[:] = saved

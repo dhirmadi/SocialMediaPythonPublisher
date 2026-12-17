@@ -125,7 +125,15 @@ class ImageCatalogStore:
         return True
 
     async def move(
-        self, tenant: str, folder: str, filename: str, *, to_folder: str, to_filename: str, size: int | None, etag: str
+        self,
+        tenant: str,
+        folder: str,
+        filename: str,
+        *,
+        to_folder: str,
+        to_filename: str,
+        size: int | None,
+        etag: str | None,
     ) -> None:
         """Move the row at (tenant, folder, filename) to a new path, keeping its analysis."""
         async with self._session_factory() as session:
@@ -133,6 +141,15 @@ class ImageCatalogStore:
             if row is None:
                 return
             row.folder, row.filename, row.size, row.etag = to_folder, to_filename, size, etag
+            await session.commit()
+
+    async def mark_changed(self, tenant: str, folder: str, filename: str) -> None:
+        """Clear size and ETag of an existing row so the next ``plan`` sees the image as changed. Never creates a row."""
+        async with self._session_factory() as session:
+            row = await self._get(session, tenant, folder, filename)
+            if row is None:
+                return
+            row.size, row.etag = None, None
             await session.commit()
 
     async def delete(self, tenant: str, folder: str, filename: str) -> None:

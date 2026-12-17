@@ -112,3 +112,23 @@ async def test_store_write_errors_propagate() -> None:
             await store.copy_analysis(TENANT, "a" * 64, folder="Photos", filename="b.jpg", size=1, etag="x")
     finally:
         await engine.dispose()
+
+
+async def test_mark_changed_clears_size_and_etag_of_an_existing_row_only() -> None:
+    """Phase 2 (AC13): an overwritten upload clears size and ETag so ``plan`` sees the image as changed."""
+    from publisher_v2.db.image_catalog_store import ImageCatalogStore
+
+    async with memory_db() as factory:
+        store = ImageCatalogStore(factory)
+        await store.upsert(TENANT, "Photos", "a.jpg", **_values())
+        await store.upsert("tenant-b", "Photos", "a.jpg", **_values())
+
+        await store.mark_changed(TENANT, "Photos", "a.jpg")
+        await store.mark_changed(TENANT, "Photos", "missing.jpg")
+
+        row = await store.get(TENANT, "Photos", "a.jpg")
+        assert row is not None and (row.size, row.etag) == (None, None)
+        assert row.sha256 == "a" * 64 and row.analysis == ANALYSIS, "only the fingerprint is cleared"
+        other = await store.get("tenant-b", "Photos", "a.jpg")
+        assert other is not None and (other.size, other.etag) == (1234, "etag-one"), "other tenants are untouched"
+        assert await store.get(TENANT, "Photos", "missing.jpg") is None, "never creates a row"
