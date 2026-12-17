@@ -474,6 +474,10 @@ async def test_app_shutdown_cancels_a_pending_sync(
     managed_real_app()
     sched = CatalogSyncScheduler(debounce_seconds=60, sleep=clock.sleep, monotonic=clock.monotonic)
     runs = Runs()
+    # The lifespan's setup_logging replaces the root handlers with one bound to this test's captured
+    # stderr; left behind, it breaks later tests ("I/O operation on closed file"). Put them back.
+    root = logging.getLogger()
+    saved_handlers, saved_level = list(root.handlers), root.level
     try:
         async with app.router.lifespan_context(app):
             app.state.catalog_sync = sched
@@ -484,6 +488,8 @@ async def test_app_shutdown_cancels_a_pending_sync(
         await clock.advance(3600)
         assert runs.calls == 0
     finally:
+        root.handlers[:] = saved_handlers
+        root.setLevel(saved_level)
         await sched.aclose()
         with contextlib.suppress(AttributeError):
             del app.state.catalog_sync

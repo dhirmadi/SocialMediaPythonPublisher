@@ -19,9 +19,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import re
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -1431,3 +1432,19 @@ async def _run_quiet(s3: CatalogS3, factory: async_sessionmaker[AsyncSession]) -
         analyzer=VisionAnalyzerOpenAI(cfg.openai),
         report=False,
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_stale_console_handlers() -> Iterator[None]:
+    """Other tests (lifespan, ``setup_logging``) leave a console handler bound to a closed capture stream.
+
+    A log line through it prints "Logging error" on the stderr these tests assert on, so the result would
+    depend on test order. Drop plain console handlers for the test and put them back afterwards.
+    """
+    root = logging.getLogger()
+    saved = list(root.handlers)
+    root.handlers[:] = [h for h in saved if type(h) is not logging.StreamHandler]
+    try:
+        yield
+    finally:
+        root.handlers[:] = saved
