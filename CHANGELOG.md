@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - PUB-133: Flow-Aware Image Pick
+- **Pick:** the daily image follows a flow: a few days in one location, intensity changing gradually. The pure ranker `services/flow_pick.py` orders candidates by location run, five tiers (target location, other location, `other`/null, near-duplicate, uncatalogued) and a soft score. Nothing is stored; the flow follows from the publish history
+- **History:** migration 008 adds `pv2_image_catalog.last_published_at`, keyed by SHA-256. It is written after a publish where any platform succeeded (not preview, debug or dry-publish), before the archive; a failed write logs `flow_pick_history_write_failed` and never fails the publish
+- **Where it applies:** web publish mode (`/api/images/random`, only when `publish_enabled`) and the workflow's automatic pick on managed storage; `select_filename` is unchanged. Any missing prerequisite falls back to random order with a logged reason
+- **Backfill:** `python -m publisher_v2.tools.catalog backfill-history --host <host> [--dry-run]` fills history from `pv2_publish_record`; every writing catalog sync runs it as its last step
+- **Visibility:** one `flow_pick` INFO line per automatic pick (no filename or URL); preview prints the pick reason
+- **Setting:** `FLOW_PICK_DISABLED=1` turns it off
+- Deployed as v74; backfill updated 58 records
+
 ### Added - PUB-105: Several Caption Drafts, One That Breaks No Rule
 - **Setting:** `service_limits.ai.caption_candidates` (default 1, range 1–5; the shipped YAML sets 3)
 - **Rule gate:** with more than one draft, a draft is rejected when a caption is empty, invites the viewer's fantasies, or the PUB-103 judge scores it 1; the draft least similar to recent captions is kept. The judge never ranks passing drafts, and a judge failure never loses a caption
