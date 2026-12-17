@@ -224,6 +224,20 @@ gated by `features.keep_enabled`/`remove_enabled`/`delete_enabled` respectively;
 `move_image_with_sidecars`/`delete_file_with_sidecar`. In preview/dry-run they print the
 intended action and touch no storage.
 
+**Image catalog** (`pv2_image_catalog`, migration 007, `publisher_v2.db.image_catalog_store.ImageCatalogStore`,
+PUB-131) holds one row per tenant and image path (`tenant`, `folder`, `filename`): `sha256`, `size`, `etag`,
+the full vision `analysis` JSON, the closed labels as columns (`location`, `restraint`, `tie_type`,
+`rope_material`, `pose_family`, `framing`, `colour_mode`, `light_key`, `intensity`, `face_visible`), the
+deterministic features (`width`, `height`, `orientation`, `dhash`, `captured_at`), `model_version`,
+`prompt_version`, `schema_version`, `status` (`ok` | `empty_reply` | `refused` | `failed`),
+`error_category`, `attempts`, `sidecar_written`. The labels are parsed outside `ImageAnalysis` and never
+reach a caption or judge prompt. Writers: `tools/catalog.py` (CLI and the sync after uploads); web Analyze
+on the AI path and `execute` when vision ran (not in preview, debug or dry-publish; a sidecar cache hit
+writes nothing); Keep, publish-archive and library move (folder), Remove and library delete (row
+deleted), upload with overwrite (size and ETag cleared, so `plan` selects it). Hook writes are best
+effort. A successful upload requests a sync after `CATALOG_SYNC_DEBOUNCE_SECONDS` of quiet.
+See [Image Catalog Reference](IMAGE_CATALOG_REFERENCE.md).
+
 **Caption drafts** (`pv2_caption_draft`, migration 006, `publisher_v2.db.caption_draft_store.CaptionDraftStore`,
 PUB-100) keep every caption the model writes, one row per platform, with what the operator did
 with it. Columns: `id`, `tenant`, `image_filename`, `image_sha256` (nullable; web Analyze has

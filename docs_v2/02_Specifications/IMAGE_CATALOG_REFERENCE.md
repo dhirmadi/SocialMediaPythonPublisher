@@ -18,7 +18,7 @@ prompt `vision-2026-12-16`, schema `labels-1`.
 | ORM model | `publisher_v2.db.models.ImageCatalog` |
 | Repository | `publisher_v2.db.image_catalog_store.ImageCatalogStore` |
 | Label vocabulary | `publisher_v2.services.catalog_labels` (`CLOSED_FIELDS`, `CatalogLabels`, versions) |
-| Written by | `python -m publisher_v2.tools.catalog --mode sync` only (phase 1). See [Freshness](#freshness). |
+| Written by | `python -m publisher_v2.tools.catalog --mode sync`, the sync that a web upload starts, and the phase-2 hooks in web Analyze, publish and the library actions. See [Freshness](#freshness). |
 
 The catalog needs `DATABASE_URL`. Without a database there is no catalog, and a consumer must fall back to
 its behaviour without one. See [Rules for consumers](#rules-for-consumers).
@@ -118,22 +118,25 @@ caption or judge prompt needs its own leakage check.
 
 ## Freshness
 
-Only the sync run writes to the catalog in phase 1. Until phase 2 (hooks) lands:
+Phase 2 is live: the catalog is updated at the moment of each action, and a sync after uploads covers
+the rest. Hook writes are best effort. If one fails, the action still succeeds, a warning is logged,
+and the next sync corrects the row.
 
-| Event | Effect on the catalog until the next sync |
+| Event | Effect on the catalog |
 |---|---|
-| New image uploaded | No row. |
-| Image published (root → archive) | The row still says the old folder. Look up by `sha256` to find it anyway. |
-| Image moved to keep or remove, or deleted | The row stays at its old path. Rows of deleted or removed images are deleted at the next sync. |
-| Image re-analysed in the web UI | The catalog is not updated. |
+| New image uploaded | A sync starts after `CATALOG_SYNC_DEBOUNCE_SECONDS` (default 60) without another successful upload, and adds the row. |
+| Upload with overwrite | The row's size and ETag are cleared, so the next `plan` or sync re-analyses the image. |
+| Image analysed in the web UI (fresh, not from the sidecar cache) | The row is created or updated with the labels. The SHA-256 and features are set when the bytes were read. A cache hit leaves the row as it is. |
+| Image published with vision (not preview, debug or dry-publish) | The row is created or updated before the archive step. |
+| Image published (root → archive), Keep, library move | The row's folder changes. |
+| Remove, library delete | The row is deleted. Moving a removed image back gives it a fresh row at the next sync. |
+| Change made directly in R2 | Not seen until the next sync, which reconciles by size, ETag and SHA-256. |
 
-A sync handles only new, changed, failed or out-of-date images, so a rerun after uploads is quick and
-cheap: about 10 seconds and $0.001 per new image.
-
-Phase 2 (decided 2026-12-17, not built yet) changes this. Web Analyze and publish write the row.
-Keep, publish-archive and move update the folder. Remove and delete delete the row. A web upload starts
-a background sync about a minute after the last file arrives, so new uploads get rows without a CLI
-run (PUB-131 AC21).
+A sync handles only new, changed, failed or out-of-date images, so it is quick and cheap: about 10
+seconds and $0.001 per new image. The upload-triggered sync runs in the web process under the tenant's
+lock; a CLI run at the same time makes it wait, with one follow-up queued. On the Eco dyno a very large
+upload can outlast the idle timeout: run the CLI sync with the keep-alive instead
+(`CONFIGURATION.md`, "Image catalog").
 
 ## Store API (`ImageCatalogStore`)
 
@@ -145,7 +148,7 @@ the caller decides how to degrade.
 | `get(tenant, folder, filename)` | One row by path, or None |
 | `find_by_sha(tenant, sha256)` | All rows for the same bytes, ordered by folder and filename |
 | `list_rows(tenant)` | Every row of a tenant, with the analysis JSON. About 2,400 rows today. |
-| `upsert`, `copy_analysis`, `move`, `delete` | Writes, for the catalog tool and (phase 2) its hooks |
+| `upsert`, `copy_analysis`, `move`, `delete`, `mark_changed` | Writes, for the catalog tool and the phase-2 hooks (`services/catalog_hooks.py`, which swallow errors) |
 
 There is no filtered query yet, such as "ok rows in root with `location = dojo`". A feature that needs
 one should add a method to `ImageCatalogStore` with its own tests. Don't put SQL in the pipeline.

@@ -102,3 +102,45 @@ quality_gates:
 
 merge_gates_owner:
   - AC14 live check - scripts/caption_sample.py --baseline <main commit> on >=5 images, report in docs_v2/09_Reviews/, owner judged
+
+# ---------------------------------------------------------------------------
+# Phase 2 - hooks and sync after upload (AC12, AC13, AC21). Phase 3 (batch, 008) is parked.
+# ---------------------------------------------------------------------------
+phase_2:
+  status: implemented 2026-12-17 (branch feat/pub-131-phase2)
+  summary: >
+    Catalog upserts after fresh web Analyze and publish-with-vision; folder moves and row deletes on
+    Keep, Remove, publish-archive and library move/delete; upload with overwrite clears size and ETag;
+    a debounced background sync in the web process after successful uploads. One shared folder rule
+    (config/library_folders.py) first. Hooks are best effort.
+  decisions_fixed_by_owner:
+    - daily publish runs in the web app (tenant = runtime.tenant): no CLI-publish special case
+    - Remove deletes the row
+    - CATALOG_SYNC_ON_UPLOAD (default true), CATALOG_SYNC_DEBOUNCE_SECONDS (default 60)
+    - labels stay out of ImageAnalysis and every caption or judge prompt; analyze() unchanged
+  acceptance_criteria:
+    AC12: fresh web Analyze and publish-with-vision upsert the row with labels; sidecar cache hit, preview, debug and dry-publish write nothing; a failed write never fails the action
+    AC13: Keep, publish-archive, library move update the folder; Remove and library delete delete the row; overwrite upload marks the row changed
+    AC21: successful upload requests a debounced sync; one run per burst; response never waits; lock held queues one follow-up; disabled or no DB or no key skips with an INFO line; failures only warn
+  tasks:
+    - {id: P2-T0, role: developer, title: "N4 - config/library_folders.py shared by library router and tools/catalog.py (slash-stripped rule)"}
+    - {id: P2-T1, role: test-engineer, title: "Red phase - handoff phase-2 tests plus hook, scheduler and wiring tests"}
+    - {id: P2-T2, role: developer, title: "services/catalog_hooks.py, ImageCatalogStore.mark_changed, workflow and web service hooks, library route hooks"}
+    - {id: P2-T3, role: developer, title: "services/catalog_sync.py scheduler, web/catalog_sync.py, settings, lifespan shutdown, CatalogRun.lock_held and run_catalog(report=False)"}
+    - {id: P2-T4, role: developer, title: "Nits - describe_error in sidecar.py and web/service.py; expected 412 logged at INFO"}
+    - {id: P2-T5, role: code-reviewer + security-auditor, title: "Review and security audit"}
+    - {id: P2-T6, role: developer, title: "Docs - ARCHITECTURE, SPECIFICATION, roadmap index, CONFIGURATION, IMAGE_CATALOG_REFERENCE, summary"}
+  extra_allowed_paths:
+    - publisher_v2/src/publisher_v2/core/workflow.py
+    - publisher_v2/src/publisher_v2/web/routers/library.py
+    - publisher_v2/src/publisher_v2/web/app.py
+    - publisher_v2/src/publisher_v2/config/runtime_settings.py
+    - publisher_v2/src/publisher_v2/config/library_folders.py          # new
+    - publisher_v2/src/publisher_v2/services/catalog_hooks.py          # new
+    - publisher_v2/src/publisher_v2/services/catalog_sync.py           # new
+    - publisher_v2/src/publisher_v2/web/catalog_sync.py                # new
+    - docs_v2/03_Architecture/ARCHITECTURE.md
+    - docs_v2/02_Specifications/SPECIFICATION.md
+    - docs_v2/02_Specifications/IMAGE_CATALOG_REFERENCE.md
+    - docs_v2/roadmap/README.md
+  dependencies: none added

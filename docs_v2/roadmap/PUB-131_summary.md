@@ -1,7 +1,9 @@
-# PUB-131 — Image Catalog With a Batch Backfill: Implementation Summary (Phase 1)
+# PUB-131 — Image Catalog With a Batch Backfill: Implementation Summary (Phases 1 and 2)
 
-**Status:** Phase 1 shipped and the production backfill is done (2026-12-17). Phase 2 (hooks) is not
-started. Phase 3 (batch) is parked: the owner decided it is not needed once the backfill completed.
+**Status:** Phase 1 shipped and the production backfill is done (2026-12-17). Phase 2 (hooks and sync
+after upload) is implemented on `feat/pub-131-phase2`, not yet pushed or merged (2026-12-17). Phase 3
+(batch) is parked: the owner decided it is not needed once the backfill completed. The phase-2 section
+is at the end of this file; the sections above describe phase 1.
 **Date:** 2026-12-16
 
 Phase 1 = catalog core in sync mode: AC1–AC4, AC5a, AC5b, AC6, AC9, AC11, AC14, AC15, AC16 (007),
@@ -172,12 +174,89 @@ unless a full re-catalogue (a new model or schema version) makes it worth it.
 
 Consumer reference: `docs_v2/02_Specifications/IMAGE_CATALOG_REFERENCE.md`.
 
-## Left for phases 2 and 3
+## Left for phase 3
 
-- Phase 2 (AC12, AC13):
-  - catalog upsert after web Analyze and after a publish that runs vision; move/delete/overwrite hooks
-  - first, share the folder-resolution helper with `resolve_library_folder` (N4)
-  - architecture and roadmap index docs (consumer reference written 2026-12-17)
-  - the open owner question about how the daily publish is triggered (cron in env mode vs web)
 - Phase 3, parked (AC5c, AC7, AC8, AC10, AC16/008): batch mode with `submit`/`status`/`collect`,
   `pv2_catalog_batch`, the `batch_id`/`custom_id` columns, file cleanup and the batch fake.
+
+# Phase 2 — hooks and sync after upload (2026-12-17)
+
+AC12, AC13, AC21. Owner decisions 6, 7, 11 (PR #394) applied as written.
+
+## Files Changed (phase 2)
+
+New (under `publisher_v2/src/publisher_v2/`):
+- `config/library_folders.py` — `under_root`, `resolve_folder`, `catalog_folders`: one slash-stripped
+  rule shared by `web/routers/library.py` and `tools/catalog.py` (N4). Outside `web/`, so the CLI does
+  not load dotenv.
+- `services/catalog_hooks.py` — `CatalogHooks`: `record_analysis`, `moved`, `removed`, `mark_changed`.
+  Every method swallows errors and logs a `catalog_hook_failed` warning with `describe_error` only.
+- `services/catalog_sync.py` — `CatalogSyncScheduler`: per-tenant debounce, single flight, one queued
+  follow-up, lock-held retry (30 s, up to 120 times), clean cancel; clock and sleep injectable.
+- `web/catalog_sync.py` — `request_catalog_sync` (called by the upload route; never raises, never waits)
+  and `run_service_catalog_sync` (skips with an INFO `catalog_sync_skipped` and a reason: `disabled`,
+  `no_database`, `no_openai_key`, `no_managed_storage`; else `run_catalog` for the web app's tenant).
+
+Modified:
+- `core/workflow.py` — `WorkflowOrchestrator(catalog_hooks=None)`. Uses `analyze_detailed` only when hooks
+  are set and the run is not preview, dry-publish or debug; otherwise `analyze()` exactly as before.
+  Hooks after archive (root → archive), Keep (→ keep), Remove and delete (row deleted).
+- `web/service.py` — `catalog_hooks` (built when a database and managed storage exist); Analyze records
+  after a fresh analysis, not on a sidecar cache hit; `str(exc)` log line replaced by `describe_error`.
+- `web/routers/library.py` — hooks after a successful move, delete and overwriting upload; the upload
+  route requests a sync after any stored upload.
+- `web/app.py` — shutdown closes the scheduler before the engine is disposed and resets it.
+- `config/runtime_settings.py` — `catalog_sync_on_upload`, `catalog_sync_debounce_seconds`.
+- `db/image_catalog_store.py` — `mark_changed` (size and ETag cleared; never creates a row); `move` takes
+  a nullable ETag.
+- `tools/catalog.py` — `CatalogRun.lock_held`; `run_catalog(report=False)` prints nothing (logs instead).
+- `services/sidecar.py` — `describe_error` in the old error line; an expected 412 on `if_absent` logs at INFO.
+- Docs: ARCHITECTURE, SPECIFICATION, CONFIGURATION (two env vars, Eco caveat, backlog warning),
+  IMAGE_CATALOG_REFERENCE (freshness now live), roadmap index (PUB-131 row), `PUB-131_plan.yaml`.
+
+Tests (new files, `create mode` confirmed in the commit): `tests/test_library_folders.py`,
+`tests/test_catalog_hooks.py`, `tests/test_catalog_move_hooks.py`, `tests/test_workflow_catalog_upsert.py`,
+`tests/web/test_web_analyze_catalog_upsert.py`, `tests/web/test_catalog_sync_on_upload.py`. Appended:
+`tests/catalog_fakes.py`, `tests/test_image_catalog_store.py`, `tests/tools/test_catalog.py`.
+
+## Acceptance Criteria (phase 2)
+
+- [x] AC12 — `test_fresh_analyze_upserts_catalog_row_with_labels`, `test_analyze_without_bytes_upserts_row_without_sha`, `test_catalog_write_failure_does_not_fail_analyze`, `test_publish_with_vision_upserts_catalog_row_best_effort`, `test_preview_debug_and_dry_publish_write_no_catalog_row`, plus `test_analyze_served_from_sidecar_cache_writes_no_row`
+- [x] AC13 — `test_keep_publish_archive_and_library_move_update_folder`, `test_remove_and_library_delete_delete_row`, `test_upload_overwrite_marks_row_changed`, `test_hook_write_failure_does_not_fail_the_action`
+- [x] AC21 — `test_successful_upload_requests_sync_and_failed_upload_does_not`, `test_burst_of_uploads_starts_one_sync_after_quiet_period`, `test_upload_response_does_not_wait_for_sync`, `test_lock_held_queues_exactly_one_follow_up_run`, `test_disabled_or_missing_db_or_key_skips_with_info_log`, `test_sync_failure_logs_warning_and_never_affects_uploads`
+
+## Quality Gates (phase 2)
+
+See the final report for the exact numbers of the last run (format, ruff, mypy, pytest random order,
+coverage).
+
+## Subagent Verdicts (phase 2)
+
+- `test-engineer`: red phase for AC12, AC13, AC21 plus hook, scheduler and wiring tests; one test line
+  (`vars()` on a slots dataclass) was wrong and was removed by the lead.
+- `code-reviewer`: PASS WITH NITS, no blocker. Fixed: lock-held retries raised from 10 to 120 (AC21 says
+  the follow-up starts when the lock is free); the scheduler drops a tenant's state when its task ends
+  (so it does not hold an evicted service); the scheduler is reset at shutdown; the give-up test asserts
+  an exact count. Left: Analyze waits on the hook's HEAD and hashing before it answers (best effort, no
+  timeout); the 412 downgrade matches on the `describe_error` string.
+- `security-auditor`: PASS WITH NITS, no secret, route, tenant or injection finding. Left as decided by
+  the owner (decision 11, "a full sync"): the upload-triggered sync has no cap, so a large backlog is
+  paid for by the next upload; documented in CONFIGURATION.md.
+
+## Notes — decisions and deviations (phase 2)
+
+- Root is now slash-stripped in the router too (`resolve_library_folder("root")` used to return
+  `image_folder` as configured). Every caller already stripped slashes when it built a key; all library
+  tests pass unchanged.
+- The workflow archive step passes the raw `archive_folder` to storage, while the hook resolves it under
+  the image root. With the orchestrator's full prefixes they agree; with an INI-era short segment the row
+  can sit under another folder until the next sync reconciles it (AC18).
+- Hooks cost one R2 HEAD (size and ETag) per recorded analysis, so the next `plan` does not select the
+  image as changed.
+- Upload with overwrite clears the row's size and ETag instead of deleting the row.
+- Library delete and upload only act on the root folder, as the routes do.
+- CHANGELOG.md not edited: this repo has no `changelog.d/` directory.
+- Nits from phase 1 done: `describe_error` in `services/sidecar.py` and `web/service.py`; 412 at INFO.
+  Not done: a Dropbox `if_absent` test, a `json_decode_error` catalog test, a fatal-streak-reset test.
+- The pool test on SQLite observes only the store's sessions (at most 1 open); the lock's one Postgres
+  connection is not visible there, so "at most 2" rests on the code.

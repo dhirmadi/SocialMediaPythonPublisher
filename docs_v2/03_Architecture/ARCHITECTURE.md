@@ -29,7 +29,7 @@ External Services (Dropbox, OpenAI, Telegram, SMTP)
 - **ImageStorage (Protocol) + DropboxStorage / ManagedStorage**: List, download, temporary link, archive (S3-compatible via PUB-024)
 - **AIService**: Composes VisionAnalyzer + CaptionGenerator and applies style templates
 - **Publishers**: TelegramPublisher, EmailPublisher
-- **Image catalog** (PUB-131): `pv2_image_catalog`, one vision analysis, closed labels and image features per image, filled by `tools/catalog.py`; read through `ImageCatalogStore`. See [Image Catalog Reference](../02_Specifications/IMAGE_CATALOG_REFERENCE.md).
+- **Image catalog** (PUB-131): `pv2_image_catalog`, one vision analysis, closed labels and image features per image, filled by `tools/catalog.py`; read through `ImageCatalogStore`. Phase 2 keeps it current from the web app and the workflow: `services/catalog_hooks.py` (`CatalogHooks`, best effort: a failed catalog write logs a warning and the action succeeds) upserts after a fresh Analyze or a publish that ran vision, moves the row on Keep, publish-archive and library move, and deletes it on Remove and delete; `services/catalog_sync.py` (`CatalogSyncScheduler`) starts a debounced background `run_catalog` sync in the web process after successful uploads (`web/catalog_sync.py`; per-tenant advisory lock, one queued follow-up). Folder names resolve through `config/library_folders.py`, shared with the library router and the CLI. See [Image Catalog Reference](../02_Specifications/IMAGE_CATALOG_REFERENCE.md).
 
 ### Configuration (Three-Layer Model)
 - **Config Loader** (Pydantic): Loads and validates all three config layers

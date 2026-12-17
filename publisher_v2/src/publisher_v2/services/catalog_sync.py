@@ -26,6 +26,7 @@ SyncRun = Callable[[], Awaitable[Any]]
 
 @dataclasses.dataclass
 class _TenantState:
+    tenant: str
     run: SyncRun
     deadline: float
     task: asyncio.Task[None] | None = None
@@ -43,7 +44,7 @@ class CatalogSyncScheduler:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         monotonic: Callable[[], float] = time.monotonic,
         retry_seconds: float = 30.0,
-        max_lock_retries: int = 10,
+        max_lock_retries: int = 120,
     ) -> None:
         """Set the quiet period, the clock functions and the lock-held retry policy."""
         self._debounce = debounce_seconds
@@ -62,7 +63,7 @@ class CatalogSyncScheduler:
         deadline = self._monotonic() + self._debounce
         state = self._states.get(tenant)
         if state is None:
-            state = self._states[tenant] = _TenantState(run=run, deadline=deadline)
+            state = self._states[tenant] = _TenantState(tenant=tenant, run=run, deadline=deadline)
         state.run, state.deadline = run, deadline
         if state.task is not None and not state.task.done():
             if state.running:
@@ -87,13 +88,19 @@ class CatalogSyncScheduler:
         await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _loop(self, state: _TenantState) -> None:
-        while True:
-            while (remaining := state.deadline - self._monotonic()) > 0:
-                await self._sleep(remaining)
-            state.follow_up = False
-            await self._run_with_retries(state)
-            if not state.follow_up:
-                return
+        try:
+            while True:
+                while (remaining := state.deadline - self._monotonic()) > 0:
+                    await self._sleep(remaining)
+                state.follow_up = False
+                await self._run_with_retries(state)
+                if not state.follow_up:
+                    return
+        finally:
+            # No await between the last follow-up check and here, so no request slips in. Dropping the
+            # state releases the service the run closure holds (it may be evicted from the tenant cache).
+            if self._states.get(state.tenant) is state:
+                del self._states[state.tenant]
 
     async def _run_with_retries(self, state: _TenantState) -> None:
         retries = 0

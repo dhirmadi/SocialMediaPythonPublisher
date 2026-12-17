@@ -157,6 +157,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await sync_scheduler.aclose()
         except Exception:
             _logger.warning("catalog_sync_close_failed", exc_info=True)
+        # A closed scheduler ignores requests: drop it so a second lifespan of this app builds a fresh one.
+        app.state.catalog_sync = None
 
     try:
         await dispose_engine()

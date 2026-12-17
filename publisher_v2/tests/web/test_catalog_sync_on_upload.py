@@ -229,7 +229,7 @@ async def test_lock_held_gives_up_with_a_warning_after_max_retries(
             sched.request(TENANT, runs)
             await clock.advance(60)
             await drain(sched, clock)
-        assert 3 <= runs.calls <= 4, "the first try plus at most max_lock_retries retries"
+        assert runs.calls == 4, "the first try plus max_lock_retries retries"
         assert any(r.levelno == logging.WARNING and "catalog_sync" in r.getMessage() for r in caplog.records)
     finally:
         await sched.aclose()
