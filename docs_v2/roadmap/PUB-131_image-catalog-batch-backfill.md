@@ -172,7 +172,7 @@ and no automatic primary-to-fallback chain, so those become a retry batch.
      - timestamps
    - A row is hard-deleted when its image is deleted, or when the image has gone from storage and
      its bytes are not found at another path (scope 6).
-   - A removed image is recognised by its folder (the remove folder). There is no separate flag.
+   - A removed image has no row: Remove deletes it (design decision 6). There is no separate flag.
    - **`pv2_catalog_batch`** (phase 3) has one row per OpenAI batch: batch id, the input, output and
      error file ids, state, request count, and timestamps.
 4. **Commands** in `publisher_v2/tools/catalog.py`, in the style of
@@ -244,7 +244,8 @@ and no automatic primary-to-fallback chain, so those become a retry batch.
      This keeps the catalog correct after phase 1 alone, including changes made directly in R2.
    - **Phase 2 adds hooks** that update the row immediately. Folder names come from tenant config
      and are resolved with `resolve_library_folder`.
-     - Keep, Remove and publish-archive change the folder.
+     - Keep and publish-archive change the folder.
+     - Remove deletes the row (owner, 2026-12-17; see design decision 6).
      - Library move changes the folder.
      - Library delete deletes the row.
      - Upload with overwrite marks the row as changed.
@@ -349,8 +350,8 @@ and no automatic primary-to-fallback chain, so those become a retry batch.
   - if the write fails, the Analyze or publish still succeeds and a warning is logged
   - preview, debug and dry-publish write no row
 - **AC13.** Given each hook action (phase 2):
-  - Keep, Remove, publish-archive and library move update the row's folder
-  - library delete deletes the row
+  - Keep, publish-archive and library move update the row's folder
+  - Remove and library delete delete the row
   - upload with overwrite marks the row changed, so `plan` includes it
 - **AC14.** Given the label fields in the vision prompt:
   - no label field or value reaches any caption prompt, including the caption judge prompt, which
@@ -376,6 +377,19 @@ and no automatic primary-to-fallback chain, so those become a retry batch.
   - a missing database stops every step except `plan` and `--dry-run`
 - **AC20.** Given a catalog run already active for a tenant, a second run for that tenant stops with an
   error before listing anything.
+- **AC21.** Given successful web uploads (phase 2, owner 2026-12-17):
+  - each upload that stored an image (2xx) requests a catalog sync for the web app's tenant; a
+    rejected or failed upload requests nothing
+  - the sync starts once no upload has succeeded for `CATALOG_SYNC_DEBOUNCE_SECONDS` (default 60), so
+    a queue of N files gives one run after the last file is in the bucket
+  - it runs in the web process, in the background, through the same `run_catalog` sync as the CLI
+    (reconciliation plus new, changed and failed images); the upload response does not wait for it
+  - if the tenant lock is held (a CLI run or an earlier triggered run), one follow-up run is queued
+    and starts when the lock is free; further requests while one is queued add nothing
+  - with no database or no OpenAI key, or with `CATALOG_SYNC_ON_UPLOAD=false`, nothing runs and an
+    INFO line says why
+  - a failed or stopped run logs a warning (class, status and code only) and never affects uploads;
+    the next trigger or a CLI sync resumes it
 
 ### Merge gates (not test targets)
 
@@ -395,7 +409,7 @@ full sync run costs about $2 and takes about 1.5 h on a one-off dyno.
 | Phase | ACs | Delivers |
 |---|---|---|
 | 1. Catalog core, sync mode | AC1–AC4, AC5a, AC5b, AC6, AC9, AC11, AC14, AC15, AC16 (007), AC18, AC19, AC20 | The full catalog, kept correct by reconciliation on each run |
-| 2. Hooks | AC12, AC13 | Immediate updates; architecture and specification docs |
+| 2. Hooks | AC12, AC13, AC21 | Immediate updates; sync after uploads; architecture and specification docs |
 | 3. Batch mode | AC5c, AC7, AC8, AC10, AC16 (008) | Half-price re-runs |
 
 The handoff (`PUB-131_handoff.md`) maps each AC to its exact test names.
@@ -434,16 +448,17 @@ while writing; the owner can overturn any call.
    - A tenant persona edit changes none of them, so it does not trigger a re-catalog, even though the
      persona section is part of the vision prompt.
    - Re-cataloguing happens only when someone runs the commands.
-6. **Remove and Delete.** *[Call]*
-   - Remove moves the row to the remove folder, and `plan` then excludes it. Moving the image back
-     includes it again.
+6. **Remove and Delete.** *[Owner, 2026-12-17]*
+   - Remove deletes the row. Sync never lists the remove folder, so a row kept there would be deleted
+     by the next sync anyway. Moving the image back gives it a fresh row at the next sync, which
+     copies the analysis of any row with the same bytes or analyses it again.
    - Delete deletes the row, so re-uploading the same bytes later creates a fresh row without a key
      clash.
-7. **Daily publish.** *[Call]*
+7. **Daily publish.** *[Owner, 2026-12-17]*
+   - The daily publish runs in the web app, so publish hooks write under the same orchestrator tenant
+     as the catalog. No CLI-publish special case is needed.
    - A publish that runs vision does a best-effort upsert (AC12). Reusing the catalog to skip vision
      belongs to PUB-081.
-   - Rows are written under the publishing process's tenant. A CLI publish in env mode is tenant
-     `default`.
 8. **Analyze served from the sidecar cache.** *[Call]*
    - That path calls no vision and leaves the row as it is.
    - A catalog-written sidecar has no social caption, so the first Analyze of a catalogued image
@@ -452,6 +467,21 @@ while writing; the owner can overturn any call.
 10. **`restraint` field.** *[Owner, 2026-12-16]* This replaces `rope_present` from the agreed
     list, because 3 of the 50 test images show leather or ribbon harnesses, which yes/no rope can't
     describe.
+11. **Uploads trigger a sync.** *[Owner, 2026-12-17; details are calls]*
+    - A finished upload starts a catalog sync, so new images are catalogued without anyone running
+      the CLI (AC21).
+    - "Finished" is detected on the server: a quiet period after the last successful upload. The
+      upload endpoint only answers after the object is in R2, and a server-side timer also covers
+      uploads from a closed tab or the API, which a browser "queue done" call would miss.
+    - The run is a full sync, not just the uploaded files, so it also picks up anything changed in R2
+      directly. Listing about 2.4k objects takes seconds; only new or changed images call OpenAI
+      (about 10 s and $0.001 each).
+    - It runs in the web dyno. On Eco, a run longer than 30 minutes after the last web request can be
+      killed by idling; rows commit per image, so the next trigger resumes. Uploads of a few hundred
+      images at once should be followed by a CLI sync while pinging `/health/live` every 10 minutes
+      (see `PUB-131_summary.md`, "Production backfill").
+    - Env flags: `CATALOG_SYNC_ON_UPLOAD` (default `true`) and `CATALOG_SYNC_DEBOUNCE_SECONDS`
+      (default 60).
 
 ## Implementation Notes
 
@@ -520,4 +550,5 @@ while writing; the owner can overturn any call.
 
 - 2026-12-16: owner approved; hardened for Claude Code handoff (AC14 reworked, delivery phases added, code facts folded in).
 - 2026-12-16: phase 1 implemented. AC5a/AC5b were adapted to PUB-132, which fixed #388 first (see the note under AC5b).
+- 2026-12-17: phase-2 decisions: daily publish is web (7), Remove deletes the row (6), uploads trigger a debounced sync (11, AC21).
 - 2026-12-17: phase 1 released (prod v72). Sync backfill catalogued all 2,424 images, all `ok`, est $2.10. Owner's tie_type check: 74% (bar 70%). Phase 3 (batch) parked by the owner. Consumer reference: `02_Specifications/IMAGE_CATALOG_REFERENCE.md`.

@@ -13,7 +13,7 @@ The spec's "Delivery phases" section defines three PRs. Each one passes every qu
 | Phase | ACs |
 |---|---|
 | 1. Catalog core, sync mode | AC1–AC4, AC5a, AC5b, AC6, AC9, AC11, AC14, AC15, AC16 (007), AC18, AC19, AC20 |
-| 2. Hooks | AC12, AC13 |
+| 2. Hooks | AC12, AC13, AC21 |
 | 3. Batch mode | AC5c, AC7, AC8, AC10, AC16 (008) |
 
 AC17 closes no issues. #388 is related and is not closed by any phase.
@@ -77,10 +77,16 @@ All paths are relative to `publisher_v2/`.
 | AC12 | `tests/web/test_web_analyze_catalog_upsert.py` | `test_catalog_write_failure_does_not_fail_analyze` |
 | AC12 | `tests/test_workflow_catalog_upsert.py` | `test_publish_with_vision_upserts_catalog_row_best_effort` |
 | AC12 | `tests/test_workflow_catalog_upsert.py` | `test_preview_debug_and_dry_publish_write_no_catalog_row` |
-| AC13 | `tests/test_catalog_move_hooks.py` | `test_keep_remove_publish_archive_and_library_move_update_folder` |
-| AC13 | `tests/test_catalog_move_hooks.py` | `test_library_delete_deletes_row` |
+| AC13 | `tests/test_catalog_move_hooks.py` | `test_keep_publish_archive_and_library_move_update_folder` |
+| AC13 | `tests/test_catalog_move_hooks.py` | `test_remove_and_library_delete_delete_row` |
 | AC13 | `tests/test_catalog_move_hooks.py` | `test_upload_overwrite_marks_row_changed` |
 | AC13 | `tests/test_catalog_move_hooks.py` | `test_hook_write_failure_does_not_fail_the_action` |
+| AC21 | `tests/web/test_catalog_sync_on_upload.py` | `test_successful_upload_requests_sync_and_failed_upload_does_not` |
+| AC21 | `tests/web/test_catalog_sync_on_upload.py` | `test_burst_of_uploads_starts_one_sync_after_quiet_period` |
+| AC21 | `tests/web/test_catalog_sync_on_upload.py` | `test_upload_response_does_not_wait_for_sync` |
+| AC21 | `tests/web/test_catalog_sync_on_upload.py` | `test_lock_held_queues_exactly_one_follow_up_run` |
+| AC21 | `tests/web/test_catalog_sync_on_upload.py` | `test_disabled_or_missing_db_or_key_skips_with_info_log` |
+| AC21 | `tests/web/test_catalog_sync_on_upload.py` | `test_sync_failure_logs_warning_and_never_affects_uploads` |
 
 **Phase 3**
 
@@ -225,7 +231,10 @@ Run it once per phase, naming the phase.
 - **Store errors.** The store raises; only the hooks swallow errors.
 - **Smaller fixes.** Cost estimate from dated price constants. Intensity rules spelled out. Runbook and sidecar-rule update moved to phase 1. Line references corrected (`:540`, `:962`, `library.py:495-499`).
 
-**Outstanding (owner decision; doesn't block phase 1):**
+**Resolved 2026-12-16/17:** sidecars stay (1); batch is parked (2); the daily publish runs in the web
+app, so no CLI-publish special case (3). Phase 2 also gained AC21: uploads trigger a debounced sync.
+
+**Formerly outstanding (kept for history):**
 1. **Should the catalog write sidecars at all?**
    - The reviewer suggests dropping them. That would remove the folder parameter, the AC4 exception and every R2 write from the command.
    - The owner asked for "all images having the sidecar", so they stay in scope unless the owner says otherwise.
