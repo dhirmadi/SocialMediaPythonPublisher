@@ -176,7 +176,7 @@ Consumer reference: `docs_v2/02_Specifications/IMAGE_CATALOG_REFERENCE.md`.
 
 ## Left for phase 3
 
-- Phase 3, parked (AC5c, AC7, AC8, AC10, AC16/008): batch mode with `submit`/`status`/`collect`,
+- Phase 3, parked (AC5c, AC7, AC8, AC10, AC16/009): batch mode with `submit`/`status`/`collect`,
   `pv2_catalog_batch`, the `batch_id`/`custom_id` columns, file cleanup and the batch fake.
 
 # Phase 2 — hooks and sync after upload (2026-12-17)
@@ -258,7 +258,7 @@ coverage).
   in `app.py` (CLI), `web/service.py` and the lazy orchestrator, and `WebImageService.image_catalog_store`
   keeps a reference. Phase 2 does not write through it. `execute` has a commented seam between a
   successful publish and the archive step for PUB-133's `mark_published`. The archive hook moves the row
-  in place (`store.move`), which a test pins by row id. No migration added (PUB-133 owns 008). The shared
+  in place (`store.move`), which a test pins by row id. No migration added (PUB-133 owns 008; the batch table is 009). The shared
   folder helper strips leading and trailing slashes on both sides (AC22 normalisation).
 - Hooks cost one R2 HEAD (size and ETag) per recorded analysis, so the next `plan` does not select the
   image as changed.

@@ -1,0 +1,51 @@
+version: 1
+roadmap_id: PUB-133
+summary: >
+  Flow-aware image pick. Migration 008 adds pv2_image_catalog.last_published_at. A pure ranker
+  (services/flow_pick.py) orders candidates by location run, tier and soft score from the publish
+  history. The workflow and the web publish-mode pick use it; any missing prerequisite falls back to
+  random with a logged reason. History is written on publish (before archive), by backfill-history,
+  and at the end of every writing catalog sync. Kill switch FLOW_PICK_DISABLED.
+
+repo_constraints:
+  allowed_paths:
+    - publisher_v2/alembic/versions/008_add_catalog_last_published_at.py   # new
+    - publisher_v2/src/publisher_v2/services/flow_pick.py                  # new
+    - publisher_v2/src/publisher_v2/db/models.py
+    - publisher_v2/src/publisher_v2/db/image_catalog_store.py
+    - publisher_v2/src/publisher_v2/config/runtime_settings.py
+    - publisher_v2/src/publisher_v2/core/workflow.py
+    - publisher_v2/src/publisher_v2/core/models.py
+    - publisher_v2/src/publisher_v2/utils/preview.py
+    - publisher_v2/src/publisher_v2/app.py
+    - publisher_v2/src/publisher_v2/web/service.py
+    - publisher_v2/src/publisher_v2/tools/catalog.py
+    - publisher_v2/tests/**
+    - docs_v2/**
+  excluded_paths:
+    - publisher_v2/src/publisher_v2/web/routers/library.py   # phase-2 folder helper, not touched
+    - code_v1/**
+    - docs_v1/**
+  dependencies: none added
+
+acceptance_criteria:
+  AC1: migration 008 adds and drops last_published_at; chain 006 > 007 > 008
+  AC2: mark_published stamps all rows with the sha, keeps newer, ignores other tenants
+  AC3: mark_published on any_success before archive (incl. select_filename); not on failure, preview, debug, dry-publish
+  AC4: mark_published failure logs flow_pick_history_write_failed, publish unchanged
+  AC5: backfill-history matches by etag or sha, idempotent, keeps newer, --dry-run writes nothing, prints counts
+  AC6: sync run ends with history backfill
+  AC7: history counts a sha once
+  AC8-AC12: run, target length, switch, early switch, small-location rules
+  AC13-AC15: tiers, near-duplicate, soft score
+  AC16-AC17: seeded determinism, top pick from first 3, cold start
+  AC18: six fallback reasons log mode random_fallback
+  AC19: workflow tries ranked order; select_filename bypasses ranker
+  AC20-AC21: web ranks when publish_enabled; snapshot cached until invalidated
+  AC22: folder slashes normalised
+  AC23-AC24: preview prints reason and writes nothing; no filename/URL/secret in flow_pick log
+  AC25: closes no issues
+
+tests:
+  new: [tests/test_flow_pick.py, tests/test_workflow_flow_pick.py, tests/web/test_web_flow_pick.py, tests/tools/test_catalog_history.py]
+  appended: [tests/test_alembic_migrations.py, tests/test_image_catalog_store.py, tests/test_runtime_settings.py]

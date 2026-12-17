@@ -132,3 +132,126 @@ async def test_mark_changed_clears_size_and_etag_of_an_existing_row_only() -> No
         other = await store.get("tenant-b", "Photos", "a.jpg")
         assert other is not None and (other.size, other.etag) == (1234, "etag-one"), "other tenants are untouched"
         assert await store.get(TENANT, "Photos", "missing.jpg") is None, "never creates a row"
+
+
+# --- PUB-133: publish history and the flow snapshot ---------------------------------------
+
+
+def _utc(value: object) -> object:
+    """SQLite hands timezone-aware columns back naive; read them as UTC."""
+    from datetime import UTC, datetime
+
+    assert isinstance(value, datetime)
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+async def test_mark_published_stamps_all_rows_with_sha_and_keeps_newer() -> None:
+    """AC2: every row of the tenant with that sha256 gets the timestamp unless it already has a newer one."""
+    from datetime import UTC, datetime, timedelta
+
+    from publisher_v2.db.image_catalog_store import ImageCatalogStore
+
+    sha = "a" * 64
+    at = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
+    async with memory_db() as factory:
+        store = ImageCatalogStore(factory)
+        await store.upsert(TENANT, "Photos", "never.jpg", **_values(sha256=sha))
+        await store.upsert(
+            TENANT, "Photos/archive", "older.jpg", **_values(sha256=sha, last_published_at=at - timedelta(days=9))
+        )
+        await store.upsert(
+            TENANT, "Photos/keep", "newer.jpg", **_values(sha256=sha, last_published_at=at + timedelta(days=2))
+        )
+        await store.upsert(TENANT, "Photos", "other.jpg", **_values(sha256="b" * 64))
+
+        changed = await store.mark_published(TENANT, sha, at)
+
+        assert changed == 2, "the null and the older row are updated; the newer one is not counted"
+        by_name = {r.filename: r for r in await catalog_rows(factory)}
+        assert _utc(by_name["never.jpg"].last_published_at) == at
+        assert _utc(by_name["older.jpg"].last_published_at) == at
+        assert _utc(by_name["newer.jpg"].last_published_at) == at + timedelta(days=2)
+        assert by_name["other.jpg"].last_published_at is None, "another sha is untouched"
+
+        assert await store.mark_published(TENANT, sha, at) == 0, "a second call changes nothing"
+        assert await store.mark_published(TENANT, "c" * 64, at) == 0
+
+
+async def test_mark_published_ignores_other_tenants() -> None:
+    """AC2: records of another tenant with the same sha256 are untouched."""
+    from datetime import UTC, datetime
+
+    from publisher_v2.db.image_catalog_store import ImageCatalogStore
+
+    sha = "a" * 64
+    async with memory_db() as factory:
+        store = ImageCatalogStore(factory)
+        await store.upsert(TENANT, "Photos", "a.jpg", **_values(sha256=sha))
+        await store.upsert("tenant-b", "Photos", "a.jpg", **_values(sha256=sha))
+
+        changed = await store.mark_published(TENANT, sha, datetime(2026, 12, 10, tzinfo=UTC))
+
+        assert changed == 1
+        mine = await catalog_rows(factory, TENANT)
+        theirs = await catalog_rows(factory, "tenant-b")
+        assert mine[0].last_published_at is not None
+        assert theirs[0].last_published_at is None
+
+
+async def test_flow_snapshot_projects_columns_without_analysis() -> None:
+    """Scope 2: ``flow_snapshot`` returns frozen ``FlowRow`` records of the tenant's rows, without the analysis JSON."""
+    import dataclasses
+    from datetime import UTC, datetime
+
+    from publisher_v2.db.image_catalog_store import FlowRow, ImageCatalogStore
+
+    published = datetime(2026, 12, 9, 8, 30, tzinfo=UTC)
+    shot = datetime(2026, 11, 20, 14, 0)
+    async with memory_db() as factory:
+        store = ImageCatalogStore(factory)
+        await store.upsert(
+            TENANT,
+            "Photos",
+            "a.jpg",
+            **_values(
+                sha256="a" * 64, etag="etag-a", dhash="00ff00ff00ff00ff", captured_at=shot, last_published_at=published
+            ),
+        )
+        await store.upsert(
+            TENANT, "Photos/archive", "b.jpg", **_values(sha256="b" * 64, status="failed", location=None)
+        )
+        await store.upsert("tenant-b", "Photos", "c.jpg", **_values())
+
+        snapshot = await store.flow_snapshot(TENANT)
+
+        assert all(isinstance(r, FlowRow) for r in snapshot)
+        assert {f.name for f in dataclasses.fields(FlowRow)} == {
+            "folder",
+            "filename",
+            "etag",
+            "sha256",
+            "status",
+            "location",
+            "intensity",
+            "framing",
+            "dhash",
+            "captured_at",
+            "last_published_at",
+        }
+        assert not hasattr(snapshot[0], "analysis")
+        by_name = {r.filename: r for r in snapshot}
+        assert sorted(by_name) == ["a.jpg", "b.jpg"], "only this tenant's rows"
+        a = by_name["a.jpg"]
+        assert (a.folder, a.etag, a.sha256, a.status) == ("Photos", "etag-a", "a" * 64, "ok")
+        assert (a.location, a.intensity, a.framing, a.dhash) == (
+            LABELS["location"],
+            LABELS["intensity"],
+            LABELS["framing"],
+            "00ff00ff00ff00ff",
+        )
+        assert a.captured_at == shot
+        assert _utc(a.last_published_at) == published
+        b = by_name["b.jpg"]
+        assert (b.status, b.location, b.last_published_at) == ("failed", None, None)
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            a.location = "studio"  # type: ignore[misc]

@@ -140,6 +140,7 @@ Runtime tunables below the web/auth bootstrap layer are parsed centrally in `pub
 | `PUBLISH_CLAIM_TIMEOUT_SECONDS` | Budget for the publish-store claim (the `posted_platforms` + `acquire_lease` pair) at the start of a publishing run (PUB-047). **If the claim fails or exceeds this budget while `DATABASE_URL` is set, the run aborts and publishes nothing** — it no longer falls open and publishes without a lease. The CLI exits 1 and the run logs `publish_store_unavailable`; `POST /api/publish` returns 200 with `any_success=false` and an empty `results`, not a 500. No effect when no publish store is configured | 10.0 |
 | `DB_CONNECT_TIMEOUT_SECONDS` | asyncpg connection timeout passed as `connect_args["timeout"]` (PUB-047). Bounds how long a new Postgres connection may take to establish | 10.0 |
 | `DB_COMMAND_TIMEOUT_SECONDS` | asyncpg per-statement timeout passed as `connect_args["command_timeout"]` (PUB-047). Bounds every DB call, including `CaptionStore` calls that are not covered by `PUBLISH_CLAIM_TIMEOUT_SECONDS` | 30.0 |
+| `FLOW_PICK_DISABLED` | PUB-133 kill switch. `1`, `true`, `yes` or `on` (any case) turns the flow-aware pick off: the workflow and the web publish-mode pick go back to random order and log `flow_pick` with `mode=random_fallback reason=disabled` | off |
 | `CATALOG_SYNC_ON_UPLOAD` | Web only (PUB-131 phase 2): after a successful library upload, start a background catalog sync once uploads stop. `false` turns it off. Needs `DATABASE_URL`, managed storage and an OpenAI key; without them nothing runs and an INFO line `catalog_sync_skipped` gives the reason | true |
 | `CATALOG_SYNC_DEBOUNCE_SECONDS` | Quiet period after the last successful upload before the catalog sync starts, so a queue of N files gives one run (PUB-131). Below 0 is treated as 0 | 60 |
 | `WEB_IMAGE_CACHE_TTL_SECONDS` | Override web image-listing cache TTL | (from static config) |
@@ -183,6 +184,30 @@ It skips thumbnails already stored, renders at most `WEB_THUMBNAIL_MAX_CONCURREN
 JSON summary (`built`, `skipped`, `failed`; `would_build` with `--dry-run`, which writes nothing).
 Stored thumbnails are not deleted when a photo is deleted or moved (a move reuses them, since the copy keeps
 its ETag); orphans are about 9 KB each.
+
+**Flow-aware pick (PUB-133).** The daily image is ranked from the catalog labels and the publish
+history (`pv2_image_catalog.last_published_at`). Release steps: deploy (migration 008 runs on release,
+or `alembic upgrade head`), then fill the history from older posts once, on a one-off dyno:
+
+```bash
+uv run python -m publisher_v2.tools.catalog backfill-history --host <tenant host> --dry-run  # counts only
+uv run python -m publisher_v2.tools.catalog backfill-history --host <tenant host>
+```
+
+It prints one JSON line: `status`, `hashes_matched`, `hashes_unmatched`, `records_updated`, `dry_run`.
+It is idempotent and never moves a timestamp backwards; it needs no OpenAI key. Every writing catalog
+sync runs the same backfill as its last step. On Eco, ping `/health/live` during a long one-off run.
+
+- **Kill switch:** set `FLOW_PICK_DISABLED=1` and restart the web dyno. The pick is random again.
+- **Reading the `flow_pick` log.** One INFO line per automatic pick (workflow, or web publish mode).
+  Fields: `mode` (`flow` or `random_fallback`), `reason` (the fallback reason: `disabled`,
+  `no_database`, `storage_not_managed`, `catalog_read_error`, `catalog_empty`,
+  `no_catalogued_candidates`), `candidates` (listing size), and for `mode=flow` the target location,
+  run length `r` of target `T`, `continue` or `switch`, previous and chosen intensity, the chosen tier
+  and the candidate count per tier. It never carries a filename or URL. A wrong location label
+  breaks a run for a day; look for an unexpected `switch`. A read error logs the exception class only.
+- **Preview** (`--preview`) prints the pick reason, for example `flow: window, run 3/4 (continue),
+  intensity 2->3, tier 1`, and writes nothing.
 
 **Image catalog (PUB-131).** `tools/catalog.py` analyses each image once with the vision model and keeps
 the result in `pv2_image_catalog`: the full analysis, fixed labels (location, restraint, tie type, rope

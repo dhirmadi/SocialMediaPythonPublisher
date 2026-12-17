@@ -180,6 +180,8 @@ class WorkflowResult:
     source_url: str | None = None
     sha256: str | None = None
     image_folder: str | None = None
+    # PUB-133: why the image was picked; set only in preview.
+    pick_reason: str | None = None
 
     @property
     def dropbox_url(self) -> str | None:

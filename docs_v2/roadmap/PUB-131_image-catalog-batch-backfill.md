@@ -155,7 +155,7 @@ and no automatic primary-to-fallback chain, so those become a retry batch.
    - EXIF capture time, when present
 3. **Database.**
    - Migration 007 adds `pv2_image_catalog`, and its downgrade drops it.
-   - Migration 008, in phase 3, adds `pv2_catalog_batch`, together with the `batch_id` and
+   - Migration 009, in phase 3, adds `pv2_catalog_batch`, together with the `batch_id` and
      `custom_id` columns.
    - **`pv2_image_catalog`** has one row per tenant and image path, with the unique key (tenant,
      folder, filename). It holds:
@@ -365,7 +365,7 @@ and no automatic primary-to-fallback chain, so those become a retry batch.
   - the estimated cost, from the dated price constants
   - substitutions per closed field
 - **AC16.** Given migration 007, `upgrade` creates `pv2_image_catalog` and `downgrade` drops it. Given
-  migration 008 (phase 3), the same holds for `pv2_catalog_batch`.
+  migration 009 (phase 3), the same holds for `pv2_catalog_batch`.
 - **AC18.** Given a row whose path is no longer listed, when `plan` or a sync run reconciles:
   - if the same SHA-256 is found at another listed path, the row moves there without an OpenAI call
   - otherwise the row is deleted
@@ -410,7 +410,7 @@ full sync run costs about $2 and takes about 1.5 h on a one-off dyno.
 |---|---|---|
 | 1. Catalog core, sync mode | AC1–AC4, AC5a, AC5b, AC6, AC9, AC11, AC14, AC15, AC16 (007), AC18, AC19, AC20 | The full catalog, kept correct by reconciliation on each run |
 | 2. Hooks | AC12, AC13, AC21 | Immediate updates; sync after uploads; architecture and specification docs |
-| 3. Batch mode | AC5c, AC7, AC8, AC10, AC16 (008) | Half-price re-runs |
+| 3. Batch mode | AC5c, AC7, AC8, AC10, AC16 (009) | Half-price re-runs |
 
 The handoff (`PUB-131_handoff.md`) maps each AC to its exact test names.
 
@@ -427,7 +427,7 @@ while writing; the owner can overturn any call.
      service credentials.
    - The command doesn't report R2 operations to the orchestrator's storage meter, unlike the web
      app. That is acceptable for an owner-run backfill of about 1.5k reads.
-2. **Batch state.** *[Call]* In phase 3 it lives in the database: `pv2_catalog_batch` (migration 008)
+2. **Batch state.** *[Call]* In phase 3 it lives in the database: `pv2_catalog_batch` (migration 009)
    plus the `batch_id` and `custom_id` columns. `submit`, `status` and `collect` can therefore run in
    different processes. `submit` builds and uploads in one process.
 3. **Identity.** *[Call]*
@@ -552,3 +552,4 @@ while writing; the owner can overturn any call.
 - 2026-12-16: phase 1 implemented. AC5a/AC5b were adapted to PUB-132, which fixed #388 first (see the note under AC5b).
 - 2026-12-17: phase-2 decisions: daily publish is web (7), Remove deletes the row (6), uploads trigger a debounced sync (11, AC21).
 - 2026-12-17: phase 1 released (prod v72). Sync backfill catalogued all 2,424 images, all `ok`, est $2.10. Owner's tie_type check: 74% (bar 70%). Phase 3 (batch) parked by the owner. Consumer reference: `02_Specifications/IMAGE_CATALOG_REFERENCE.md`.
+- 2026-12-16: phase 3 batch table renumbered to migration 009, because PUB-133 takes 008 for `last_published_at`.

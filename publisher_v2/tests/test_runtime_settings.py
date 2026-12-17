@@ -222,3 +222,20 @@ def test_io_threads_falls_back_silently_when_invalid_or_out_of_range(
 def test_io_threads_rejects_out_of_range_direct_construction(bad: int) -> None:
     with pytest.raises(ValidationError):
         RuntimeSettings(io_threads=bad)
+
+
+def test_flow_pick_disabled_env_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PUB-133 scope 8: ``FLOW_PICK_DISABLED`` is on for 1/true/yes/on (any case, stripped); off by default."""
+    monkeypatch.delenv("FLOW_PICK_DISABLED", raising=False)
+    assert RuntimeSettings().flow_pick_disabled is False
+    assert load_runtime_settings().flow_pick_disabled is False
+
+    for raw in ("1", "true", "yes", "on", "TRUE", "Yes", "ON", " on ", "  1"):
+        monkeypatch.setenv("FLOW_PICK_DISABLED", raw)
+        assert load_runtime_settings().flow_pick_disabled is True, repr(raw)
+
+    for raw in ("", "0", "false", "no", "off", "nope", "2", "   "):
+        monkeypatch.setenv("FLOW_PICK_DISABLED", raw)
+        assert load_runtime_settings().flow_pick_disabled is False, repr(raw)
+
+    assert RuntimeSettings(flow_pick_disabled=True).flow_pick_disabled is True

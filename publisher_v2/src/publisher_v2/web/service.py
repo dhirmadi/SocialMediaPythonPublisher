@@ -51,7 +51,7 @@ from publisher_v2.core.workflow import ALREADY_PUBLISHED_ERROR, WorkflowOrchestr
 from publisher_v2.db import get_session_factory  # noqa: E402
 from publisher_v2.db.caption_draft_store import CaptionDraftStore  # noqa: E402
 from publisher_v2.db.caption_store import CaptionStore  # noqa: E402
-from publisher_v2.db.image_catalog_store import ImageCatalogStore  # noqa: E402
+from publisher_v2.db.image_catalog_store import FlowRow, ImageCatalogStore  # noqa: E402
 from publisher_v2.db.publish_store import PublishStore  # noqa: E402
 from publisher_v2.services.ai import (  # noqa: E402
     AIService,
@@ -63,6 +63,7 @@ from publisher_v2.services.ai import (  # noqa: E402
     sample_voice_examples,
 )
 from publisher_v2.services.catalog_hooks import CatalogHooks  # noqa: E402
+from publisher_v2.services.flow_pick import PickOutcome, pick_order  # noqa: E402
 from publisher_v2.services.managed_storage import ManagedStorage, is_fingerprint  # noqa: E402
 from publisher_v2.services.publishers import build_publishers  # noqa: E402
 from publisher_v2.services.publishers.base import Publisher  # noqa: E402
@@ -338,6 +339,10 @@ class WebImageService:
         self._image_cache_expiry: float | None = None
         # PUB-092: filename -> ETag from the same listing (managed storage only).
         self._image_etags: dict[str, str] = {}
+        # PUB-133: flow snapshot cached with the listing TTL; ``_flow_rng`` is a test seam (None: fresh Random).
+        self._flow_rows: list[FlowRow] | None = None
+        self._flow_rows_expiry: float | None = None
+        self._flow_rng: random.Random | None = None
         limits = get_static_config().service_limits
         # #97 stage 2: env override parsed centrally; None -> static-config default.
         env_ttl = self._settings.web_image_cache_ttl_seconds
@@ -579,6 +584,8 @@ class WebImageService:
         self._image_cache = None
         self._image_cache_expiry = None
         self._image_etags = {}
+        self._flow_rows = None
+        self._flow_rows_expiry = None
 
     async def _get_cached_images(self) -> list[str]:
         """Return a cached list of images when within TTL, otherwise refresh from Dropbox.
@@ -676,18 +683,64 @@ class WebImageService:
             raise FileNotFoundError("No images found")
 
         # Exclude recently-shown images for shuffle-without-replacement behavior
-        candidates = [img for img in images if img not in self._recently_shown]
+        ranked: list[str] | None = None
+        if self.config.features.publish_enabled:
+            # PUB-133: publish mode shows the best fit for the flow first; curate mode stays random.
+            ranked = (await self._flow_pick(images)).order
+        candidates = [img for img in (ranked or images) if img not in self._recently_shown]
         if not candidates:
             # Full cycle complete — reset and use all images
             self._recently_shown.clear()
-            candidates = list(images)
+            candidates = list(ranked or images)
 
-        selected = random.choice(candidates)  # nosec B311 — picks an image to show, not a token
+        # nosec B311 — picks an image to show, not a token
+        selected = candidates[0] if ranked is not None else random.choice(candidates)  # nosec B311
         self._recently_shown.append(selected)
 
         folder = self.config.storage_paths.image_folder
         temp_link = await self.storage.get_temporary_link(folder, selected)
         return await self._build_image_response(selected, temp_link)
+
+    async def _flow_snapshot(self) -> list[FlowRow]:
+        """The catalog's flow rows, cached for the listing TTL and cleared with the listing."""
+        now = time.monotonic()
+        if self._flow_rows is not None and self._flow_rows_expiry is not None and now < self._flow_rows_expiry:
+            return self._flow_rows
+        store = self.image_catalog_store
+        if store is None:
+            return []
+        rows = await store.flow_snapshot(self._tenant)
+        self._flow_rows = rows
+        self._flow_rows_expiry = now + self._image_cache_ttl_seconds
+        return rows
+
+    async def _flow_pick(self, images: list[str]) -> PickOutcome:
+        """PUB-133: ranked order of the listing for the flow, or random with the fallback reason; logs one line."""
+        candidates = [(name, self._image_etags.get(name, "")) for name in images]
+        rows: list[FlowRow] | None = None
+        fallback: str | None = None
+        error: str | None = None
+        if self._settings.flow_pick_disabled:
+            fallback = "disabled"
+        elif self.image_catalog_store is None:
+            fallback = "no_database"
+        elif not isinstance(self.storage, ManagedStorage):
+            fallback = "storage_not_managed"
+        else:
+            try:
+                rows = await self._flow_snapshot()
+            except Exception as exc:
+                fallback, error = "catalog_read_error", type(exc).__name__
+        outcome = pick_order(
+            candidates,
+            rows,
+            self.config.storage_paths.image_folder,
+            self._flow_rng or random.Random(),  # nosec B311 - image ordering, not security
+            fallback=fallback,
+            error=error,
+        )
+        log_json(self.logger, logging.INFO, "flow_pick", **outcome.log_fields)
+        return outcome
 
     _IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png")
 

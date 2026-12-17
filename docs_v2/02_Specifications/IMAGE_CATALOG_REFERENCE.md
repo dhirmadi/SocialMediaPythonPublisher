@@ -148,10 +148,14 @@ the caller decides how to degrade.
 | `get(tenant, folder, filename)` | One row by path, or None |
 | `find_by_sha(tenant, sha256)` | All rows for the same bytes, ordered by folder and filename |
 | `list_rows(tenant)` | Every row of a tenant, with the analysis JSON. About 2,400 rows today. |
+| `flow_snapshot(tenant)` | PUB-133. Column-projected read as `FlowRow` (folder, filename, etag, sha256, status, location, intensity, framing, dhash, captured_at, last_published_at), without the analysis JSON. Used by the flow ranker. |
+| `mark_published(tenant, sha256, at)` | PUB-133. Sets `last_published_at` on every row of the tenant with that sha256 where it is null or older; returns the count. Never moves a timestamp back. |
 | `upsert`, `copy_analysis`, `move`, `delete`, `mark_changed` | Writes, for the catalog tool and the phase-2 hooks (`services/catalog_hooks.py`, which swallow errors) |
 
 There is no filtered query yet, such as "ok rows in root with `location = dojo`". A feature that needs
 one should add a method to `ImageCatalogStore` with its own tests. Don't put SQL in the pipeline.
+
+`last_published_at` (migration 008, nullable, timezone-aware) is the publish history. `move` updates a row in place, so it survives the archive move; a row delete (Remove, orphan) loses it.
 
 ## Rules for consumers
 
