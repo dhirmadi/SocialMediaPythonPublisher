@@ -6,7 +6,7 @@
 | **Category** | Workflow |
 | **Priority** | P2 |
 | **Effort** | M |
-| **Status** | Not Started |
+| **Status** | Implemented (awaiting release) |
 | **Dependencies** | PUB-131 phase 1 (merged in #392); a complete catalog run in production |
 
 ## User Story

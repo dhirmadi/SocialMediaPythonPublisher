@@ -164,6 +164,9 @@ async def main_async() -> int:
             dropbox_url=result.source_url or "unknown",
             is_new=True,
         )
+        pick_reason = getattr(result, "pick_reason", None)
+        if isinstance(pick_reason, str) and pick_reason:
+            preview_utils.print_pick_reason(pick_reason)
 
         # Show vision analysis (always call to show disabled state)
         preview_utils.print_vision_analysis(

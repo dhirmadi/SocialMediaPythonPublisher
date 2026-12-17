@@ -93,6 +93,8 @@ class RuntimeSettings(BaseModel):
     catalog_sync_on_upload: bool = True
     catalog_sync_debounce_seconds: int = 60
     library_scan_budget: int = 5000
+    # PUB-133: kill switch for the flow-aware image pick (FLOW_PICK_DISABLED).
+    flow_pick_disabled: bool = False
     # A tuple of pairs, not a dict: the snapshot is shared process-wide, and a
     # dict field stays writable through its items even under ``frozen=True``.
     # A MappingProxyType would also be immutable but is neither picklable,
@@ -236,6 +238,7 @@ def load_runtime_settings() -> RuntimeSettings:
         catalog_sync_on_upload=_bool_env("CATALOG_SYNC_ON_UPLOAD", "true", ("1", "true", "yes", "on"), strip=True),
         catalog_sync_debounce_seconds=max(0, defaults.catalog_sync_debounce_seconds if debounce is None else debounce),
         library_scan_budget=_int_env("LIBRARY_SCAN_BUDGET", None) or defaults.library_scan_budget,
+        flow_pick_disabled=_bool_env("FLOW_PICK_DISABLED", "", ("1", "true", "yes", "on"), strip=True),
         publish_timeout_overrides=tuple(overrides.items()),
         thumbnail_cache_ttl_seconds=defaults.thumbnail_cache_ttl_seconds if thumb_ttl is None else thumb_ttl,
         thumbnail_cache_max_bytes=defaults.thumbnail_cache_max_bytes if thumb_max is None else thumb_max,

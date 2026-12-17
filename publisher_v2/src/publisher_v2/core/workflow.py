@@ -17,7 +17,7 @@ import os
 import random
 import tempfile
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -33,6 +33,7 @@ from publisher_v2.config.static_loader import get_static_config
 from publisher_v2.core.exceptions import AIServiceError, PublishStoreUnavailableError, StorageError, VisionReplyError
 from publisher_v2.core.models import CaptionSpec, ImageAnalysis, PublishResult, WorkflowResult
 from publisher_v2.services.ai import AIService
+from publisher_v2.services.flow_pick import PickOutcome, pick_order
 from publisher_v2.services.publishers.base import Publisher
 from publisher_v2.services.storage_protocol import StorageProtocol
 
@@ -64,6 +65,8 @@ class _ImageSelection:
     dropbox_list_ms: int | None
     selection_ms: int | None
     error: str | None = None
+    # PUB-133: one-line reason for an automatic pick ("flow: ..." or "random: <reason>").
+    pick_reason: str | None = None
 
 
 # #139: prefix of the WorkflowResult.error a run returns when the file-based
@@ -108,8 +111,8 @@ class WorkflowOrchestrator:
             settings: Runtime tunables, read once here rather than per step (#143).
             caption_draft_store: Optional caption draft store (PUB-100); None makes every
                 draft call a no-op.
-            image_catalog_store: Optional image-catalog store (PUB-131); the publish path keeps it for
-                PUB-133's flow-aware pick and does not write through it in phase 2.
+            image_catalog_store: Optional image-catalog store (PUB-131); PUB-133 reads it for the
+                flow-aware pick and records publish history through it.
             catalog_hooks: Optional image-catalog hooks (PUB-131 phase 2); None leaves the
                 catalog alone and keeps ``analyze`` as the vision entry point.
         """
@@ -125,6 +128,8 @@ class WorkflowOrchestrator:
         self._caption_draft_store = caption_draft_store
         self._catalog_hooks = catalog_hooks
         self._image_catalog_store = image_catalog_store
+        # PUB-133: test seam for the flow pick's randomness; None means a fresh ``random.Random()``.
+        self._flow_rng: random.Random | None = None
         # #139: platform -> the leased_at this run stamped, used to fence marks.
         self._lease_tokens: dict[str, datetime] = {}
         # #143: tunables are read once, when the orchestrator is built.
@@ -148,6 +153,27 @@ class WorkflowOrchestrator:
             return False
         return bool((sha256 and sha256 in posted_hashes) or (content_hash and content_hash in posted_content_hashes))
 
+    async def _flow_order(self, candidates: list[tuple[str, str]], image_folder: str, *, managed: bool) -> PickOutcome:
+        """PUB-133: the order to try candidates in, ranked by flow or random with the reason; logs one line."""
+        rng = self._flow_rng or random.Random()  # nosec B311 - image ordering, not security
+        rows = None
+        error: str | None = None
+        fallback: str | None = None
+        if self._settings.flow_pick_disabled:
+            fallback = "disabled"
+        elif self._image_catalog_store is None:
+            fallback = "no_database"
+        elif not managed:
+            fallback = "storage_not_managed"
+        else:
+            try:
+                rows = await self._image_catalog_store.flow_snapshot(self._tenant)
+            except Exception as exc:
+                fallback, error = "catalog_read_error", type(exc).__name__
+        outcome = pick_order(candidates, rows, image_folder, rng, fallback=fallback, error=error)
+        log_json(self.logger, logging.INFO, "flow_pick", **outcome.log_fields)
+        return outcome
+
     async def _select_image(
         self, select_filename: str | None = None, respect_posted_state: bool = True
     ) -> _ImageSelection:
@@ -165,6 +191,7 @@ class WorkflowOrchestrator:
         selected_content_hash = ""
         dropbox_list_ms: int | None = None
         selection_ms: int | None = None
+        pick_reason: str | None = None
 
         if use_metadata:
             list_start = now_monotonic()
@@ -178,7 +205,13 @@ class WorkflowOrchestrator:
             posted_hashes = load_posted_hashes()
             posted_content_hashes = load_posted_content_hashes()
 
-            random.shuffle(images_with_hashes)
+            if not select_filename:
+                outcome = await self._flow_order(
+                    [(name, ch or "") for name, ch in images_with_hashes], image_folder, managed=True
+                )
+                position = {name: i for i, name in enumerate(outcome.order)}
+                images_with_hashes.sort(key=lambda item: position[item[0]])
+                pick_reason = outcome.summary
             images = [name for name, _ in images_with_hashes]
 
             if select_filename:
@@ -268,7 +301,10 @@ class WorkflowOrchestrator:
 
             selection_start = now_monotonic()
             posted_hashes = load_posted_hashes()
-            random.shuffle(images)
+            if not select_filename:
+                outcome = await self._flow_order([(name, "") for name in images], image_folder, managed=False)
+                images = outcome.order
+                pick_reason = outcome.summary
             if select_filename:
                 if select_filename not in images:
                     return _ImageSelection(
@@ -317,7 +353,13 @@ class WorkflowOrchestrator:
 
         selection_ms = elapsed_ms(selection_start)
         return _ImageSelection(
-            selected_image, content, selected_hash, selected_content_hash, dropbox_list_ms, selection_ms
+            selected_image,
+            content,
+            selected_hash,
+            selected_content_hash,
+            dropbox_list_ms,
+            selection_ms,
+            pick_reason=pick_reason,
         )
 
     async def execute(
@@ -1090,6 +1132,24 @@ class WorkflowOrchestrator:
             # PUB-131/PUB-133 seam: a publish has succeeded and the image has not moved yet. PUB-133 records
             # the publish on the catalog row here (via self._image_catalog_store), so the archive hook below
             # must keep updating that row in place (store.move) for the column to survive.
+            if (
+                any_success
+                and selected_hash
+                and self._image_catalog_store is not None
+                and not self.config.content.debug
+                and not dry_publish
+                and not preview_mode
+            ):
+                try:
+                    await self._image_catalog_store.mark_published(self._tenant, selected_hash, datetime.now(UTC))
+                except Exception as exc:
+                    log_json(
+                        self.logger,
+                        logging.WARNING,
+                        "flow_pick_history_write_failed",
+                        correlation_id=correlation_id,
+                        error=type(exc).__name__,
+                    )
 
             # 7. Archive if any success and not debug
             archived = False
@@ -1161,6 +1221,7 @@ class WorkflowOrchestrator:
                 source_url=temp_link if preview_mode else None,
                 sha256=selected_hash if preview_mode else None,
                 image_folder=self.config.storage_paths.image_folder if preview_mode else None,
+                pick_reason=sel.pick_reason if preview_mode else None,
             )
         finally:
             if tmp_path and os.path.exists(tmp_path):  # noqa: ASYNC240 — fast local FS check in finally cleanup

@@ -3,6 +3,11 @@
 Usage:
     uv run python -m publisher_v2.tools.catalog plan --host <host> [--folder root|keep|archive] [--limit N]
     uv run python -m publisher_v2.tools.catalog --mode sync --host <host> [--folder ...] [--limit N] [--dry-run]
+    uv run python -m publisher_v2.tools.catalog backfill-history --host <host> [--dry-run]
+
+``backfill-history`` (PUB-133) stamps ``last_published_at`` on catalog rows from ``published``
+publish records, matching by ETag or SHA-256, and never moves a timestamp backwards. A writing
+sync run ends with the same backfill.
 
 ``plan`` is read-only: it lists the root, keep and archive folders (never the remove folder),
 reconciles moved and missing rows on paper, and prints what a sync run would analyse with a cost
@@ -612,9 +617,24 @@ async def run_catalog(
             folder=folder,
             report=report,
         )
+        if writes and session_factory is not None:
+            # PUB-133: an image published before it was catalogued gains its history now. The lock
+            # holds one connection and this uses the other.
+            await _backfill_history(ImageCatalogStore(session_factory), tenant, dry_run=False)
     if report:
         sys.stdout.write(json.dumps(run.summary) + "\n")
     return run
+
+
+async def _backfill_history(store: ImageCatalogStore, tenant: str, *, dry_run: bool) -> dict[str, Any] | None:
+    """Run the publish-history backfill; a database failure is logged (class only) and returns None."""
+    try:
+        counts = await store.backfill_history(tenant, dry_run=dry_run)
+    except Exception as exc:
+        log_json(logger, logging.ERROR, "catalog_history_backfill_failed", error=describe_error(exc))
+        return None
+    log_json(logger, logging.INFO, "catalog_history_backfill", dry_run=dry_run, **counts)
+    return {"status": "ok", "dry_run": dry_run, **counts}
 
 
 async def _run_locked(
@@ -737,7 +757,12 @@ def _positive_int(value: str) -> int:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse CLI arguments: ``plan`` or ``--mode sync``, plus ``--host``, ``--folder``, ``--limit``, ``--dry-run``."""
     parser = argparse.ArgumentParser(description="Catalog a tenant's images (PUB-131).")
-    parser.add_argument("command", nargs="?", choices=["plan"], help="plan: read-only, print what a run would do")
+    parser.add_argument(
+        "command",
+        nargs="?",
+        choices=["plan", "backfill-history"],
+        help="plan: read-only, print what a run would do; backfill-history: stamp publish history (PUB-133)",
+    )
     parser.add_argument("--mode", choices=["sync"], help="sync: analyse the planned images one at a time")
     parser.add_argument("--host", required=True, help="The tenant's host, as the web app sees it")
     parser.add_argument("--folder", choices=FOLDER_CHOICES, help="Only this folder (default: all three)")
@@ -753,6 +778,8 @@ async def _main(args: argparse.Namespace) -> int:
     settings = load_runtime_settings()
     source = get_config_source()
     runtime = await source.get_config(args.host)
+    if args.command == "backfill-history":
+        return await _main_backfill(args, settings, runtime.tenant)
     # Security #4: only a writing sync run fetches the OpenAI key; plan and --dry-run never need it.
     writes = args.mode == "sync" and not args.dry_run
     if writes:
@@ -786,6 +813,25 @@ async def _main(args: argparse.Namespace) -> int:
             with contextlib.suppress(Exception):
                 await analyzer.client.close()
         bind = session_factory.kw.get("bind") if session_factory is not None else None
+        if bind is not None:
+            await bind.dispose()
+
+
+async def _main_backfill(args: argparse.Namespace, settings: Any, tenant: str) -> int:
+    """``backfill-history``: needs a database only (no storage, no OpenAI key)."""
+    session_factory = init_db(settings, pool_size=1, max_overflow=1)
+    if session_factory is None:
+        _err("catalog: no database configured (DATABASE_URL)")
+        return 1
+    try:
+        summary = await _backfill_history(ImageCatalogStore(session_factory), tenant, dry_run=args.dry_run)
+        if summary is None:
+            _err("catalog: the history backfill failed")
+            return 1
+        sys.stdout.write(json.dumps(summary) + "\n")
+        return 0
+    finally:
+        bind = session_factory.kw.get("bind")
         if bind is not None:
             await bind.dispose()
 

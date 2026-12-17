@@ -10,12 +10,14 @@ database failures and stops (AC19). Only the phase-2 hooks swallow store errors.
 
 from __future__ import annotations
 
+import dataclasses
+from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from publisher_v2.db.models import ImageCatalog
+from publisher_v2.db.models import ImageCatalog, PublishRecord
 
 # The columns a duplicate copies from the row that holds the same bytes.
 _COPIED_FIELDS = (
@@ -41,6 +43,28 @@ _COPIED_FIELDS = (
     "status",
     "error_category",
 )
+
+
+@dataclasses.dataclass(frozen=True)
+class FlowRow:
+    """The columns the flow-aware pick reads (PUB-133): no analysis JSON."""
+
+    folder: str
+    filename: str
+    etag: str | None
+    sha256: str | None
+    status: str
+    location: str | None
+    intensity: int | None
+    framing: str | None
+    dhash: str | None
+    captured_at: datetime | None
+    last_published_at: datetime | None
+
+
+def _aware(value: datetime) -> datetime:
+    """UTC-aware form of ``value`` (SQLite hands timezone-aware columns back naive)."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 class ImageCatalogStore:
@@ -161,6 +185,88 @@ class ImageCatalogStore:
                 )
             )
             await session.commit()
+
+    async def mark_published(self, tenant: str, sha256: str, at: datetime) -> int:
+        """Stamp ``last_published_at = at`` on this tenant's rows with ``sha256`` where it is null or older.
+
+        Returns the number of rows changed.
+        """
+        at = _aware(at)
+        async with self._session_factory() as session:
+            stmt = (
+                update(ImageCatalog)
+                .where(
+                    ImageCatalog.tenant == tenant,
+                    ImageCatalog.sha256 == sha256,
+                    or_(ImageCatalog.last_published_at.is_(None), ImageCatalog.last_published_at < at),
+                )
+                .values(last_published_at=at)
+            )
+            result = await session.execute(stmt)
+            await session.commit()
+            return int(getattr(result, "rowcount", 0) or 0)
+
+    async def flow_snapshot(self, tenant: str) -> list[FlowRow]:
+        """Return the flow columns of every row of ``tenant``, without the analysis JSON."""
+        async with self._session_factory() as session:
+            stmt = select(
+                ImageCatalog.folder,
+                ImageCatalog.filename,
+                ImageCatalog.etag,
+                ImageCatalog.sha256,
+                ImageCatalog.status,
+                ImageCatalog.location,
+                ImageCatalog.intensity,
+                ImageCatalog.framing,
+                ImageCatalog.dhash,
+                ImageCatalog.captured_at,
+                ImageCatalog.last_published_at,
+            ).where(ImageCatalog.tenant == tenant)
+            return [FlowRow(*row) for row in (await session.execute(stmt)).all()]
+
+    async def backfill_history(self, tenant: str, *, dry_run: bool = False) -> dict[str, int]:
+        """Stamp history from ``published`` publish records (PUB-133 scope 4).
+
+        Takes the latest ``finished_at`` per ``content_hash`` and stamps every catalog row whose
+        ``etag`` or ``sha256`` equals it, never moving a timestamp backwards. Uses one connection.
+        Returns ``hashes_matched``, ``hashes_unmatched`` and ``records_updated`` (what a dry run would update).
+        """
+        async with self._session_factory() as session:
+            published = (
+                await session.execute(
+                    select(PublishRecord.content_hash, PublishRecord.finished_at).where(
+                        PublishRecord.tenant == tenant,
+                        PublishRecord.status == "published",
+                        PublishRecord.finished_at.is_not(None),
+                    )
+                )
+            ).all()
+            latest: dict[str, datetime] = {}
+            for content_hash, finished in published:
+                moment = _aware(finished)
+                if content_hash not in latest or moment > latest[content_hash]:
+                    latest[content_hash] = moment
+            rows = (await session.execute(select(ImageCatalog).where(ImageCatalog.tenant == tenant))).scalars().all()
+            matched: set[str] = set()
+            updated = 0
+            for row in rows:
+                candidates = [(h, latest[h]) for h in {row.etag, row.sha256} if h and h in latest]
+                if not candidates:
+                    continue
+                matched.update(h for h, _ in candidates)
+                best = max(moment for _, moment in candidates)
+                if row.last_published_at is not None and _aware(row.last_published_at) >= best:
+                    continue
+                updated += 1
+                if not dry_run:
+                    row.last_published_at = best
+            if not dry_run:
+                await session.commit()
+            return {
+                "hashes_matched": len(matched),
+                "hashes_unmatched": len(latest) - len(matched),
+                "records_updated": updated,
+            }
 
     @staticmethod
     async def _get(session: AsyncSession, tenant: str, folder: str, filename: str) -> ImageCatalog | None:

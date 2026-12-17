@@ -124,6 +124,8 @@ class ImageCatalog(Base):
     error_category: Mapped[str | None] = mapped_column(String(32), nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     sidecar_written: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # PUB-133: when this image's bytes were last published (any platform succeeded).
+    last_published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
