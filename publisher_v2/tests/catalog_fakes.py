@@ -474,3 +474,55 @@ def summary_from(stdout: str) -> dict[str, Any]:
             found = data
     assert found is not None, "no JSON summary line with 'status' on stdout"
     return found
+
+
+# --- phase 2: hooks and vision results ----------------------------------------------------
+
+
+def vision_result(labels: dict[str, Any] | None = None, **analysis_overrides: Any) -> Any:
+    """A ``VisionResult`` as ``analyze_detailed`` returns it: a plain analysis plus the closed-choice labels."""
+    from publisher_v2.core.models import ImageAnalysis
+    from publisher_v2.services.ai import VisionResult
+    from publisher_v2.services.catalog_labels import CatalogLabels
+
+    fields: dict[str, Any] = {
+        "description": "A kneeling figure in jute rope",
+        "mood": "patient",
+        "tags": ["rope_art"],
+        "nsfw": False,
+        "safety_labels": [],
+        "sd_caption": SD_CAPTION,
+    }
+    fields.update(analysis_overrides)
+    return VisionResult(
+        analysis=ImageAnalysis(**fields),
+        labels=CatalogLabels(**(LABELS if labels is None else labels)),
+        raw_json=None,
+        finish_reason="stop",
+        refusal=None,
+        usage=None,
+        substitutions=[],
+    )
+
+
+def broken_store() -> Any:
+    """A real ``ImageCatalogStore`` whose every database call fails with a secret-laden ``OperationalError``."""
+    from sqlalchemy.exc import OperationalError
+
+    from publisher_v2.db.image_catalog_store import ImageCatalogStore
+
+    def _factory() -> Any:
+        raise OperationalError("SELECT secret-statement", {"p": "secret-param"}, Exception("password=hunter2"))
+
+    return ImageCatalogStore(_factory)  # type: ignore[arg-type]
+
+
+def assert_hook_failure_logged(caplog: Any) -> None:
+    """A ``catalog_hook_failed`` WARNING that names the error class and leaks neither message nor SQL."""
+    records = [r for r in caplog.records if "catalog_hook_failed" in r.getMessage()]
+    assert records, "no catalog_hook_failed log line"
+    assert all(r.levelname == "WARNING" for r in records)
+    text = "\n".join(r.getMessage() for r in records)
+    assert "OperationalError" in text
+    for secret in ("hunter2", "secret-statement", "secret-param"):
+        assert secret not in text

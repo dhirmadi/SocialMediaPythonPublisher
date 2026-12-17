@@ -21,10 +21,12 @@ from pydantic import BaseModel
 from publisher_v2.config.library_folders import resolve_folder
 from publisher_v2.config.runtime_settings import RuntimeSettings
 from publisher_v2.config.schema import StoragePathConfig
+from publisher_v2.services.catalog_hooks import CatalogHooks
 from publisher_v2.services.storage_protocol import ObjectStorageProtocol
 from publisher_v2.utils.logging import log_json
 from publisher_v2.utils.memory_io import reader_over
 from publisher_v2.web.auth import require_admin, require_auth
+from publisher_v2.web.catalog_sync import request_catalog_sync
 from publisher_v2.web.dependencies import get_request_service
 from publisher_v2.web.service import WebImageService
 from publisher_v2.web.settings import get_runtime_settings
@@ -450,6 +452,12 @@ def _invalidate_listing(service: WebImageService) -> None:
     service.invalidate_image_listing()
 
 
+def _catalog_hooks(service: Any) -> CatalogHooks | None:
+    """The service's catalog hooks (PUB-131), or None; the isinstance guard keeps mock services working."""
+    hooks = getattr(service, "catalog_hooks", None)
+    return hooks if isinstance(hooks, CatalogHooks) else None
+
+
 async def _upload_to_storage(
     service: WebImageService, filename: str, data: bytes | bytearray, content_type: str, overwrite: bool = False
 ) -> dict[str, Any]:
@@ -466,6 +474,9 @@ async def _upload_to_storage(
         )
     await storage.put_object(key, data, content_type)
     _invalidate_listing(service)
+    hooks = _catalog_hooks(service)
+    if overwrite and hooks is not None:
+        await hooks.mark_changed(filename)
     return {"key": key, "size": len(data)}
 
 
@@ -482,6 +493,9 @@ async def _delete_from_storage(service: WebImageService, filename: str) -> dict[
         raise FileNotFoundError(f"File not found: {filename}")
     await storage.delete_object(key)
     _invalidate_listing(service)
+    hooks = _catalog_hooks(service)
+    if hooks is not None:
+        await hooks.removed(filename)
 
     stem = os.path.splitext(filename)[0]
     sidecar_key = f"{folder.strip('/')}/{stem}.txt".lstrip("/")
@@ -540,6 +554,9 @@ async def _move_in_storage(
         )
     await storage.move_object(src_key, dst_key)
     _invalidate_listing(service)
+    hooks = _catalog_hooks(service)
+    if hooks is not None:
+        await hooks.moved(filename, source=source_folder, target=target_folder)
 
     stem = os.path.splitext(filename)[0]
     sidecar_src = f"{src_folder.strip('/')}/{stem}.txt".lstrip("/")
@@ -832,6 +849,7 @@ async def upload_file(
 
     result = await _upload_to_storage(service, filename, data, content_type, overwrite=overwrite)
     log_json(logger, logging.INFO, "library_upload", filename=filename, size=len(data))
+    request_catalog_sync(request, service)
     return LibraryUploadResponse(**result)
 
 

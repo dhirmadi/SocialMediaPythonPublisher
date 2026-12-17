@@ -150,6 +150,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # and only then drop the process settings (#143).
     from publisher_v2.db import dispose_engine
 
+    # PUB-131: cancel pending or running catalog syncs before the engine they use goes away.
+    sync_scheduler = getattr(app.state, "catalog_sync", None)
+    if sync_scheduler is not None:
+        try:
+            await sync_scheduler.aclose()
+        except Exception:
+            _logger.warning("catalog_sync_close_failed", exc_info=True)
+
     try:
         await dispose_engine()
     except Exception:

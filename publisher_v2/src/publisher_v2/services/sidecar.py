@@ -129,9 +129,11 @@ async def generate_and_upload_sidecar(
 
     except Exception as exc:
         duration = elapsed_ms(start_time)
+        # An if_absent write that meets an existing sidecar (412) is the expected conflict, not a fault.
+        expected_conflict = if_absent and "status=412" in describe_error(exc)
         log_json(
             logger,
-            logging.ERROR,
+            logging.INFO if expected_conflict else logging.ERROR,
             f"{log_prefix}_error",
             image=filename,
             # PUB-131 AC9: class, HTTP status and code only; storage messages can name the endpoint.
@@ -314,7 +316,7 @@ async def update_sidecar_with_caption(
             logging.ERROR,
             "sidecar_caption_update_error",
             image=filename,
-            error=str(exc),
+            error=describe_error(exc),
             correlation_id=correlation_id,
             sidecar_caption_update_ms=duration,
         )

@@ -51,15 +51,18 @@ from publisher_v2.core.workflow import ALREADY_PUBLISHED_ERROR, WorkflowOrchestr
 from publisher_v2.db import get_session_factory  # noqa: E402
 from publisher_v2.db.caption_draft_store import CaptionDraftStore  # noqa: E402
 from publisher_v2.db.caption_store import CaptionStore  # noqa: E402
+from publisher_v2.db.image_catalog_store import ImageCatalogStore  # noqa: E402
 from publisher_v2.db.publish_store import PublishStore  # noqa: E402
 from publisher_v2.services.ai import (  # noqa: E402
     AIService,
     CaptionGeneratorOpenAI,
     NullAIService,
     VisionAnalyzerOpenAI,
+    VisionResult,
     add_learned_voice_examples,
     sample_voice_examples,
 )
+from publisher_v2.services.catalog_hooks import CatalogHooks  # noqa: E402
 from publisher_v2.services.managed_storage import ManagedStorage, is_fingerprint  # noqa: E402
 from publisher_v2.services.publishers import build_publishers  # noqa: E402
 from publisher_v2.services.publishers.base import Publisher  # noqa: E402
@@ -73,7 +76,7 @@ from publisher_v2.services.storage_protocol import (  # noqa: E402
 )
 from publisher_v2.services.usage_meter import UsageMeter  # noqa: E402
 from publisher_v2.utils.captions import angle_history_depth  # noqa: E402
-from publisher_v2.utils.logging import log_json  # noqa: E402
+from publisher_v2.utils.logging import describe_error, log_json  # noqa: E402
 from publisher_v2.web.models import AnalysisResponse, CurationResponse, ImageResponse, PublishResponse  # noqa: E402
 
 
@@ -205,6 +208,9 @@ class WebImageService:
     and avoids duplicating business logic wherever possible.
     """
 
+    # Class default so services built without __init__ (test doubles) read "no catalog".
+    catalog_hooks: CatalogHooks | None = None
+
     # PUB-100: class default so a service built without __init__ (tests, partial wiring)
     # treats drafts as a no-op, like having no database.
     _caption_draft_store: CaptionDraftStore | None = None
@@ -293,6 +299,13 @@ class WebImageService:
 
         self._tenant = runtime.tenant if runtime is not None else "default"
 
+        # PUB-131 phase 2: catalog hooks need a database and managed (R2) storage.
+        self.catalog_hooks: CatalogHooks | None = None
+        if sf is not None and isinstance(storage, ManagedStorage):
+            self.catalog_hooks = CatalogHooks(
+                ImageCatalogStore(sf), self._tenant, cfg.storage_paths, cfg.openai.vision_model, storage=storage
+            )
+
         # Keep legacy behavior for standalone mode: orchestrator is ready immediately.
         # In orchestrator mode we build it lazily to allow late-binding publishers/AI.
         if runtime is None:
@@ -311,6 +324,7 @@ class WebImageService:
                 publish_store=self._publish_store,
                 settings=self._settings,
                 caption_draft_store=self._caption_draft_store,
+                catalog_hooks=self.catalog_hooks,
             )
         else:
             self.orchestrator = None
@@ -452,7 +466,7 @@ class WebImageService:
                 logging.ERROR,
                 "ai_credential_unexpected_error",
                 host=self._runtime.host,
-                error=str(exc),
+                error=describe_error(exc),
             )
             self._start_ai_backoff()
             return None
@@ -546,6 +560,7 @@ class WebImageService:
             publish_store=self._publish_store,
             settings=self._settings,
             caption_draft_store=self._caption_draft_store,
+            catalog_hooks=self.catalog_hooks,
         )
         return self.orchestrator
 
@@ -957,11 +972,26 @@ class WebImageService:
         analysis_source: str | bytes = temp_link
         if self.config.openai.vision_max_dimension > 0:
             analysis_source = await self.storage.download_image(self.config.storage_paths.image_folder, filename)
+        # PUB-131 AC12: with catalog hooks (and no debug) ask for the labels as well; the
+        # analysis itself is the same, and the labels never reach the caption stage.
+        detailed = (
+            getattr(ai.analyzer, "analyze_detailed", None)
+            if self.catalog_hooks is not None and not self.config.content.debug
+            else None
+        )
+        vision_result: VisionResult | None = None
         try:
-            analysis, vision_usage = await asyncio.wait_for(
-                ai.analyzer.analyze(analysis_source),
-                timeout=max(0.05, ai_stage_deadline - time.monotonic()),
-            )
+            if detailed is not None:
+                detailed_result: VisionResult = await asyncio.wait_for(
+                    detailed(analysis_source), timeout=max(0.05, ai_stage_deadline - time.monotonic())
+                )
+                vision_result = detailed_result
+                analysis, vision_usage = detailed_result.analysis, detailed_result.usage
+            else:
+                analysis, vision_usage = await asyncio.wait_for(
+                    ai.analyzer.analyze(analysis_source),
+                    timeout=max(0.05, ai_stage_deadline - time.monotonic()),
+                )
         except TimeoutError as exc:
             raise AIServiceError("ai stage timeout") from exc
         except AIServiceError as exc:
@@ -1134,6 +1164,14 @@ class WebImageService:
                 sidecar_written = True
             except Exception:  # noqa: S110 — error already logged in helper  # nosec B110
                 pass
+
+        if vision_result is not None and self.catalog_hooks is not None:
+            await self.catalog_hooks.record_analysis(
+                filename,
+                vision_result,
+                data=analysis_source if isinstance(analysis_source, bytes) else None,
+                sidecar_written=sidecar_written,
+            )
 
         return AnalysisResponse(
             filename=filename,

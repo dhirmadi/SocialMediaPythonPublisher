@@ -110,6 +110,7 @@ class CatalogRun:
     exit_code: int
     selected: list[tuple[str, str]]
     summary: dict[str, Any]
+    lock_held: bool = False
 
 
 @dataclasses.dataclass
@@ -170,6 +171,14 @@ class _Tally:
 
 def _err(message: str) -> None:
     sys.stderr.write(message + "\n")
+
+
+def _notify(message: str, report: bool) -> None:
+    """Operator line on stderr for the CLI; a log warning when ``report`` is off (the web sync)."""
+    if report:
+        _err(message)
+    else:
+        logger.warning(message)
 
 
 def _sha256(data: bytes) -> str:
@@ -568,8 +577,11 @@ async def run_catalog(
     dry_run: bool = False,
     limit: int | None = None,
     folder: str | None = None,
+    report: bool = True,
 ) -> CatalogRun:
     """Run ``plan`` or ``sync`` for one tenant and print the summary as one JSON line on stdout.
+
+    ``report=False`` (the web sync) prints nothing on stdout or stderr; problems are logged instead.
 
     ``plan`` and ``dry_run`` write nothing and call no OpenAI endpoint (AC11). A sync run
     without a database, or while another run holds the tenant's lock, stops before listing.
@@ -578,14 +590,15 @@ async def run_catalog(
     tally = _Tally(command="sync" if command == "sync" else "plan", model=model)
     writes = command == "sync" and not dry_run
     if writes and (session_factory is None or analyzer is None):
-        _err(
-            "catalog: no database configured (DATABASE_URL) or no OpenAI key; only plan and --dry-run run without them"
+        _notify(
+            "catalog: no database configured (DATABASE_URL) or no OpenAI key; only plan and --dry-run run without them",
+            report,
         )
         return CatalogRun(1, [], tally.summary())
     async with tenant_lock(session_factory, tenant) as acquired:
         if not acquired:
-            _err("catalog: a catalog run is already active for this tenant")
-            return CatalogRun(1, [], tally.summary())
+            _notify("catalog: a catalog run is already active for this tenant", report)
+            return CatalogRun(1, [], tally.summary(), lock_held=True)
         run = await _run_locked(
             command=command,
             storage=storage,
@@ -597,8 +610,10 @@ async def run_catalog(
             dry_run=dry_run,
             limit=limit,
             folder=folder,
+            report=report,
         )
-    sys.stdout.write(json.dumps(run.summary) + "\n")
+    if report:
+        sys.stdout.write(json.dumps(run.summary) + "\n")
     return run
 
 
@@ -614,6 +629,7 @@ async def _run_locked(
     dry_run: bool,
     limit: int | None,
     folder: str | None,
+    report: bool = True,
 ) -> CatalogRun:
     model = tally.model
     folders = catalog_folders(config.storage_paths)
@@ -674,10 +690,10 @@ async def _run_locked(
             break
         await sync.image(item, current)
     if sync.db_streak >= STOP_AFTER:
-        _err(f"catalog: stopped after {STOP_AFTER} database write failures in a row")
+        _notify(f"catalog: stopped after {STOP_AFTER} database write failures in a row", report)
         exit_code = 1
     elif sync.fatal_streak >= STOP_AFTER:
-        _err(f"catalog: stopped after {STOP_AFTER} fatal OpenAI errors in a row")
+        _notify(f"catalog: stopped after {STOP_AFTER} fatal OpenAI errors in a row", report)
         exit_code = 1
     else:
         for row in orphans:
