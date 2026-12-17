@@ -478,7 +478,8 @@ while writing; the owner can overturn any call.
       (about 10 s and $0.001 each).
     - It runs in the web dyno. On Eco, a run longer than 30 minutes after the last web request can be
       killed by idling; rows commit per image, so the next trigger resumes. Uploads of a few hundred
-      images at once should be followed by a CLI sync with the keep-alive in the runbook.
+      images at once should be followed by a CLI sync while pinging `/health/live` every 10 minutes
+      (see `PUB-131_summary.md`, "Production backfill").
     - Env flags: `CATALOG_SYNC_ON_UPLOAD` (default `true`) and `CATALOG_SYNC_DEBOUNCE_SECONDS`
       (default 60).
 
