@@ -4,10 +4,10 @@
 |-------|-------|
 | **ID** | PUB-134 |
 | **Category** | AI |
-| **Priority** | P1 (the models the nightly uses today shut down 2027-01-14) |
+| **Priority** | P1 (the nightly is red, and its bars describe a setup that no longer exists) |
 | **Effort** | M |
 | **Status** | Not Started |
-| **Dependencies** | PUB-095 (reasoning-model request shape, shipped), PUB-089 (Instagram removal, Done), PUB-080 (live baseline procedure, Done). Owner confirmation of production's models before Phase A merges (see Precondition). |
+| **Dependencies** | PUB-129 (built-in default models become `gpt-6-luna`; must be on `main` before Phase B, see Ordering), PUB-089 (Instagram removal, Done), PUB-080 (live baseline procedure, Done) |
 
 ## User Story
 
@@ -25,7 +25,9 @@ fills `OPENAI_SETTINGS` with `{}`, and the publisher's built-in defaults apply: 
 the captions and `gpt-4o` (the analyzer's model) judges the best-of-three drafts (PUB-105). The
 orchestrator's item to move the platform to `gpt-6-luna` for both closed on 2026-11-29
 (platform-orchestrator #270). OpenAI shuts down `gpt-4o` and `gpt-4o-mini` on 2027-01-14, so the
-nightly as written stops working on that date regardless.
+nightly as written stops working on that date regardless. PUB-129 fixes the cause by changing the
+built-in defaults. What is left for this item is that nothing in a snapshot or report says which
+models wrote it, and that the bars (defect 3) must be re-derived once the models change.
 
 **2. It measures a platform production no longer has.** The nightly captions every platform that
 has a file under `tests/fixtures/captions/history/`: `email`, `instagram`, `telegram`. PUB-089
@@ -59,23 +61,24 @@ nights, every time on one bar (`tfidf_bigram_cosine`, scores 0.0056 to 0.0066 ag
 
 ## Desired Outcome
 
-- The nightly generates and judges with the models production uses, pinned in one place in the
-  harness, so the workflow and a local run cannot differ.
+- The nightly keeps running on the publisher's built-in default models, which PUB-129 makes the
+  models production uses. This item names no model anywhere.
 - The nightly captions only platforms that still have their own entry in the static caption
   registry.
 - Every nightly snapshot records which models wrote it.
 - The failure line names the upstream exception class, HTTP status and OpenAI error code, and
   never prints an upstream message.
-- The committed baseline runs and bars come from the pinned models and live platforms.
+- The committed baseline runs and bars come from those models and the live platforms.
 
-## Precondition (owner)
+## Ordering
 
-The pin is `gpt-6-luna` for both models. The evidence is indirect: platform-orchestrator #270
-("move platform AI to gpt-6-luna") is closed and the orchestrator's configuration reference gives
-`gpt-6-luna` as the default for `PLATFORM_AI_CAPTION_MODEL` and `PLATFORM_AI_VISION_MODEL`. Nobody
-read the live values while this item was written. Before Phase A merges, the owner confirms the two
-values production runs. If they differ from `gpt-6-luna`, the two constants take the confirmed
-values and nothing else in this item changes.
+- **Phase A and PUB-129 can merge in either order.** Phase A names no model: it records whatever
+  models the service was built with.
+- **Phase B starts only when both are on `main`.** The baseline runs must come from the models the
+  nightly will keep using. AC19 fails a baseline run taken on anything else.
+- Production already runs `gpt-6-luna` for captions and vision (orchestrator setting; the image
+  catalog reference records that production's rows were written by it on 2026-12-17). Once
+  PUB-129 is on `main`, the nightly and production use the same models.
 
 ## Scope
 
@@ -83,13 +86,12 @@ values and nothing else in this item changes.
 
 Phase A, code (TDD, no fixture data changes):
 
-- `scripts/caption_eval.py`: pinned nightly models, platform selection, snapshot provenance,
-  safe failure detail.
+- `scripts/caption_eval.py`: platform selection, snapshot provenance, safe failure detail.
 - `.github/workflows/caption-eval-nightly.yml`: upload the report on every run that was not
   cancelled, so baseline runs can be collected from Actions whether or not they score green.
 - The two doc passages that describe the nightly.
 
-Phase B, data (operator-assisted, its own PR, after Phase A is on `main`):
+Phase B, data (operator-assisted, its own PR, after Phase A and PUB-129 are on `main`):
 
 - Twenty live `--nightly` runs on `main`, replacing `baseline_runs/run1.json` to `run10.json`.
 - `snapshot.json` and `caption_eval_thresholds.json` regenerated from them.
@@ -101,16 +103,16 @@ Phase B, data (operator-assisted, its own PR, after Phase A is on `main`):
 - The publisher's built-in default models (`config/schema.py` `vision_model` / `caption_model`,
   and the same two literals in `config/loader.py` `_load_openai_settings_from_env`). They are
   still `gpt-4o` / `gpt-4o-mini` and stop existing on 2027-01-14 for any deployment that sets no
-  model. PUB-129 owns that change. This item works whichever lands first: the nightly's models
-  are passed explicitly (AC1, AC2) and do not read the defaults.
+  model. PUB-129 owns that change, and with it the nightly's models: the nightly keeps running on
+  the built-in defaults, and this item adds no model name to the harness or the workflow.
 - The bar scheme itself (worst score across the baseline runs, plus the 10% margin). PUB-080's
   remedy for noise stays "add runs, do not widen the margin".
 - The `closing_question_share` bar. It stays fixed at 0.50 (PUB-094).
 - Alerting on a red nightly.
 - Reading the model from the orchestrator at run time. The nightly has no orchestrator access and
   must not gain it.
-- A guard against deriving bars from snapshots of mixed models. AC19 pins every committed baseline
-  run to the nightly's models, which covers the case that matters.
+- A guard against deriving bars from snapshots of mixed models. AC19 holds every committed
+  baseline run to one model pair, which covers the case that matters.
 - `--rolling`, `--score`, `--calibrate` and `--judge` model selection. Their failure line changes
   only because they share the failure helper (AC14, AC15).
 - Everything under `publisher_v2/src/`. No production code changes in this item, so the judge
@@ -123,18 +125,8 @@ implementation) or **pin** (the behaviour holds today and the test guards it; th
 the test engineer which is which). Phase B's criteria are pinned by tests written in Phase B's PR,
 because they assert the committed fixture data.
 
-### Phase A: nightly models (`scripts/caption_eval.py`)
-
-- **AC1** (red) Given `--nightly`, when `run_nightly` builds its service, then it calls
-  `build_service` with the keyword arguments `caption_model=NIGHTLY_CAPTION_MODEL` and
-  `vision_model=NIGHTLY_VISION_MODEL`, and both constants equal `"gpt-6-luna"`.
-- **AC2** (red) Given `OPENAI_SETTINGS` in the environment naming some other `caption_model` and
-  `vision_model`, when `build_service(caption_model=X, vision_model=Y)` is called, then the
-  returned service's generator has model `X` and its analyzer has model `Y`. The signature is
-  `build_service(system_prompt=None, role_prompt=None, caption_model=None, vision_model=None)`.
-- **AC3** (pin) Given the same environment, when `build_service()` is called with no overrides
-  (as `--rolling` without `--model` does for the models), then the generator and the analyzer have
-  the environment's models.
+AC1 to AC3 pinned the nightly's models inside the harness. They were removed on 2026-12-18: PUB-129
+owns the models. The numbers are not reused.
 
 ### Phase A: platforms (`scripts/caption_eval.py`)
 
@@ -154,10 +146,12 @@ nightly's platforms: the history platforms that have their own registry entry, s
 
 ### Phase A: provenance (`scripts/caption_eval.py`)
 
-- **AC7** (red) Given a successful `--nightly` run, when it writes its output, then the top-level
-  object of `snapshot.json` holds `caption_model` and `vision_model` (the two constants) beside
-  `entries`, and `report.md` holds the line
-  `Models: caption=<NIGHTLY_CAPTION_MODEL>, vision/judge=<NIGHTLY_VISION_MODEL>`.
+- **AC7** (red, two tests) Given a service whose generator has `model` X and whose analyzer has
+  `model` Y, when `--nightly` succeeds, then the top-level object of `snapshot.json` holds
+  `caption_model: X` and `vision_model: Y` beside `entries`, and `report.md` holds the line
+  `Models: caption=X, vision/judge=Y`. Given a service whose generator or analyzer has no `model`
+  attribute (the fakes in the existing tests), then the run still succeeds, the missing value is
+  `null` in `snapshot.json` and `unknown` in the report line.
 - **AC8** (pin) Given a snapshot, when it is scored with and without the two provenance keys,
   then `score_snapshot` returns equal tables.
 
@@ -218,9 +212,8 @@ log capture and the `SystemExit` message.
 ### Phase B: data (`publisher_v2/tests/fixtures/captions/`)
 
 - **AC19** Given the committed fixtures, when `baseline_runs/run*.json` are read, then every file
-  has 20 entries, `caption_model == NIGHTLY_CAPTION_MODEL`,
-  `vision_model == NIGHTLY_VISION_MODEL`, and `captions` keys of exactly `email` and `telegram` in
-  every entry.
+  has 20 entries, `caption_model == "gpt-6-luna"`, `vision_model == "gpt-6-luna"`, and `captions`
+  keys of exactly `email` and `telegram` in every entry.
 - **AC20** Given the committed fixtures, when `load_history` reads them, then its keys are exactly
   `email` and `telegram` (`history/instagram.json` is deleted).
 - **AC21** Given the committed fixtures, when the bars are derived from all baseline runs with
@@ -234,11 +227,11 @@ log capture and the `SystemExit` message.
 
 ### Documentation (review-checked, no test)
 
-- **AC23** Given Phase A's PR, when it is reviewed, then these describe the pinned models and the
-  platform rule: the `--nightly` paragraph of the module docstring and the `build_generator` /
-  `build_service` docstrings in `scripts/caption_eval.py`; section 6 of
-  `docs_v2/07_AI/AI_PROMPTS_AND_MODELS.md`; and the `ZERO_BAR_EPSILON` comment, which states the
-  pool as 40 captions (smallest nonzero rate 1/40 = 0.025).
+- **AC23** Given Phase A's PR, when it is reviewed, then the `--nightly` paragraph of the module
+  docstring in `scripts/caption_eval.py` and section 6 of `docs_v2/07_AI/AI_PROMPTS_AND_MODELS.md`
+  state the platform rule, that the nightly runs on the publisher's built-in default models, and
+  that each snapshot records them; and the `ZERO_BAR_EPSILON` comment states the pool as 40
+  captions (smallest nonzero rate 1/40 = 0.025).
 - **AC24** Given Phase B's PR, when it is reviewed, then `tests/fixtures/captions/README.md`
   records the model pair, the `main` commit, the dates, the Actions run ids and the platform set
   of the baseline runs; says which bar is fixed by hand and which are derived; and holds a table of
@@ -253,32 +246,33 @@ log capture and the `SystemExit` message.
 
 ## Implementation Notes
 
-- **Pinned models.** Two module constants in `scripts/caption_eval.py`, with a comment naming the
-  orchestrator settings they mirror (`PLATFORM_AI_CAPTION_MODEL`, `PLATFORM_AI_VISION_MODEL`).
-  `build_service` already accepts `caption_model` and applies it with
-  `config.openai.model_copy(update=...)` (PUB-102). The analyzer needs the same treatment for
-  `vision_model`: `AIService` builds its default judge as
-  `CaptionJudge(self.analyzer.client, self.analyzer.model)`.
-- **Why explicit arguments, not the environment.** Baseline runs may be made locally, where `.env`
-  can carry `OPENAI_SETTINGS`. An override applied after the config is loaded (AC2) wins over it.
-  Deriving bars from a different model than the scheduled run uses is the failure this item exists
-  to remove.
+- **Models.** `run_nightly` keeps calling `build_service()` with no arguments, and
+  `build_service` keeps its signature. The provenance values are read from the service it returns:
+  `service.generator.model` and `service.analyzer.model`. The second is also the judge's model,
+  because `AIService` builds its default judge as
+  `CaptionJudge(self.analyzer.client, self.analyzer.model)`. Read them with a `None` default: the
+  seam is typed `Any` and the existing tests pass services without those attributes (AC7).
+- **Why no pin.** An earlier draft pinned the models in the harness. With PUB-129 that would name
+  the model in a third place (publisher defaults, orchestrator, harness) for no gain. A local run
+  can still differ from the scheduled one when `.env` carries `OPENAI_SETTINGS`; that is why
+  Phase B collects its runs from Actions, where the workflow passes no settings (AC18), and why
+  AC19 checks the recorded models of every committed run.
 - **Platform selection** replaces `sorted(history) or ["telegram"]` in both `_generate_snapshot`
   and `render_prompts`. `build_specs` keeps its `generic` fallback: tests and `--rolling` use it.
   The `history` passed to the service stays unfiltered; an existing test pins that.
 - **Between Phase A and Phase B the scheduled nightly is expected to be red on scoring**: it
-  writes two-platform captions from the pinned models and scores them against three-platform
-  `gpt-4o-mini` bars. The offline `caption-eval` job in `code-quality.yml` stays green, because
+  writes two-platform captions and scores them against three-platform `gpt-4o-mini` bars. The offline `caption-eval` job in `code-quality.yml` stays green, because
   Phase A changes no committed fixture. Keep the gap short.
 - **Failure detail** is one helper used by `_generation_failed`, which `run_nightly`,
   `run_rolling` and `_run_judge` already share. It does not use
   `publisher_v2.utils.logging.describe_error`: that helper passes `code` through unfiltered,
   which suits mixed-case storage error codes in application logs, while this line goes to a public
   Actions log and gets the stricter rule above.
-- **Phase B procedure.** After Phase A is on `main`:
+- **Phase B procedure.** After Phase A and PUB-129 are on `main`:
   1. Dispatch the workflow twenty times, **one at a time**, waiting for each to finish:
      `gh workflow run "Caption Eval Nightly"`. The workflow's concurrency group keeps a single
-     pending run, so a second dispatch made while one is queued replaces it.
+     pending run, so a second dispatch made while one is queued replaces it. Read the first run's
+     report before dispatching the rest: its `Models:` line must name `gpt-6-luna` twice.
   2. For each run: `gh run download <id> -n caption-eval-report`, copy its `snapshot.json` to
      `baseline_runs/run<N>.json`. A run whose regenerate step failed has no snapshot; dispatch
      another.
@@ -297,16 +291,18 @@ log capture and the `SystemExit` message.
 
 ## Risks
 
-- **Re-baselining makes today's output the reference.** If captions got worse when production
-  changed models (`gpt-6-luna` is sent no frequency or presence penalty), the new bars absorb
+- **Re-baselining makes today's output the reference.** If captions got worse when the models
+  changed (`gpt-6-luna` is sent no frequency or presence penalty), the new bars absorb
   that. The old-against-new bar table (AC24) is there so the owner sees every bar that loosened,
   and by how much, before merging Phase B.
-- **The pin can go stale.** If the orchestrator moves the platform model again, the nightly keeps
-  measuring the old one and stays green. The report line (AC7) and the constants' comment make the
-  pin visible; nothing detects the drift. Moving the pin means repeating Phase B.
-- **A wrong judge model fails quietly.** Best-of-n judging fails open: when the judge call fails,
-  every draft passes and the run logs `caption_candidate_judge_failed`. A mistyped
-  `NIGHTLY_VISION_MODEL` therefore gives a green nightly with unjudged captions. Check the first
+- **The defaults and production can drift apart.** The nightly follows the publisher's built-in
+  defaults; production follows the orchestrator's setting. Nothing ties the two together. If the
+  orchestrator moves the platform model again, the nightly keeps measuring the old one and stays
+  green. The report line (AC7) makes the nightly's models visible; nothing detects the drift.
+  Changing the defaults later means repeating Phase B if the bars are then missed.
+- **A failing judge is quiet.** Best-of-n judging fails open: when the judge call fails, every
+  draft passes and the run logs `caption_candidate_judge_failed`. PUB-129 moves the judge to a new
+  model, so a judge that fails on it gives a green nightly with unjudged captions. Check the first
   run's log for that line (Success Metrics).
 - **Noise remains.** Bars from the worst of twenty runs plus 10% will still produce occasional red
   nights with nothing wrong. Twenty runs instead of ten is the cheap part of the remedy; the bar
@@ -317,7 +313,7 @@ log capture and the `SystemExit` message.
 
 ## Success Metrics
 
-- The first scheduled run after Phase A merges has the line
+- The first scheduled run after Phase A and PUB-129 are both on `main` has the line
   `Models: caption=gpt-6-luna, vision/judge=gpt-6-luna` in its report and no
   `caption_candidate_judge_failed` line in its log.
 - After Phase B merges, at least 8 of the next 10 scheduled nights are green with no caption-path
@@ -331,10 +327,10 @@ log capture and the `SystemExit` message.
   PUB-095 (reasoning-model request shape), PUB-102, PUB-105 (best-of-n judge on the analyzer's
   model), PUB-131 (`describe_error`).
 - PUB-129 (retiring default models; a proposal, not yet on `main`). It moves the publisher's
-  built-in defaults to `gpt-6-luna` and records an owner decision of 2026-12-05 to re-set the
-  nightly bars only if runs actually miss them. Phase B here re-baselines for a second reason,
-  the platform set changing from three to two; whether that still needs the owner's yes is listed
-  in the handoff's outstanding decisions.
+  built-in defaults to `gpt-6-luna`, which is what puts the nightly on production's models. It
+  also records an owner decision of 2026-12-05 to re-set the nightly bars only if runs actually
+  miss them, as a separate change. Phase B is that change; see the handoff's outstanding
+  decisions.
 - dhirmadi/platform-orchestrator #270 (platform AI moved to `gpt-6-luna`), closed 2026-11-29. Not
   closed by this item.
 - PR #324 (`chore/caption-eval-nightly`): the nightly's own standing PR. Not closed by this item.
@@ -342,6 +338,9 @@ log capture and the `SystemExit` message.
   bars missed).
 
 ---
+
+2026-12-18: model pin removed after hardening (AC1 to AC3 dropped, AC7, AC19 and AC23 reworded).
+The models are PUB-129's; this item depends on it for Phase B. Owner decision.
 
 2026-12-18: spec hardened for Claude Code handoff (independent architect and security reviews; see
 the handoff's hardening report).
