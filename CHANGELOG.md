@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - PUB-134: The Nightly Caption Eval Measures What Production Writes
+- **Platforms:** the nightly captions only platforms with their own entry in the caption registry (`email`, `telegram`); the removed Instagram style is no longer scored
+- **Provenance:** every snapshot records `caption_model` and `vision_model`, and the report carries a `Models:` line
+- **Failure line:** a failed run names the upstream error class, HTTP status and OpenAI error code (`cause=… status=… code=…`) under strict allow-list rules; the upstream message stays withheld
+- **Workflow:** the report artifact is uploaded on every run that was not cancelled, not only on failures
+- **Baseline:** bars re-derived from twenty live `gpt-6-luna` runs on `main` at `8d1ba34`; `closing_question_share` stays fixed at 0.5. The fixtures README compares old and new bars like for like: six loosened, two tightened
+- No production code changed; nothing to deploy
+
 ### Added - PUB-133: Flow-Aware Image Pick
 - **Pick:** the daily image follows a flow: a few days in one location, intensity changing gradually. The pure ranker `services/flow_pick.py` orders candidates by location run, five tiers (target location, other location, `other`/null, near-duplicate, uncatalogued) and a soft score. Nothing is stored; the flow follows from the publish history
 - **History:** migration 008 adds `pv2_image_catalog.last_published_at`, keyed by SHA-256. It is written after a publish where any platform succeeded (not preview, debug or dry-publish), before the archive; a failed write logs `flow_pick_history_write_failed` and never fails the publish

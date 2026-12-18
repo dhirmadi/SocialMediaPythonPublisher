@@ -6,8 +6,18 @@
 | **Category** | AI |
 | **Priority** | P1 (the nightly is red, and its bars describe a setup that no longer exists) |
 | **Effort** | M |
-| **Status** | In Progress (Phases A and B implemented) |
+| **Status** | Done |
+| **Shipped date** | 2026-12-18 |
 | **Dependencies** | PUB-129 (built-in default models become `gpt-6-luna`; must be on `main` before Phase B, see Ordering), PUB-089 (Instagram removal, Done), PUB-080 (live baseline procedure, Done) |
+
+**Verified:** PRs [#400](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/400) (Phase A, merge commit
+`8d1ba34`) and [#401](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/401) (Phase B, merge commit
+`ccf66b9`). Nothing to deploy: the item changes a script, a workflow, tests and fixtures. Delivery review on
+`ccf66b9`, 2026-12-18: approved with notes, 23 of 23 criteria; 2630 passed / 2 skipped in random order (seed
+3985667617), coverage 94.53% overall; ruff check + ruff format --check clean; mypy clean. First run against the
+new bars: Actions run 50331471368 (manual dispatch on `ccf66b9`), every step green, `Models:` line naming
+`gpt-6-luna` twice. Not yet observable on the shipping date: the Success Metrics that need scheduled nights
+(at least 8 of 10 green) or a real generation failure.
 
 ## User Story
 
@@ -135,24 +145,24 @@ A platform "has its own registry entry" when its name is a key of
 nightly's platforms: the history platforms that have their own registry entry, sorted, or
 `["telegram"]` when none does. `_generate_snapshot` and `render_prompts` both use it.
 
-- **AC4** (red) Given a fixtures directory with history files for `email`, `instagram` and
+- **AC4** ✅ (red) Given a fixtures directory with history files for `email`, `instagram` and
   `telegram`, when `_generate_snapshot` runs, then every call to the service receives specs with
   exactly the keys `email` and `telegram`, every snapshot entry's `captions` has exactly those
   keys, and the `history` argument is still the full, unfiltered fixture history.
-- **AC5** (red) Given a fixtures directory whose only history file is for `instagram`, when
+- **AC5** ✅ (red) Given a fixtures directory whose only history file is for `instagram`, when
   `_generate_snapshot` runs, then it captions `telegram` alone.
-- **AC6** (red) Given the fixtures directory of AC4, when `render_prompts` runs, then every
+- **AC6** ✅ (red) Given the fixtures directory of AC4, when `render_prompts` runs, then every
   `_build_multi_prompt` call receives specs with exactly the keys `email` and `telegram`.
 
 ### Phase A: provenance (`scripts/caption_eval.py`)
 
-- **AC7** (red, two tests) Given a service whose generator has `model` X and whose analyzer has
+- **AC7** ✅ (red, two tests) Given a service whose generator has `model` X and whose analyzer has
   `model` Y, when `--nightly` succeeds, then the top-level object of `snapshot.json` holds
   `caption_model: X` and `vision_model: Y` beside `entries`, and `report.md` holds the line
   `Models: caption=X, vision/judge=Y`. Given a service whose generator or analyzer has no `model`
   attribute (the fakes in the existing tests), then the run still succeeds, the missing value is
   `null` in `snapshot.json` and `unknown` in the report line.
-- **AC8** (pin) Given a snapshot, when it is scored with and without the two provenance keys,
+- **AC8** ✅ (pin) Given a snapshot, when it is scored with and without the two provenance keys,
   then `score_snapshot` returns equal tables.
 
 ### Phase A: failure detail (`scripts/caption_eval.py`)
@@ -179,69 +189,69 @@ In every test of this section the fake cause carries the marker `ZQXLEAKYKEY` in
 `__str__` and `__repr__` raise, and the test asserts the marker is absent from stdout, stderr, the
 log capture and the `SystemExit` message.
 
-- **AC9** (red) Given a cause with `status_code == 401` and `code == "invalid_api_key"`, when
+- **AC9** ✅ (red) Given a cause with `status_code == 401` and `code == "invalid_api_key"`, when
   `--nightly` fails, then the exit message contains `cause=<its class name>`, `status=401` and
   `code=invalid_api_key`, and still contains `caption generation failed` and `withheld`.
-- **AC10** (red) Given a cause whose `code` is one of `"sk-ZQXLEAKYKEY"`, `"invalid_api_key\n"`,
+- **AC10** ✅ (red) Given a cause whose `code` is one of `"sk-ZQXLEAKYKEY"`, `"invalid_api_key\n"`,
   `""`, a 41-character lowercase string, an instance of a `str` subclass, an `int` or a `dict`,
   when `--nightly` fails, then the message contains `code=unrecognised`.
-- **AC11** (red) Given a cause whose `status_code` is one of `True`, `99999`, `"401"` or an
+- **AC11** ✅ (red) Given a cause whose `status_code` is one of `True`, `99999`, `"401"` or an
   instance of an `int` subclass, when `--nightly` fails, then the message contains `status=none`.
-- **AC12** (red) Given a cause whose class name is not a plain identifier (it contains a newline),
+- **AC12** ✅ (red) Given a cause whose class name is not a plain identifier (it contains a newline),
   when `--nightly` fails, then the message contains `cause=unrecognised` and no newline.
-- **AC13** (red) Given a cause with neither `status_code` nor `code` (a connection error), when
+- **AC13** ✅ (red) Given a cause with neither `status_code` nor `code` (a connection error), when
   `--nightly` fails, then the message contains `cause=<its class name> status=none code=none`.
-- **AC14** (red) Given an `AIServiceError` with no `__cause__`, when `--nightly` fails and when
+- **AC14** ✅ (red) Given an `AIServiceError` with no `__cause__`, when `--nightly` fails and when
   `--judge` fails, then each message contains `cause=none status=none code=none`. (`CaptionJudge`
   raises its error `from None`, so this is what a live judge failure prints.)
-- **AC15** (red) Given the cause of AC9, when `--rolling` fails, then the message carries the same
+- **AC15** ✅ (red) Given the cause of AC9, when `--rolling` fails, then the message carries the same
   three fields.
-- **AC16** (red) Given a cause whose `status_code` is a property that raises, when `--nightly`
+- **AC16** ✅ (red) Given a cause whose `status_code` is a property that raises, when `--nightly`
   fails, then the run still ends in `SystemExit` with a message containing
   `cause=unknown status=none code=none`, and no traceback is printed.
 
 ### Phase A: workflow (`.github/workflows/caption-eval-nightly.yml`)
 
-- **AC17** (red) Given the workflow file, when it is parsed, then the step that uses
+- **AC17** ✅ (red) Given the workflow file, when it is parsed, then the step that uses
   `actions/upload-artifact` has `if: ${{ !cancelled() }}`, is pinned to a 40-character commit SHA,
   and uploads `build/caption-eval/`.
-- **AC18** (pin) Given the workflow file, when it is parsed, then the regenerate step's `env` has
+- **AC18** ✅ (pin) Given the workflow file, when it is parsed, then the regenerate step's `env` has
   exactly one key, `OPENAI_API_KEY`; its `run` command names no model; and the job's `permissions`
   are exactly `contents: write` and `pull-requests: write`.
 
 ### Phase B: data (`publisher_v2/tests/fixtures/captions/`)
 
-- **AC19** Given the committed fixtures, when `baseline_runs/run*.json` are read, then every file
+- **AC19** ✅ Given the committed fixtures, when `baseline_runs/run*.json` are read, then every file
   has 20 entries, `caption_model == "gpt-6-luna"`, `vision_model == "gpt-6-luna"`, and `captions`
   keys of exactly `email` and `telegram` in every entry.
-- **AC20** Given the committed fixtures, when `load_history` reads them, then its keys are exactly
+- **AC20** ✅ Given the committed fixtures, when `load_history` reads them, then its keys are exactly
   `email` and `telegram` (`history/instagram.json` is deleted).
-- **AC21** Given the committed fixtures, when the bars are derived from all baseline runs with
+- **AC21** ✅ Given the committed fixtures, when the bars are derived from all baseline runs with
   `generate_thresholds(worst_scores(...))`, then they equal the committed
   `caption_eval_thresholds.json` for every metric except `closing_question_share`, which is
   `{"direction": "max", "value": 0.5}`.
-- **AC22** Given the committed fixtures, when the existing tests
+- **AC22** ✅ Given the committed fixtures, when the existing tests
   `test_committed_thresholds_admit_every_recorded_baseline_run` and
   `test_offline_mode_passes_cleanly_on_the_real_committed_snapshot_and_thresholds` run, then both
   pass unchanged.
 
 ### Documentation (review-checked, no test)
 
-- **AC23** Given Phase A's PR, when it is reviewed, then the `--nightly` paragraph of the module
+- **AC23** ✅ Given Phase A's PR, when it is reviewed, then the `--nightly` paragraph of the module
   docstring in `scripts/caption_eval.py` and section 6 of `docs_v2/07_AI/AI_PROMPTS_AND_MODELS.md`
   state the platform rule, that the nightly runs on the publisher's built-in default models, and
   that each snapshot records them; and the `ZERO_BAR_EPSILON` comment states the pool as 40
   captions (smallest nonzero rate 1/40 = 0.025).
-- **AC24** Given Phase B's PR, when it is reviewed, then `tests/fixtures/captions/README.md`
+- **AC24** ✅ Given Phase B's PR, when it is reviewed, then `tests/fixtures/captions/README.md`
   records the model pair, the `main` commit, the dates, the Actions run ids and the platform set
   of the baseline runs; says which bar is fixed by hand and which are derived; and holds a table of
   every bar's old and new value.
 
 ### Both phases
 
-- **AC25** Given this item ships, its PRs close no issues. No GitHub issue tracks the nightly
+- **AC25** ✅ Given this item ships, its PRs close no issues. No GitHub issue tracks the nightly
   outage or the model mismatch (open issues checked 2026-12-18).
-- **AC26** Quality gates green on each PR: `ruff format --check`, `ruff check`, `mypy`, full
+- **AC26** ✅ Quality gates green on each PR: `ruff format --check`, `ruff check`, `mypy`, full
   `pytest` in random order, coverage ≥85% overall.
 
 ## Implementation Notes
@@ -338,6 +348,10 @@ log capture and the `SystemExit` message.
   bars missed).
 
 ---
+
+2026-12-18: shipped and archived. The handoff's open points were settled as follows: twenty baseline
+runs, and a re-baseline without waiting for a miss (the run of 2026-12-18 on the old models had already
+missed three bars).
 
 2026-12-18: model pin removed after hardening (AC1 to AC3 dropped, AC7, AC19 and AC23 reworded).
 The models are PUB-129's; this item depends on it for Phase B. Owner decision.

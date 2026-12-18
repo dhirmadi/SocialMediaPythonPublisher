@@ -1,7 +1,7 @@
 # PUB-134 — Point the Nightly Caption Eval at What Production Writes: Implementation Summary
 
-**Status:** Phase A and Phase B implementation complete. Phase A is the body of this document; Phase B
-is the last section.
+**Status:** Done. Phase A is the body of this document; Phase B and the delivery review are the last
+sections.
 **Date:** 2026-12-18
 
 ## Files Changed
@@ -61,7 +61,7 @@ the harness or the workflow.
 - [x] AC18 — pin: one secret, no model, permissions unchanged
   (test: `test_nightly_workflow_passes_only_the_api_key_and_no_model`)
 - [x] AC23 — docs (review-checked by `code-reviewer`)
-- [ ] AC25 — PR closes no issues (checked on the PR; no PR opened yet)
+- [x] AC25 — PR closes no issues (PR #400 carries no `Closes` line)
 - [x] AC26 — quality gates green (below)
 
 Phase B (AC19 to AC22, AC24) is not part of this change.
@@ -121,10 +121,6 @@ contain `Closes`.
   propagate. Real SDK errors use plain attributes; this is a deliberate reading of "never raises".
 - Pre-existing, outside this item: the upload step's pin comment says "tag v4 == v4.6.2" while the
   trailer says `# v7.0.2` (the PR step has the same mismatch). Left unchanged.
-- Pre-existing, outside this item (security note): `services/ai.py` `_handle_overshoot` logs
-  `error=str(exc)` when a condense call fails, a path `_failure_detail` never sees. Whether that log
-  line reaches the public Actions log during `--nightly` depends on the script's logging setup and
-  was not verified. Proposed as a separate follow-up; `publisher_v2/src/` is out of scope here.
 - Between Phase A and Phase B the scheduled nightly is expected to be red on scoring (two-platform
   captions against three-platform bars), as the spec states.
 
@@ -212,8 +208,8 @@ the full table with the score ranges.
   first version of the bar table compared against the three-platform bars only and understated four
   changes, and it gave the overlap increase as 2.4 times where the runs show about three. Its nit on
   a stale pool-size comment in `test_caption_eval_script.py` is applied (comment only).
-- Not verified by anyone: that the judge ran on runs 2 to 20 (only run 1's log was read; all twenty
-  reports carry the `Models:` line).
+- The judge ran on all twenty runs: the delivery review read every run's log and found no
+  `caption_candidate_judge_failed` line.
 
 ### Test Results and Quality Gates (Phase B)
 
@@ -221,3 +217,22 @@ the full table with the score ranges.
 - Full suite, random order: 2630 passed, 2 skipped, 29 deselected.
 - Format ✅ (312 files), lint ✅, mypy ✅ (74 files), coverage 94.5% overall (seed 668047556 in review).
 - `scripts/caption_eval.py --offline`: prompt render ok, all metrics within their bars.
+
+## Delivery Review (2026-12-18)
+
+Run by a fresh read-only reviewer on `main` at `ccf66b9`, following `.cursor/agents/delivery-reviewer.md`.
+
+- **Verdict: approved with notes.** 23 of 23 criteria passed; every test name matches the handoff.
+  Replaying the tests against the pre-Phase-A script failed 24 and passed 5 (the pins); 17 of 19
+  targeted mutations were caught.
+- **Gates, rerun:** 2630 passed, 2 skipped, 29 deselected (seed 3985667617); coverage 94.53%; format,
+  lint and mypy clean; `--offline` within bars.
+- **Baseline:** all twenty runs byte-equal their artifacts, on `8d1ba34`, sequential, none discarded.
+- **Two test gaps, closed in the archiving change:** nothing pinned that the failure detail describes
+  the direct cause and nothing deeper, nor that a `generic` history file is not captioned. Both
+  behaviours were correct; `test_failure_detail_describes_the_direct_cause_and_nothing_deeper` and
+  `test_nightly_platforms_never_include_generic` now pin them.
+- **First run against the new bars:** Actions run 50331471368 on `ccf66b9` (manual dispatch), every
+  step green, all ten metrics within their bars.
+- **Success Metrics still open:** scheduled nights (first one 2026-12-19 03:20 UTC; at least 8 of the
+  next 10 green) and the failure line on a real failure.
