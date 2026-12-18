@@ -484,8 +484,8 @@ def test_generate_thresholds_derives_bar_from_snapshot_scores_with_margin(tmp_pa
     #     ``score > value``, so such a bar fails on ANY nonzero score at all.
     #     A "max" bar derived from 0.0 therefore gets an absolute floor of
     #     0.01. That floor is a NON-DEGENERACY guard, not a tolerance: the
-    #     snapshot pools 60 captions, so the smallest nonzero rate a "max"
-    #     metric can report is 1/60 = 0.0167, already above the floor. A
+    #     snapshot pools 40 captions, so the smallest nonzero rate a "max"
+    #     metric can report is 1/40 = 0.025, already above the floor. A
     #     re-run that trips a zero-scoring metric even once is still red, and
     #     that strictness is intended.
     #
