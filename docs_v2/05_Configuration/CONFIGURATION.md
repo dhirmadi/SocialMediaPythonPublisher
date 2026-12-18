@@ -342,33 +342,50 @@ confirmation_tags_nature = short, lowercase, human-friendly topical nouns; no ha
 
 ## 3. OpenAI Model Selection (v2.1+)
 
-### Recommended Configuration (Optimal Quality/Cost):
-```ini
-vision_model = gpt-4o           ; Superior vision analysis
-caption_model = gpt-4o-mini     ; Excellent captions at low cost
+Models are set in the `OPENAI_SETTINGS` JSON env var. Both keys are optional:
+
+```bash
+OPENAI_SETTINGS={"vision_model": "gpt-6-luna", "caption_model": "gpt-6-luna"}
 ```
-**Cost:** ~$4.55 per 1,000 images | **Quality:** ⭐⭐⭐⭐⭐
 
-### Budget Configuration:
-```ini
-model = gpt-4o-mini             ; Good quality for both tasks
-```
-**Cost:** ~$0.32 per 1,000 images | **Quality:** ⭐⭐⭐⭐
+| Key | Default | Request shape |
+|-----|---------|---------------|
+| `vision_model` | `gpt-6-luna` | Reasoning effort `low`, `max_completion_tokens` (PUB-095) |
+| `caption_model` | `gpt-6-luna` | Reasoning effort `none`, `temperature` kept (PUB-095) |
 
-### Cost Comparison (per 1,000 images):
-- **Both gpt-4o-mini:** $0.32 (budget mode)
-- **Split (gpt-4o + gpt-4o-mini):** $4.55 ⭐ RECOMMENDED
-- **Both gpt-4o:** $6.50 (overkill, not recommended)
+- The defaults are declared once, in `config/schema.py` (`DEFAULT_VISION_MODEL`,
+  `DEFAULT_CAPTION_MODEL`); the env loader reads them from there.
+- The API key is the flat `OPENAI_API_KEY` env var. Never put it in the `OPENAI_SETTINGS` JSON; an
+  `api_key` key there is ignored.
+- A legacy single `model` key in `OPENAI_SETTINGS` is ignored. An operator who set only `model` was
+  already running on the defaults.
+- Vision and caption models stay separately configurable. An explicit `null` or `""` fails
+  validation.
+- Vision quality of `gpt-6-luna` was not measured against the previous vision default; caption
+  quality and cost were compared in PUB-095.
+- Prices: [OPENAI_PRICING.md](../07_AI/OPENAI_PRICING.md).
 
-### When to Use Each:
-- **Photography/Art:** Use `gpt-4o` for vision (subtle details matter)
-- **Casual/Social:** `gpt-4o-mini` for both (budget-friendly)
-- **Production:** Split configuration (best quality/cost ratio)
+### Upgrade note: new defaults (PUB-129)
 
-### Backward Compatibility:
-- Legacy `model` field still supported
-- If only `model` is specified, it's used for both vision and caption
-- New configs should use `vision_model` and `caption_model`
+From PUB-129, both built-in defaults are `gpt-6-luna` (vision at reasoning effort `low`, caption at
+`none`). The previous defaults are retiring models that stop working in the OpenAI API on
+2027-01-14.
+
+- Explicitly configured models are unaffected: a `vision_model`, `caption_model` or
+  `sd_caption_model` you set (in `OPENAI_SETTINGS` or from the orchestrator) is used as given.
+- Only a deployment that sets no model changes. To keep a model of your own choosing, pin both:
+
+  ```bash
+  OPENAI_SETTINGS={"vision_model": "<vision model id>", "caption_model": "<caption model id>"}
+  ```
+
+- Image catalog: rows written by a default-reliant deployment carry the old vision model as
+  `model_version`, so the next catalog sync marks every one outdated and re-analyses (and bills)
+  every image. Pin `vision_model` to the model the rows were written with to keep them, or budget a
+  full re-sync at the per-image rate in [OPENAI_PRICING.md](../07_AI/OPENAI_PRICING.md) section 3.
+  Orchestrated production already writes `gpt-6-luna` rows.
+- A pinned retiring model stops working on 2027-01-14; there is no automatic fallback to another
+  model.
 
 ## 4. Stable‑Diffusion Caption Sidecar (v2.4+)
 
@@ -378,7 +395,7 @@ Generate an additional fine‑art, PG‑13 training caption and write `<image>.t
 [openAI]
 sd_caption_enabled = true                 ; Master switch (default: true)
 sd_caption_single_call_enabled = true     ; Single JSON call with {caption, sd_caption}
-sd_caption_model = gpt-4o-mini            ; Optional override (defaults to caption_model)
+sd_caption_model = gpt-6-luna             ; Optional override (defaults to caption_model)
 sd_caption_system_prompt = ...            ; Optional override
 sd_caption_role_prompt = ...              ; Optional override
 
@@ -399,7 +416,8 @@ Behavior:
 
 - Dropbox folder must start with `/`
 - `OPENAI_API_KEY` must start with `sk-`
-- Model names must start with `gpt-4`, `gpt-3.5`, `o1`, or `o3`
+- Model names (`vision_model`, `caption_model`) must be non-empty printable ASCII with no whitespace; no
+  prefix allow-list (`config/schema.py` `validate_model_names`, #81)
 - If Telegram enabled, both token and channel ID are required
 - Feature toggle values must be valid booleans (`true/false/1/0/yes/no/on/off`)
 - Keep/remove folder names must not contain path separators or `..`
@@ -499,7 +517,7 @@ PYTHONPATH=publisher_v2/src uv run python publisher_v2/src/publisher_v2/app.py \
 | `STORAGE_PATHS` | Dropbox folder configuration | For env-first mode |
 | `PUBLISHERS` | Publisher array (telegram, fetlife) | For env-first mode |
 | `EMAIL_SERVER` | SMTP configuration (for email publishers) | If email publisher used |
-| `OPENAI_SETTINGS` | AI model settings | No (has defaults) |
+| `OPENAI_SETTINGS` | AI model settings | Yes (`{}` is valid; every key is optional) |
 | `CAPTIONFILE_SETTINGS` | Caption file metadata options | No |
 | `CONFIRMATION_SETTINGS` | Email confirmation behavior | No |
 | `CONTENT_SETTINGS` | Hashtags, archive, debug flags | No |
@@ -517,6 +535,7 @@ TELEGRAM_BOT_TOKEN=123456:ABC-xxx
 # JSON env vars
 STORAGE_PATHS={"root": "/Photos/MySocialMedia"}
 PUBLISHERS=[{"type": "telegram", "channel_id": "@my_channel"}]
+OPENAI_SETTINGS={}
 ```
 
 ### 8.4 Example: Full FetLife/Email Configuration

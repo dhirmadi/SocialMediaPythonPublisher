@@ -1,0 +1,68 @@
+version: 1
+roadmap_id: PUB-129
+summary: >-
+  Both built-in default OpenAI models become gpt-6-luna, declared once as constants in
+  config/schema.py and read by the env loader and the vision benchmark. The benchmark builds its
+  vision request with build_vision_request and stops retrying on TypeError. Docs and examples stop
+  naming retiring models as defaults.
+repo_constraints:
+  allowed:
+    - publisher_v2/src/publisher_v2/config/schema.py
+    - publisher_v2/src/publisher_v2/config/loader.py
+    - scripts/vision_token_benchmark.py
+    - publisher_v2/tests/test_default_models.py
+    - publisher_v2/tests/test_separate_models.py
+    - publisher_v2/tests/test_config_loader.py
+    - publisher_v2/tests/config/test_loader_env_helpers.py
+    - publisher_v2/tests/test_ai_error_paths.py
+    - publisher_v2/tests/test_docs_commands.py
+    - docs_v2/05_Configuration/CONFIGURATION.md
+    - docs_v2/07_AI/AI_PROMPTS_AND_MODELS.md
+    - docs_v2/07_AI/OPENAI_PRICING.md
+    - dotenv.v2.example
+    - README.md
+    - docs_v2/roadmap/README.md
+    - docs_v2/roadmap/PUB-129_*
+  excluded:
+    - CHANGELOG.md
+    - scripts/caption_eval.py
+    - .github/workflows/**
+    - publisher_v2/tests/fixtures/captions/**
+    - docs_v2/roadmap/PUB-134_*
+    - publisher_v2/src/publisher_v2/tools/catalog.py
+acceptance_criteria: [AC1, AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14,
+  AC15, AC16, AC17, AC18, AC19, AC20, AC21, AC22]
+tasks:
+  - id: red
+    agent: test-engineer
+    do: >-
+      Create publisher_v2/tests/test_default_models.py with the handoff's new tests; update the
+      five existing tests listed in the handoff. Report red vs pin per test.
+  - id: green-code
+    agent: developer
+    do: >-
+      schema.py constants + defaults + descriptions; loader.py reads the constants;
+      vision_token_benchmark.py _build_arg_parser, build_vision_request, no TypeError retry,
+      docstring.
+  - id: green-docs
+    agent: developer
+    do: >-
+      CONFIGURATION.md sections 3 (rewrite with upgrade note), 4 (line 384 value), 5 (prefix rule),
+      8.2 row, 8.3 example; AI_PROMPTS_AND_MODELS.md section 1; OPENAI_PRICING.md section 1;
+      dotenv.v2.example 85-86 and 101; README.md 149.
+  - id: review
+    agent: code-reviewer
+  - id: security
+    agent: security-auditor
+  - id: summary
+    agent: lead
+    do: PUB-129_summary.md with AC-to-test map, changed existing tests, deviations, CHANGELOG text.
+quality_gates:
+  format: uv run ruff format --check .
+  lint: uv run ruff check .
+  types: uv run mypy publisher_v2/src --ignore-missing-imports
+  tests: uv run pytest -v --tb=short  # random order, record the seed
+  coverage: uv run pytest --cov --cov-report=term-missing  # >=85% overall, >=80% schema.py and loader.py
+  safety:
+    - no live OpenAI call; FakeOpenAI only
+    - make check is not run (its fixers rewrite unrelated files)

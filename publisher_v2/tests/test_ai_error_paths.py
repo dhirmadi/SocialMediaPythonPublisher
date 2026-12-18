@@ -6,7 +6,7 @@ from caption_pipeline_fakes import BaseDummyStorage, make_app_config, stub_ai_se
 from publisher_v2.config.schema import OpenAIConfig
 from publisher_v2.core.exceptions import AIServiceError
 from publisher_v2.core.models import CaptionSpec, ImageAnalysis
-from publisher_v2.services.ai import CaptionGeneratorOpenAI, VisionAnalyzerOpenAI
+from publisher_v2.services.ai import CaptionGeneratorOpenAI, VisionAnalyzerOpenAI, build_vision_request
 
 
 @pytest.mark.asyncio
@@ -203,4 +203,6 @@ async def test_vision_completion_type_error_is_not_retried(fake_openai) -> None:
         err = err.__cause__
     assert any(isinstance(e, TypeError) for e in chain), chain
     assert len(fake.calls) == 1, f"expected one vision request, got {len(fake.calls)}"
-    assert fake.calls[0].get("max_tokens") == analyzer.max_completion_tokens
+    assert fake.calls[0] == build_vision_request(
+        analyzer.model, fake.calls[0]["messages"], analyzer.max_completion_tokens
+    )

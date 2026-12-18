@@ -10,8 +10,8 @@ Downstream (same as CaptionGeneratorOpenAI.generate_with_sd when SD single-call 
   Builds ImageAnalysis from vision JSON (same field mapping as VisionAnalyzerOpenAI),
   then one caption+sd_caption call using static ai_prompts.yaml caption/SD prompts.
 
-Requires OPENAI_API_KEY. Optional: OPENAI_VISION_MODEL (default gpt-4o),
-OPENAI_CAPTION_MODEL (default gpt-4o-mini).
+Requires OPENAI_API_KEY. Optional: OPENAI_VISION_MODEL and OPENAI_CAPTION_MODEL
+(default: the publisher's built-in defaults in publisher_v2.config.schema).
 
 Usage (from repo root):
   PYTHONPATH=publisher_v2/src uv run python scripts/vision_token_benchmark.py \
@@ -44,10 +44,10 @@ from openai.types.chat import (
 )
 from PIL import Image
 
-from publisher_v2.config.schema import OpenAIConfig
+from publisher_v2.config.schema import DEFAULT_CAPTION_MODEL, DEFAULT_VISION_MODEL, OpenAIConfig
 from publisher_v2.config.static_loader import get_static_config
 from publisher_v2.core.models import CaptionSpec, ImageAnalysis
-from publisher_v2.services.ai import CaptionGeneratorOpenAI
+from publisher_v2.services.ai import CaptionGeneratorOpenAI, build_vision_request
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -184,21 +184,7 @@ async def _call_openai(
         ChatCompletionUserMessageParam(role="user", content=user_content),
     ]
     t0 = time.perf_counter()
-    try:
-        resp = await client.chat.completions.create(
-            model=model,
-            messages=messages,
-            response_format={"type": "json_object"},
-            temperature=0.4,
-            max_tokens=MAX_COMPLETION_TOKENS,
-        )
-    except TypeError:
-        resp = await client.chat.completions.create(
-            model=model,
-            messages=messages,
-            response_format={"type": "json_object"},
-            temperature=0.4,
-        )
+    resp = await client.chat.completions.create(**build_vision_request(model, messages, MAX_COMPLETION_TOKENS))
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     content = resp.choices[0].message.content or "{}"
     try:
@@ -453,14 +439,8 @@ def _collect_images(images_dir: Path) -> list[Path]:
     )
 
 
-def main() -> int:
-    """Run the benchmark over a directory of images and return a process exit code.
-
-    Returns 1 when the images directory is missing, holds no images, or the
-    async run failed; 0 otherwise. Results are written to ``--out`` as JSON when
-    given, and printed to stdout when not; a summary is logged either way.
-    Requires ``OPENAI_API_KEY`` and spends real money on API calls.
-    """
+def _build_arg_parser() -> argparse.ArgumentParser:
+    """The benchmark's argument parser; model defaults are read from the environment when it is built."""
     p = argparse.ArgumentParser(description="Vision + downstream caption/SD benchmark (publisher-equivalent).")
     p.add_argument(
         "--images-dir",
@@ -471,13 +451,13 @@ def main() -> int:
     p.add_argument("--out", type=Path, default=None, help="Write JSON results to this path")
     p.add_argument(
         "--vision-model",
-        default=os.environ.get("OPENAI_VISION_MODEL", "gpt-4o"),
-        help="Vision model (default: gpt-4o)",
+        default=os.environ.get("OPENAI_VISION_MODEL", DEFAULT_VISION_MODEL),
+        help="Vision model (default: OPENAI_VISION_MODEL, else the publisher's built-in default)",
     )
     p.add_argument(
         "--caption-model",
-        default=os.environ.get("OPENAI_CAPTION_MODEL", "gpt-4o-mini"),
-        help="Caption model (default: gpt-4o-mini)",
+        default=os.environ.get("OPENAI_CAPTION_MODEL", DEFAULT_CAPTION_MODEL),
+        help="Caption model (default: OPENAI_CAPTION_MODEL, else the publisher's built-in default)",
     )
     p.add_argument(
         "--caption-platform",
@@ -489,7 +469,18 @@ def main() -> int:
         default="#fineart #photography",
         help="Hashtag string passed into CaptionSpec for benchmark prompts",
     )
-    args = p.parse_args()
+    return p
+
+
+def main() -> int:
+    """Run the benchmark over a directory of images and return a process exit code.
+
+    Returns 1 when the images directory is missing, holds no images, or the
+    async run failed; 0 otherwise. Results are written to ``--out`` as JSON when
+    given, and printed to stdout when not; a summary is logged either way.
+    Requires ``OPENAI_API_KEY`` and spends real money on API calls.
+    """
+    args = _build_arg_parser().parse_args()
     if not args.images_dir.is_dir():
         logger.error("Not a directory: %s", args.images_dir)
         return 1
