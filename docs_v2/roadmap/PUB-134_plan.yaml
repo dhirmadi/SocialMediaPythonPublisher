@@ -71,3 +71,16 @@ quality_gates:
   types: uv run mypy publisher_v2/src --ignore-missing-imports
   tests: uv run pytest -v --tb=short   # random order (pytest-randomly), record the seed
   coverage: ">=85% overall (scripts/ is outside the measured source tree)"
+phase_b:
+  done: 2026-12-18
+  how: by hand, from the procedure in the spec's Implementation Notes (not through /implement)
+  acceptance_criteria: [AC19, AC20, AC21, AC22, AC24, AC25, AC26]
+  baseline:
+    commit: 8d1ba34
+    runs: 20
+    models: {caption: gpt-6-luna, vision_and_judge: gpt-6-luna}
+    platforms: [email, telegram]
+  tests_added:
+    - test_every_baseline_run_records_the_baseline_models_and_live_platforms   # AC19
+    - test_history_fixtures_cover_only_live_platforms                          # AC20
+    - test_committed_bars_equal_the_derived_bars_except_the_fixed_closing_bar  # AC21, pin

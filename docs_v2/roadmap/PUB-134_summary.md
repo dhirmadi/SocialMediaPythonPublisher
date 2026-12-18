@@ -1,7 +1,7 @@
-# PUB-134 — Point the Nightly Caption Eval at What Production Writes: Implementation Summary (Phase A)
+# PUB-134 — Point the Nightly Caption Eval at What Production Writes: Implementation Summary
 
-**Status:** Phase A implementation complete; Phase B not started (waits for PUB-129 on `main` and the
-owner's go-ahead for the live runs)
+**Status:** Phase A and Phase B implementation complete. Phase A is the body of this document; Phase B
+is the last section.
 **Date:** 2026-12-18
 
 ## Files Changed
@@ -127,3 +127,97 @@ contain `Closes`.
   was not verified. Proposed as a separate follow-up; `publisher_v2/src/` is out of scope here.
 - Between Phase A and Phase B the scheduled nightly is expected to be red on scoring (two-platform
   captions against three-platform bars), as the spec states.
+
+## Phase B: the re-baseline (2026-12-18)
+
+Run by hand from the spec's procedure, after Phase A and PUB-129 were on `main`. No file under
+`publisher_v2/src/`, `scripts/` or `.github/` changed.
+
+### What was done
+
+- Twenty `--nightly` runs of the Caption Eval Nightly workflow on `main` at `8d1ba34`, dispatched one
+  at a time between 13:22 and 14:34 UTC. Actions run ids are in the fixtures README. Every run
+  generated all 40 captions on `gpt-6-luna` (caption and judge); none was retried or discarded. Each
+  run was red on its scoring step, as expected against the old bars.
+- `baseline_runs/run1.json` to `run10.json` replaced and `run11.json` to `run20.json` added, each a
+  byte copy of a run's `snapshot.json`. `snapshot.json` is a copy of `run20.json`.
+- `history/instagram.json` deleted.
+- `caption_eval_thresholds.json` regenerated with the README command, then `closing_question_share`
+  set back to `{"direction": "max", "value": 0.5}` by hand (derived: 0.01).
+- `tests/fixtures/captions/README.md`: provenance rewritten, old/new bar table added.
+
+### Acceptance Criteria (Phase B)
+
+- [x] AC19 — every baseline run has 20 entries, records `gpt-6-luna` twice and captions only `email`
+  and `telegram` (test: `test_every_baseline_run_records_the_baseline_models_and_live_platforms`;
+  failed on the old fixtures)
+- [x] AC20 — the history fixtures cover only `email` and `telegram`
+  (test: `test_history_fixtures_cover_only_live_platforms`; failed on the old fixtures)
+- [x] AC21 — committed bars equal the derived bars except the fixed closing bar
+  (test: `test_committed_bars_equal_the_derived_bars_except_the_fixed_closing_bar`; a pin, it also
+  held for the old fixtures)
+- [x] AC22 — `test_committed_thresholds_admit_every_recorded_baseline_run` and
+  `test_offline_mode_passes_cleanly_on_the_real_committed_snapshot_and_thresholds` pass unchanged
+- [x] AC24 — fixtures README records the model pair, commit, date, run ids and platform set, says
+  which bar is fixed by hand, and holds the old/new table (review-checked)
+- [x] AC25 — closes no issues
+- [x] AC26 — quality gates, below
+
+All three new tests are in `publisher_v2/tests/test_caption_eval_nightly_models.py` under the exact
+names in the handoff.
+
+### Bars, old against new
+
+The committed old bars pooled three platforms. "Like for like" compares the new bar with the old
+bars re-derived from the same ten runs on `email` and `telegram` only. The fixtures README holds
+the full table with the score ranges.
+
+| Bar | Direction | Old (committed) | Old, two platforms | New | Against committed | Like for like |
+|---|---|---|---|---|---|---|
+| `opener_closer_trigram_share` | max | 0.33 | 0.2475 | 0.385 | looser (+17%) | looser (+56%) |
+| `two_sentence_emoji_rhythm_share` | max | 0.01 | 0.01 | 0.01 | unchanged | unchanged |
+| `tells_lexicon_hit_rate` | max | 0.073333 | 0.0825 | 0.01 | tighter (-86%) | tighter (-88%) |
+| `tfidf_bigram_cosine` | max | 0.005522 | 0.006845 | 0.00878 | looser (+59%) | looser (+28%) |
+| `vision_field_overlap` | max | 0.171276 | 0.17491 | 0.47378 | looser (+177%) | looser (+171%) |
+| `closing_question_share` | max | 0.5 | 0.5 | 0.5 | unchanged (fixed by hand) | unchanged (fixed by hand) |
+| `sentence_count_variance` | min | 0.359 | 0.287438 | 0.21375 | looser (-40%) | looser (-26%) |
+| `word_count_variance` | min | 7.199 | 3.54994 | 7.146 | looser (-1%) | tighter (+101%) |
+| `distinct_1` | min | 0.285968 | 0.339425 | 0.269751 | looser (-6%) | looser (-21%) |
+| `distinct_2` | min | 0.706061 | 0.735313 | 0.655878 | looser (-7%) | looser (-11%) |
+
+### Findings for the owner
+
+- **Like for like, six bars loosened and two tightened.** This is the spec's first risk made
+  concrete: the bars now describe what is written today and say nothing about whether it is good.
+  - Worse than the old runs: `vision_field_overlap` about three times as high (mean 0.136 to 0.413);
+    openers and closers repeat more (mean 0.10 to 0.23); `distinct_1` and `distinct_2` lower, with
+    ranges that no longer overlap the old ones.
+  - Better: no tells and no closing question in 800 captions; caption length varies about three
+    times as much.
+  - The old runs are from September and October on `gpt-4o-mini`, so the difference is the model
+    change plus every caption-path change since (PUB-099 to PUB-105), not the model alone.
+- **Two bars are at the 0.01 floor** (tells, emoji rhythm) because all 800 baseline captions scored 0.
+  One hit in a night's 40 captions is 0.025 and turns that night red.
+- **Expected false red rate is about one night in ten** (leave-one-out over the twenty runs: 2 of 20,
+  on `word_count_variance` and `tfidf_bigram_cosine`). Bars from the first ten runs alone admitted
+  all of runs 11 to 20.
+- Each baseline run sent a GitHub "all jobs have failed" notification. A re-baseline does that by
+  design; the procedure does not say so.
+
+### Review (Phase B)
+
+- `code-reviewer` (fresh context, read-only): PASS WITH NITS, no blockers. It byte-compared all
+  twenty runs with the downloaded artifacts, confirmed each run id on `8d1ba34`, recomputed the bars
+  and every figure, and mutation-tested the three new tests. Its two warnings are applied here: the
+  first version of the bar table compared against the three-platform bars only and understated four
+  changes, and it gave the overlap increase as 2.4 times where the runs show about three. Its nit on
+  a stale pool-size comment in `test_caption_eval_script.py` is applied (comment only).
+- Not verified by anyone: that the judge ran on runs 2 to 20 (only run 1's log was read; all twenty
+  reports carry the `Models:` line).
+
+### Test Results and Quality Gates (Phase B)
+
+- Caption-eval test files together: 71 passed.
+- Full suite, random order: 2630 passed, 2 skipped, 29 deselected.
+- Format ✅ (312 files), lint ✅, mypy ✅ (74 files), coverage 94.5% overall (seed 668047556 in review).
+- `scripts/caption_eval.py --offline`: prompt render ok, all metrics within their bars.
