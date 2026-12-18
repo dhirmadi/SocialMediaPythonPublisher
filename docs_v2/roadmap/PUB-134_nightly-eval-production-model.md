@@ -6,7 +6,7 @@
 | **Category** | AI |
 | **Priority** | P1 (the nightly is red, and its bars describe a setup that no longer exists) |
 | **Effort** | M |
-| **Status** | Not Started |
+| **Status** | In Progress (Phase A implemented) |
 | **Dependencies** | PUB-129 (built-in default models become `gpt-6-luna`; must be on `main` before Phase B, see Ordering), PUB-089 (Instagram removal, Done), PUB-080 (live baseline procedure, Done) |
 
 ## User Story
