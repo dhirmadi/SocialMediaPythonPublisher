@@ -142,6 +142,12 @@ async def test_length_finish_raises_length_whatever_the_content(fake_openai: Ins
     await _assert_unusable(fake_openai, _reply(content, finish_reason="length"), "length")
 
 
+async def test_no_choices_raises_empty_reply(fake_openai: InstallFake) -> None:
+    reply = _reply(None)
+    reply.choices.clear()
+    await _assert_unusable(fake_openai, reply, "empty_reply")
+
+
 @pytest.mark.parametrize("blank", [None, "", "  "], ids=["none", "empty", "whitespace"])
 async def test_blank_content_raises_empty_reply(fake_openai: InstallFake, blank: str | None) -> None:
     """AC4: no content, no refusal and ``finish_reason`` ``stop`` raises ``empty_reply`` after one call."""
