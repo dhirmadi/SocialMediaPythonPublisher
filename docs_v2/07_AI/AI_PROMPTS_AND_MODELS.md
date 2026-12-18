@@ -143,6 +143,11 @@ Post‑Processing:
 - Monthly prompt refinements based on engagement (future)
 - `scripts/caption_eval.py` is the caption evaluation harness (PUB-049). `--offline` scores the committed
   snapshot in CI; `--nightly` regenerates it against the fixed fixture history with the default prompts.
+- `--nightly` captions only the fixture-history platforms that have their own entry in the static
+  `platform_captions` registry (`generic` does not count), falling back to `telegram` when none does (PUB-134).
+  It passes no model, so it runs on the publisher's built-in default models; each snapshot records them as
+  `caption_model` and `vision_model` (the vision model also judges the best-of-n drafts), and `report.md` repeats
+  them in a `Models: caption=..., vision/judge=...` line.
 - `--rolling` (PUB-102) writes captions the way production does: N independent passes (default 5) over the
   fixture analyses, each caption fed back as that pass's history, with a tenant's `system_prompt`,
   `role_prompt` and `voice_profile` from a `--tenant` JSON file. It writes `run_<i>.json` per pass and a

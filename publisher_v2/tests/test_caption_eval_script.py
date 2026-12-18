@@ -807,7 +807,7 @@ def test_nightly_threads_angles_across_fixtures_like_sequential_publishes(
     for index in range(1, len(recorder.received)):
         received = recorder.received[index]["history_angles"]
         assert received, f"fixture {index}: no history_angles passed; every image gets the same angle"
-        for platform in fixture_history:
+        for platform in recorder.returned_angles[0]:
             expected = [recorder.returned_angles[i][platform] for i in range(index - 1, -1, -1)][:window]
             assert received.get(platform) == expected, (
                 f"fixture {index} {platform}: history_angles must be the previous fixtures' angles, "
@@ -832,8 +832,8 @@ def test_nightly_angle_window_is_at_least_the_pool_size(tmp_path: Path, monkeypa
     from publisher_v2.utils.captions import CONTENT_ANGLES
 
     depth = max(get_static_config().ai_prompts.caption_history.window_size, len(CONTENT_ANGLES))
-    mod, recorder, _out = _run_nightly_with_angle_recorder(tmp_path, monkeypatch)
-    platforms = sorted(mod.load_history(FIXTURES))
+    _mod, recorder, _out = _run_nightly_with_angle_recorder(tmp_path, monkeypatch)
+    platforms = sorted(recorder.returned_angles[0])
 
     assert len(recorder.received) == 20
     last = recorder.received[-1]["history_angles"] or {}
