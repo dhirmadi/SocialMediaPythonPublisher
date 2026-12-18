@@ -146,7 +146,7 @@ TELEGRAM_BOT_TOKEN=your_bot_token
 # Dynamic config (JSON-valued env vars)
 STORAGE_PATHS={"root": "/Photos/my_folder", "archive": "archive"}
 PUBLISHERS=[{"type": "telegram", "channel_id": "-100..."}]
-OPENAI_SETTINGS={"vision_model": "gpt-4o", "caption_model": "gpt-4o-mini"}
+OPENAI_SETTINGS={"vision_model": "gpt-6-luna", "caption_model": "gpt-6-luna"}
 ```
 
 </details>

@@ -36,8 +36,8 @@ def test_defaults_when_no_model_specified():
     config = OpenAIConfig(
         api_key="sk-test123",
     )
-    assert config.vision_model == "gpt-4o"
-    assert config.caption_model == "gpt-4o-mini"
+    assert config.vision_model == "gpt-6-luna"
+    assert config.caption_model == "gpt-6-luna"
 
 
 def test_invalid_model_name_rejected():

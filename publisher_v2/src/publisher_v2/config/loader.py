@@ -23,6 +23,8 @@ from typing import Any
 from dotenv import load_dotenv
 
 from publisher_v2.config.schema import (
+    DEFAULT_CAPTION_MODEL,
+    DEFAULT_VISION_MODEL,
     ApplicationConfig,
     Auth0Config,
     CaptionFileConfig,
@@ -231,8 +233,8 @@ def _load_openai_settings_from_env() -> dict | None:
     if not isinstance(parsed, dict):
         raise ConfigurationError("OPENAI_SETTINGS must be a JSON object")
     return {
-        "vision_model": parsed.get("vision_model", "gpt-4o"),
-        "caption_model": parsed.get("caption_model", "gpt-4o-mini"),
+        "vision_model": parsed.get("vision_model", DEFAULT_VISION_MODEL),
+        "caption_model": parsed.get("caption_model", DEFAULT_CAPTION_MODEL),
         "system_prompt": parsed.get("system_prompt"),
         "role_prompt": parsed.get("role_prompt"),
         "sd_caption_enabled": parsed.get("sd_caption_enabled", True),

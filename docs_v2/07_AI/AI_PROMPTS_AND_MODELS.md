@@ -3,21 +3,20 @@
 Version: 2.1
 Last Updated: November 8, 2025
 
-## 1. Model Strategy (2025)
-- OpenAI only (MaaS): GPT‑4o / GPT‑4.1 family for all multimodal tasks
-- **Separate models for vision and caption** (v2.1+):
-  - **Vision analysis:** gpt-4o (superior quality for image understanding)
-  - **Caption generation:** gpt-4o-mini (cost-effective, excellent output)
-- Backward compatible: single `model` field still supported
+## 1. Model Strategy
+- OpenAI only (MaaS).
+- **Separate models for vision and caption** (v2.1+), set with `vision_model` and `caption_model` in
+  `OPENAI_SETTINGS` (orchestrated tenants get them from the orchestrator).
+- **Built-in default for both: `gpt-6-luna`** (PUB-129), the model the orchestrator configures
+  platform-wide. Vision runs at reasoning effort `low`, captions at `none`.
+- Reasoning-model request shape (PUB-095): `max_completion_tokens` instead of `max_tokens`, no
+  frequency or presence penalties, `temperature` only on caption calls.
+- The models PUB-129 replaced retire in the OpenAI API on 2027-01-14; they still run until then
+  when configured explicitly.
 - Optional future: local embeddings for deduplication (out of scope for V2)
 
-### Cost-Quality Trade-offs:
-- **Recommended:** `vision_model=gpt-4o` + `caption_model=gpt-4o-mini` (~$4.55 per 1K images) ⭐
-- **Budget:** `model=gpt-4o-mini` for both (~$0.32 per 1K images)
-- **Premium:** Both gpt-4o (~$6.50 per 1K images, not recommended)
-
-Current per-token prices for every model this repo names, including `gpt-6-luna`, are in
-[OPENAI_PRICING.md](OPENAI_PRICING.md). The per-1K figures above date from November 2025.
+Prices and the measured per-image vision cost for `gpt-6-luna` are in
+[OPENAI_PRICING.md](OPENAI_PRICING.md).
 
 ## 2. Vision Analysis Prompt (OpenAI)
 System:

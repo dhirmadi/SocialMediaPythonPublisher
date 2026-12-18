@@ -74,6 +74,11 @@ class ModelLifecycle(BaseModel):
         return v
 
 
+# Built-in default models (PUB-129): the only place they are written; the env loader reads them.
+DEFAULT_VISION_MODEL = "gpt-6-luna"
+DEFAULT_CAPTION_MODEL = "gpt-6-luna"
+
+
 class OpenAIConfig(BaseModel):
     """OpenAI credentials, per-task models, prompts and the vision cost knobs.
 
@@ -87,12 +92,12 @@ class OpenAIConfig(BaseModel):
 
     # Separate models for optimal quality/cost balance
     vision_model: str = Field(
-        default="gpt-4o",
-        description="OpenAI model for image vision analysis (gpt-4o recommended for best quality)",
+        default=DEFAULT_VISION_MODEL,
+        description="OpenAI model for image vision analysis",
     )
     caption_model: str = Field(
-        default="gpt-4o-mini",
-        description="OpenAI model for caption generation (gpt-4o-mini is cost-effective)",
+        default=DEFAULT_CAPTION_MODEL,
+        description="OpenAI model for caption generation",
     )
     # Stable-Diffusion style caption sidecar feature flags and options
     sd_caption_enabled: bool = Field(

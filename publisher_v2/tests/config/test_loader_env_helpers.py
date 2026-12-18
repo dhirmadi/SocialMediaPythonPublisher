@@ -26,6 +26,7 @@ from publisher_v2.config.loader import (
     _validate_path_no_traversal,
     log_config_source,
 )
+from publisher_v2.config.schema import OpenAIConfig
 from publisher_v2.core.exceptions import ConfigurationError
 
 # =============================================================================
@@ -224,8 +225,8 @@ class TestLoadOpenAISettingsFromEnv:
         """Parses OPENAI_SETTINGS with empty object, using defaults."""
         with mock.patch.dict(os.environ, {"OPENAI_SETTINGS": "{}"}, clear=True):
             result = _load_openai_settings_from_env()
-            assert result["vision_model"] == "gpt-4o"
-            assert result["caption_model"] == "gpt-4o-mini"
+            assert result["vision_model"] == OpenAIConfig.model_fields["vision_model"].default
+            assert result["caption_model"] == OpenAIConfig.model_fields["caption_model"].default
             assert result["sd_caption_enabled"] is True
 
     def test_parses_full_config(self):

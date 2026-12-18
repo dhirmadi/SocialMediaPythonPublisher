@@ -14,12 +14,14 @@ its own.
 
 | Model | Where | Role |
 |-------|-------|------|
-| `gpt-6-luna` | Production vision model per PUB-131 (orchestrator AI_05); PUB-131 catalog backfill; named in `services/ai.py` as the replacement for `gpt-4o-mini` | Vision analysis |
-| `gpt-4o` | Local default `vision_model` in `config/schema.py`, `config/loader.py`, `scripts/vision_token_benchmark.py` | Vision analysis when nothing is configured |
-| `gpt-4o-mini` | Local default `caption_model` in the same files; caption harness (empty `OPENAI_SETTINGS`) | Captions when nothing is configured |
+| `gpt-6-luna` | Built-in default `vision_model` and `caption_model` in `config/schema.py` (PUB-129), read by `config/loader.py` and `scripts/vision_token_benchmark.py`; production vision model per PUB-131 (orchestrator AI_05); PUB-131 catalog backfill; in `EFFORT_NONE_MODEL_PREFIXES` and the PUB-095 comment in `services/ai.py` | Vision analysis and captions |
+| `gpt-4o` | Retires 2027-01-14; used only when configured explicitly | Vision analysis |
+| `gpt-4o-mini` | Retires 2027-01-14; used only when configured explicitly | Captions |
 | `gpt-6-sol`, `gpt-6.1-terra`, `gpt-6-astra`, `gpt-6.1-sol` | Named in `services/ai.py` (`EFFORT_NONE_MODEL_PREFIXES` and its comment) | Supported request shapes, not configured anywhere |
 
-`gpt-4o` and `gpt-4o-mini` retire on 2027-01-14. Replacing them as defaults is tracked as PUB-129.
+`gpt-4o` and `gpt-4o-mini` retire on 2027-01-14.
+Since PUB-129 the built-in defaults are `gpt-6-luna`, so the caption harness (empty
+`OPENAI_SETTINGS`) runs on `gpt-6-luna` too.
 
 The production model names are orchestrator configuration (`PLATFORM_AI_VISION_MODEL` and
 `PLATFORM_AI_CAPTION_MODEL`), not this repo's. The production caption model was not checked when
@@ -71,8 +73,8 @@ Arithmetic, Standard: 3,705 × $0.10 / 1M + 803 × $0.50 / 1M. These prices repr
 projection for 2,424 images, $1.87 one by one and $0.94 by batch.
 
 No comparable measurement exists for caption calls or for `gpt-4o`, so this file gives no per-image
-figure for them. The "per 1K images" figures in `AI_PROMPTS_AND_MODELS.md` §1 and
-`CONFIGURATION.md` §3 date from November 2025 and were not re-derived from these prices.
+figure for them. `AI_PROMPTS_AND_MODELS.md` §1 and `CONFIGURATION.md` §3 no longer quote
+per-image figures and point here instead.
 
 ## 4. Not on the pricing page
 
