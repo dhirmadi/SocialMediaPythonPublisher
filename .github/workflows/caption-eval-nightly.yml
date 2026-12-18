@@ -66,12 +66,14 @@ jobs:
       run: |
         uv run python scripts/caption_eval.py --offline
 
-    - name: Preserve the report when scoring failed
-      # A regression fails the step above, so no PR is opened and the report —
-      # the caption-level diff that explains WHY — would die with the
-      # workspace, leaving the operator a score table in the log and nothing
-      # else. Upload it instead.
-      if: failure()
+    - name: Upload the report unless the run was cancelled
+      # Every run that was not cancelled uploads build/caption-eval/ (PUB-134):
+      # baseline runs are collected from Actions whether or not they score
+      # green, and when a regression fails the step above no PR is opened, so
+      # the report (the caption-level diff that explains WHY) would otherwise
+      # die with the workspace. A run whose regenerate step fails exits before
+      # the output directory exists, so the upload only warns.
+      if: ${{ !cancelled() }}
       # SHA-pinned although it is first-party (the `actions` org), unlike the
       # checkout/setup steps above which follow the repo's tag convention: this
       # step runs in the same job as the PR step's write credentials, so it is

@@ -21,6 +21,14 @@ Seven modes, one script:
     request from those files is the scheduled workflow's job, not this script's.
     This script holds no forge credentials and calls no forge API.
 
+    It captions only the history platforms that have their own entry in the
+    static ``platform_captions`` registry (``generic`` does not count), so a
+    retired platform's history file is not captioned in the generic style; with
+    none, it captions ``telegram`` (PUB-134). It passes no model: the run uses
+    the publisher's built-in default models, and each snapshot records them as
+    ``caption_model`` and ``vision_model`` (the vision model also judges the
+    best-of-n drafts), echoed in the report's ``Models:`` line.
+
 ``--generate-thresholds`` (the deliberate, human-invoked mode)
     Scores one or more snapshots and writes the derived bars to ``--out``.
     Given ``--snapshot`` several times (PUB-080), the bars derive from the
@@ -99,6 +107,7 @@ import difflib
 import json
 import math
 import os
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -140,11 +149,12 @@ MARGIN = 0.10
 # 0.0 * 1.1 is still 0.0, and the gate compares with strict ``score > value``,
 # so such a bar fails on ANY nonzero score at all. The floor stops that.
 #
-# It is NOT a tolerance and buys no meaningful headroom: the snapshot pools 60
-# captions, so the smallest nonzero rate a "max" metric can report is 1/60 =
-# 0.0167, already above this floor. Do not read it as "a same-quality re-run
-# cannot go red" — for the zero-scoring metrics, a re-run that trips the metric
-# even once IS red, which is the intended strictness.
+# It is NOT a tolerance and buys no meaningful headroom: the snapshot pools 40
+# captions (20 fixtures x the two nightly platforms, PUB-134), so the smallest
+# nonzero rate a "max" metric can report is 1/40 = 0.025, already above this
+# floor. Do not read it as "a same-quality re-run cannot go red" — for the
+# zero-scoring metrics, a re-run that trips the metric even once IS red, which
+# is the intended strictness.
 #
 # A "min" bar of 0.0 needs no floor: ``0.0 < 0.0`` is false, so it is not
 # degenerate.
@@ -233,6 +243,19 @@ def build_specs(platforms: list[str]) -> dict[str, CaptionSpec]:
             closing=entry.closing,
         )
     return specs
+
+
+def nightly_platforms(history: dict[str, list[str]]) -> list[str]:
+    """The platforms the nightly captions (PUB-134): history platforms with their own registry entry.
+
+    A platform has its own entry when its name is a key of the static
+    ``platform_captions`` registry other than ``generic``; a retired platform
+    (``instagram``) would otherwise be captioned in the ``generic`` style, a
+    prompt no tenant receives. Sorted; ``["telegram"]`` when none qualifies.
+    """
+    registry = get_static_config().ai_prompts.platform_captions
+    own = sorted(platform for platform in history if platform != "generic" and platform in registry)
+    return own or ["telegram"]
 
 
 def role_prompt() -> str:
@@ -407,7 +430,7 @@ def render_prompts(fixtures: Path) -> None:
     from publisher_v2.services.ai import CaptionGeneratorOpenAI
 
     history = load_history(fixtures)
-    specs = build_specs(sorted(history) or ["telegram"])
+    specs = build_specs(nightly_platforms(history))
     role = role_prompt()
     for name, analysis in load_analyses(fixtures).items():
         try:
@@ -562,7 +585,8 @@ async def _generate_snapshot(service: Any, fixtures: Path) -> dict[str, Any]:
     keeps the scores comparable with the PUB-049 baseline.
     """
     history = await asyncio.to_thread(load_history, fixtures)
-    specs = await asyncio.to_thread(build_specs, sorted(history) or ["telegram"])
+    platforms = await asyncio.to_thread(nightly_platforms, history)
+    specs = await asyncio.to_thread(build_specs, platforms)
     analyses = await asyncio.to_thread(load_analyses, fixtures)
     static = await asyncio.to_thread(get_static_config)
     depth = angle_history_depth(static.ai_prompts.caption_history.window_size)
@@ -643,8 +667,47 @@ def _read_thresholds(path: Path) -> dict[str, Any] | None:
     return loaded if isinstance(loaded, dict) else None
 
 
+# Allow-lists for the failure detail clause (PUB-134). Each is matched with
+# ``re.fullmatch`` against a value whose exact type was checked first.
+_CAUSE_CLASS_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+_CAUSE_CODE = re.compile(r"[a-z_]{1,40}")
+_FAILURE_DETAIL_FALLBACK = "cause=unknown status=none code=none"
+
+
+def _failure_detail(exc: BaseException) -> str:
+    """``cause=<C> status=<S> code=<K>`` for the direct ``__cause__`` of ``exc``; never raises.
+
+    The line goes to a public Actions log, so it prints only allow-listed
+    values: the cause's class name when it is a plain identifier, its
+    ``status_code`` when it is a plain ``int`` in 100-599, and its ``code``
+    when it is a plain ``str`` of lowercase letters and underscores. It reads
+    ``__cause__``, ``status_code`` and ``code`` and nothing else, and never
+    renders an exception or an unchecked value as text. It deliberately does
+    not use ``publisher_v2.utils.logging.describe_error``, whose ``code`` rule
+    is looser. Anything raised while reading falls back to a literal clause.
+    """
+    try:
+        cause = exc.__cause__
+        if cause is None:
+            return "cause=none status=none code=none"
+        name = type(cause).__name__
+        cause_text = name if type(name) is str and _CAUSE_CLASS_NAME.fullmatch(name) else "unrecognised"
+        status = getattr(cause, "status_code", None)
+        status_text = str(status) if type(status) is int and 100 <= status <= 599 else "none"
+        code = getattr(cause, "code", None)
+        if code is None:
+            code_text = "none"
+        elif type(code) is str and _CAUSE_CODE.fullmatch(code):
+            code_text = code
+        else:
+            code_text = "unrecognised"
+        return f"cause={cause_text} status={status_text} code={code_text}"
+    except Exception:
+        return _FAILURE_DETAIL_FALLBACK
+
+
 def _generation_failed(exc: AIServiceError) -> SystemExit:
-    """The withheld-error exit for a failed caption call (``--nightly`` and ``--rolling``).
+    """The withheld-error exit for a failed caption call (``--nightly``, ``--rolling`` and ``--judge``).
 
     Every caption failure reaches the caller as AIServiceError, and its message
     interpolates the upstream error — which for a rejected key carries OpenAI's
@@ -654,8 +717,9 @@ def _generation_failed(exc: AIServiceError) -> SystemExit:
     else is a real bug and must keep its traceback.
     """
     return SystemExit(
-        f"caption generation failed ({type(exc).__name__}). Check OPENAI_API_KEY, the model name and the "
-        "account's budget; the underlying error is withheld because it can quote key material."
+        f"caption generation failed ({type(exc).__name__}; {_failure_detail(exc)}). Check OPENAI_API_KEY, "
+        "the model name and the account's budget; the underlying error is withheld because it can quote key "
+        "material."
     )
 
 
@@ -668,9 +732,15 @@ def run_nightly(fixtures: Path, out_dir: Path, thresholds_path: Path) -> int:
     """
     service = build_service()
     try:
-        snapshot = asyncio.run(_generate_snapshot(service, fixtures))
+        generated = asyncio.run(_generate_snapshot(service, fixtures))
     except AIServiceError as exc:
         raise _generation_failed(exc) from None
+    # PUB-134 provenance: the models the service was built with (the publisher's
+    # built-in defaults on the scheduled run). The seam is typed Any and test
+    # fakes may lack these attributes, so a missing one records null.
+    caption_model = getattr(getattr(service, "generator", None), "model", None)
+    vision_model = getattr(getattr(service, "analyzer", None), "model", None)
+    snapshot = {"caption_model": caption_model, "vision_model": vision_model, **generated}
     out_dir.mkdir(parents=True, exist_ok=True)
     new_text = json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n"
     (out_dir / "snapshot.json").write_text(new_text, encoding="utf-8")
@@ -691,6 +761,8 @@ def run_nightly(fixtures: Path, out_dir: Path, thresholds_path: Path) -> int:
     report = "\n".join(
         [
             "# Caption evaluation: nightly regeneration (PUB-049)",
+            "",
+            f"Models: caption={caption_model or 'unknown'}, vision/judge={vision_model or 'unknown'}",
             "",
             "## Scores",
             "",
