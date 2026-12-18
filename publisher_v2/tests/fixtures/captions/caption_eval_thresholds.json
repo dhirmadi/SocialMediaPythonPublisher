@@ -1,7 +1,7 @@
 {
   "opener_closer_trigram_share": {
     "direction": "max",
-    "value": 0.33
+    "value": 0.385
   },
   "two_sentence_emoji_rhythm_share": {
     "direction": "max",
@@ -9,15 +9,15 @@
   },
   "tells_lexicon_hit_rate": {
     "direction": "max",
-    "value": 0.073333
+    "value": 0.01
   },
   "tfidf_bigram_cosine": {
     "direction": "max",
-    "value": 0.005522
+    "value": 0.00878
   },
   "vision_field_overlap": {
     "direction": "max",
-    "value": 0.171276
+    "value": 0.47378
   },
   "closing_question_share": {
     "direction": "max",
@@ -25,18 +25,18 @@
   },
   "sentence_count_variance": {
     "direction": "min",
-    "value": 0.359
+    "value": 0.21375
   },
   "word_count_variance": {
     "direction": "min",
-    "value": 7.199
+    "value": 7.146
   },
   "distinct_1": {
     "direction": "min",
-    "value": 0.285968
+    "value": 0.269751
   },
   "distinct_2": {
     "direction": "min",
-    "value": 0.706061
+    "value": 0.655878
   }
 }

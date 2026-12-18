@@ -1,263 +1,225 @@
 {
+  "caption_model": "gpt-6-luna",
+  "vision_model": "gpt-6-luna",
   "entries": [
     {
       "analysis": "a01",
       "captions": {
-        "email": "The frayed rope end brushes against her skin. I watch her settle onto the floor. The stillness in the room invites patience, anchoring us both in this moment of quiet connection.",
-        "instagram": "The camera captures the surface, but it misses the texture of her breath. The way it caught in her throat as she held still. This is where vulnerability thrives. #rope #shibari",
-        "telegram": "A single, untrimmed end of rope rests against the floor. It's a small detail often overlooked, yet it carries a story of preparation and purpose. Who notices these subtleties in moments like this?"
+        "email": "Her shoulders settle under the hemp, and the frayed end brushes my palm when I check the line. I leave those loose fibers untrimmed. They catch the hard window light while she kneels on the bare floor.",
+        "telegram": "She keeps her eyes lowered while I stand just outside the frame. The camera records her kneeling on the bare boards, hemp crossing her shoulders, but misses the small pause when I step back and let the hard window light hold the room."
       },
       "angles": {
         "email": "sensation",
-        "instagram": "moment",
-        "telegram": "detail"
+        "telegram": "moment"
       }
     },
     {
       "analysis": "a02",
       "captions": {
-        "email": "In that moment, a quiet understanding hung in the air. The cuff pressed against the skin told stories that my camera couldn’t capture. The subtle shifts of trust and vulnerability felt more profound than any lens could reveal.",
-        "instagram": "The leather wraps tight around her wrist, holding warmth and history with each breath. A reminder of moments shared. What does restraint feel like to you?  #rope #shibari",
-        "telegram": "I chose to capture just the cuff this time, focusing on the details that tell a deeper story. This close-up serves as a reminder of connection and the marks we leave on one another."
+        "email": "His wrist rests near the edge of the frame, the brass buckle catching the lamp. I keep thinking about the hole worn wider than the rest, a small record the camera never quite sees.",
+        "telegram": "He flexes his wrist once beneath the leather cuff. I feel the buckle settle against my palm while the brass catches the warm lamp. The wider hole leaves a soft edge under my thumb."
       },
       "angles": {
         "email": "moment",
-        "instagram": "sensation",
-        "telegram": "craft"
+        "telegram": "sensation"
       }
     },
     {
       "analysis": "a03",
       "captions": {
-        "email": "The blue hour light filters in, and I notice the way the silk robe hangs. It's both soft and heavy on my shoulder, reminding me of gentleness amidst the day’s flurry.",
-        "instagram": "That moment when the robe slips just right told me to pause. Sometimes it's those small choices that breathe life into a scene. #rope #shibari 🤍",
-        "telegram": "The cool silk brushing against my skin sends a gentle shiver through me. Each touch is a reminder of the transition from day to night, where comfort meets a quiet thrill."
+        "email": "Her eyes drift toward the blue hour at the window while her silk robe slips from one shoulder. I leave the coffee ring on the bedside table in frame; the hotel room settles around us.",
+        "telegram": "She rests her gaze on the sheer curtains while dusk turns the hotel room blue. I keep the coffee ring out of this frame and stay with the robe slipping from her shoulder. The shutter clicks softly."
       },
       "angles": {
         "email": "detail",
-        "instagram": "craft",
-        "telegram": "sensation"
+        "telegram": "craft"
       }
     },
     {
       "analysis": "a04",
       "captions": {
-        "email": "Standing there, I notice the hairline crack beneath the left heel. It's a reminder of imperfection and fragility in the frame. That detail guides my focus, shaping how I see everything else.",
-        "instagram": "The cold tile can be unforgiving. Look closely at the hairline crack beneath that heel. It tells a story of wear and time. #rope #shibari",
-        "telegram": "What you don't see is the quiet moment before the image was taken. The space held its breath. That stillness lingered in the air, heavy and palpable, connecting me to everything around."
+        "email": "His toes curl on the cold tile while I watch the hairline crack beneath his left heel. I leave the empty frame untouched; the restraint comes from what I choose not to bring into it.",
+        "telegram": "His left heel rests over a fine crack in the tile. His toes curl against the cold. I keep the flat light and empty space; the small shift in his foot holds my attention."
       },
       "angles": {
         "email": "craft",
-        "instagram": "detail",
-        "telegram": "moment"
+        "telegram": "detail"
       }
     },
     {
       "analysis": "a05",
       "captions": {
-        "email": "The warmth of candlelight flickers against the wall, casting soft shadows. Wax drips slowly, pooling and cooling. The air holds a hushed intimacy, wrapped in the scent of melted wax and quiet moments.",
-        "instagram": "Candlelight creates an intimacy that invites connection. Each drip of wax tells a story, frozen in time, just like this moment. What does your space feel like? 🕯️ #rope #shibari",
-        "telegram": "Notice the way the wax pools off to one side, hardening into a unique shape. It’s a small detail but adds so much character to the scene captured here."
+        "email": "I hear the quiet between the flame’s small crackles, and feel the room hold its warmth close. Wax has pooled off-centre, already hardening; behind his turned back, the mirror keeps one candlelit flicker.",
+        "telegram": "You can see the flame in the mirror behind his turned back. I watch wax settle off-centre, its edge already firming in the candlelight. The room is warm, the wick makes a faint sound, and I stay with that small reflection."
       },
       "angles": {
         "email": "atmosphere",
-        "instagram": "direct_address",
-        "telegram": "detail"
+        "telegram": "direct_address"
       }
     },
     {
       "analysis": "a06",
       "captions": {
-        "email": "Fingers pressed against soft fabric, tying the knot just right. Your curiosity keeps drawing you in. I see you watching closely, learning with each twist and loop.",
-        "instagram": "The air feels warm and still as hands work together, knots forming quietly. Each pull resonates in the calm space, a rhythm to focus. 🪢 #rope #shibari",
-        "telegram": "I wanted the knot to reflect precision and intention. Each wrap matters, every detail counts. It grounds me in that moment, fully engaged with the task at hand. A single column knot can tell a story."
+        "email": "You keep returning to the plaster on my left index finger. I feel it catch against the rope while my hands tie the single column knot, forearms tight under the softbox. I remember your attention there.",
+        "telegram": "The room holds a low hush, with the softbox warming my forearms as I tie the single column knot. Rope rasps across the plaster on my left index finger. My hands stay steady; the air feels close and warm."
       },
       "angles": {
         "email": "direct_address",
-        "instagram": "atmosphere",
-        "telegram": "craft"
+        "telegram": "atmosphere"
       }
     },
     {
       "analysis": "a07",
       "captions": {
-        "email": "The weight of a single droplet on glass creates a moment all its own. I feel the chill creeping in, reminding me of the quiet stillness that accompanies an afternoon alone. It holds a world.",
-        "instagram": "A blurry figure lingers in the background, but what grips me is the isolation of that solitary droplet, tracing its path against the rest. #rope #shibari",
-        "telegram": "Rain taps softly at the window, creating a backdrop to the warmth inside. The air feels heavy with moisture, wrapping around me like a thick blanket. Sounds blend into whispers while shadows stretch across the room."
+        "email": "I watch one droplet travel sideways across the rain-streaked window. Behind it, your blurred figure waits in a dark slip. The grey afternoon settles over the glass, and I feel the small pull of that contrary path.",
+        "telegram": "The dark slip softens behind rain on the window. My camera holds the glass and loses the figure’s face. In the room, the grey afternoon dims; one droplet slips sideways while the others fall straight."
       },
       "angles": {
         "email": "sensation",
-        "instagram": "moment",
-        "telegram": "atmosphere"
+        "telegram": "moment"
       }
     },
     {
       "analysis": "a08",
       "captions": {
-        "email": "The talc stain on skin tells a story, one that the camera can’t capture. It holds a moment of preparation, anticipation. The very air shifts, thick with what is yet to come.",
-        "instagram": "The cool slip of latex against warm skin holds a tension all its own. Each layer unveils a new sensation. #rope #shibari 🖤",
-        "telegram": "You know the feeling when you first touch the material, that electric charge in the air. Everything shifts as the rubber meets skin. What moments resonate most for you? Share your thoughts."
+        "email": "I notice the pale talc smear on his inner wrist only after I lower the camera. The black latex glove peels back from his forearm under the two lights; the room keeps its clinical quiet.",
+        "telegram": "His forearm stays still while I ease the matte black latex glove back. The pale skin catches both lights. A dry pull gathers at the edge of my own fingertips, then lets go."
       },
       "angles": {
         "email": "moment",
-        "instagram": "sensation",
-        "telegram": "direct_address"
+        "telegram": "sensation"
       }
     },
     {
       "analysis": "a09",
       "captions": {
-        "email": "The collar sits on the bed, its buckle still fastened at the last hole. A quiet reminder of connection and absence. Did I miss a detail in the moment we shared?",
-        "instagram": "That moment when the collar rests on the unmade bed, still buckled tight. It speaks of intimacy and vulnerability. I took my time to capture this stillness. #rope #shibari 🖤",
-        "telegram": "I felt the softness of the collar against my fingers as I reached for it, a weight without a wearer. The morning light drapes across the bed, revealing traces of what once was."
+        "email": "The collar rests on the unmade bed, its buckle still fastened at the last hole. I leave it there in the morning side light, noticing how one small fastening holds the night’s shape.",
+        "telegram": "I chose to leave the collar where it fell on the unmade bed. Morning light reaches the buckle, still fastened at the last hole. I stand beside the bed and let the quiet stay."
       },
       "angles": {
         "email": "detail",
-        "instagram": "craft",
-        "telegram": "sensation"
+        "telegram": "craft"
       }
     },
     {
       "analysis": "a10",
       "captions": {
-        "email": "The moment I captured this scene, I felt the weight of the velvet arm against the person's skin. It invited exploration. The decision to focus on the interplay of texture and mood was instinctual, driven by curiosity.",
-        "instagram": "The overlooked bald patch on the velvet arm tells its own story. Each wear marks a moment, a memory shared with that chaise. #rope #shibari",
-        "telegram": "What the camera didn’t reveal was the hushed energy in the room. A quiet anticipation lingered as bodies moved with intention. The air thickened with unspoken words, creating a connection beyond what is seen."
+        "email": "His back arches over the chaise, arms lifted above his head. I keep the bald patch in the frame because the worn velvet gives this theatrical pose a history. One gelled light holds both details.",
+        "telegram": "His arms reach overhead while his back curves across the chaise. A small bare patch interrupts the velvet on the arm. I let the single gelled light catch it, then leave the pose to hold the room."
       },
       "angles": {
         "email": "craft",
-        "instagram": "detail",
-        "telegram": "moment"
+        "telegram": "detail"
       }
     },
     {
       "analysis": "a11",
       "captions": {
-        "email": "The sound of fabric stretching fills the air. The chill of metal contrasts with warm skin. Each tug carries an energy that sparks connection, making the space hum with anticipation.",
-        "instagram": "That moment when bootlaces tighten and the world shrinks to just you and your focus. Every detail matters. #rope #shibari 🖤",
-        "telegram": "The bent lace hook caught my eye, a small imperfection but full of purpose. It keeps everything secure. Sometimes the smallest details hold the most significance, grounding the experience in reality."
+        "email": "I hear the bootlaces draw tight, then the stairwell goes quiet again. The air feels cool against my hands. One lace hook bends slightly outward as his knee braces against the stair.",
+        "telegram": "You pull the bootlaces tight with your knee braced against the stair. Stairwell light catches the hook bent slightly outward. I keep my hands steady while you finish the knot."
       },
       "angles": {
         "email": "atmosphere",
-        "instagram": "direct_address",
-        "telegram": "detail"
+        "telegram": "direct_address"
       }
     },
     {
       "analysis": "a12",
       "captions": {
-        "email": "Sunlight cuts through the blinds, creating stripes on your skin. The dust dances in the light. It reminds me of the quiet spaces we create together, where warmth meets stillness.",
-        "instagram": "Dust motes float in the air, illuminated by midday light. The blinds cast soft lines across the skin. It’s a moment where heat and light blend beautifully. #rope #shibari",
-        "telegram": "I decided to capture this interplay of light and shadow, focusing on how the slats outline form and texture. Each stripe tells a story of intimacy and warmth within that space."
+        "email": "You can see the dust in the third stripe down, caught across his torso where the hard midday sun reaches him. I stay close, watching him hold still while the room warms around us.",
+        "telegram": "His breath slows under the hard bars of midday light. The room holds a little warmth, though the air at my shoulder stays cool. Dust hangs in the third stripe across his torso. I hear the blinds tick softly as the light shifts."
       },
       "angles": {
         "email": "direct_address",
-        "instagram": "atmosphere",
-        "telegram": "craft"
+        "telegram": "atmosphere"
       }
     },
     {
       "analysis": "a13",
       "captions": {
-        "email": "The warmth of skin pressed against skin. I feel the subtle pulse beneath fingers, each gentle movement igniting a connection that lingers long after our hands part.",
-        "instagram": "All the soft moments that go unnoticed. The camera captured skin and light, but didn’t reveal the quiet breath shared between us. It was a tender space, filled with unspoken emotions. #rope #shibari 🤍",
-        "telegram": "The air is still and warm, wrapping around us like a blanket. There’s a soft rustle of fabric, punctuated by the gentle hum of our breaths mingling in the space. It feels safe here."
+        "email": "His eyes settle on the floor while my hand rests at his nape. A faint tan line sits just below his hairline. In the diffused north light, I feel the small warmth beneath my relaxed fingers.",
+        "telegram": "His shoulders ease while my hand rests at the nape of his neck. The camera catches the faint tan line just below his hairline, but misses his quiet breath and the pause I give him beneath the soft north light."
       },
       "angles": {
         "email": "sensation",
-        "instagram": "moment",
-        "telegram": "atmosphere"
+        "telegram": "moment"
       }
     },
     {
       "analysis": "a14",
       "captions": {
-        "email": "The loose thread knotted itself into something intimate. Underneath the surface, a story unfolds, one not captured by the camera. In those unphotographed moments, vulnerability reveals itself in unexpected ways.",
-        "instagram": "The prickling sensation of a single loose thread against my skin reminds me of how intimacy can pull at us. Each tug tells a story. #rope #shibari",
-        "telegram": "You may notice that small detail, the loose thread. It's not just fabric; it’s connection. It pulls at memories and emotions tied to every knot we form together. What stories does it evoke for you?"
+        "email": "He stands close to the lens, fishnet caught at his thigh. I knot the loose thread instead of cutting it. The ringflash catches my fingers working; the camera misses how gently he holds still.",
+        "telegram": "His thigh presses into the fishnet, and the snag catches under my fingertip. I tie the loose thread into a small knot. The ringflash leaves every mesh square bright against his skin."
       },
       "angles": {
         "email": "moment",
-        "instagram": "sensation",
-        "telegram": "direct_address"
+        "telegram": "sensation"
       }
     },
     {
       "analysis": "a15",
       "captions": {
-        "email": "The doorstop made of a folded receipt holds the space open. It catches my eye, a simple detail anchoring the moment. It's easy to overlook the small things that shape our encounters.",
-        "instagram": "The door stop, a simple receipt, held the threshold steady while we stood apart in shadow. That decision to let the light filter through felt crucial. What do you see? 🌑 #rope #shibari",
-        "telegram": "The coolness of the floor beneath my feet is sharp against the warmth of the light spilling from behind us. It’s a jarring contrast that heightens everything else, especially distance."
+        "email": "He stands just inside the doorway, eyes lowered while I watch from the room. A folded receipt wedges the door stop, holding the gap open. I nearly missed that small, practical choice.",
+        "telegram": "I leave space between them. Two silhouettes hold their places in the doorway, neither reaching across the gap. Corridor light catches their outlines while I wait on the room side. The folded receipt keeps the door stop wedged in place."
       },
       "angles": {
         "email": "detail",
-        "instagram": "craft",
-        "telegram": "sensation"
+        "telegram": "craft"
       }
     },
     {
       "analysis": "a16",
       "captions": {
-        "email": "The rope twisted left, defying the usual. In that moment, I felt a conversation unfolding, a challenge to my understanding. This harness will find its form, but not today.",
-        "instagram": "The rope's coil rests on the floor, quietly hinting at decisions yet to be made. It’s in this unfinished state that possibility thrives. 🪢 #rope #shibari",
-        "telegram": "Beyond the frame lies the silence of creation. The moments spent adjusting tension and testing placement are unseen but essential. Each turn of the rope carries intention, shaping what you don’t see."
+        "email": "I wind the coil anticlockwise, against my usual habit, while the harness is still half-finished. He stands beside me in the north window light, watching my hands change direction.",
+        "telegram": "His gaze stays on the half-finished harness while I gather the loose rope from the floor. The coil turns anticlockwise in the north-facing light, a small departure from my usual winding."
       },
       "angles": {
         "email": "craft",
-        "instagram": "detail",
-        "telegram": "moment"
+        "telegram": "detail"
       }
     },
     {
       "analysis": "a17",
       "captions": {
-        "email": "The air hums with anticipation. Warmth seeps into the skin, mingling with the sound of soft laughter. A lingering scent of smoke hints at stories shared in this intimate space, alive with possibility.",
-        "instagram": "A single sequin tells a story. It’s not just decoration; it sparks curiosity. Embrace those small imperfections that make you unique. 💖 #rope #shibari",
-        "telegram": "A forgotten sequin clings to the cheekbone. It's easy to overlook in the chaos, but it adds richness to the moment. Sometimes it's those little details that hold the most meaning."
+        "email": "I hear the radiator click while the room cools around us. One sequin clings to his cheekbone; his eyes stay beyond the camera. I leave the lipstick smudged past his lip line.",
+        "telegram": "You can see where the lipstick slips past his lip line. He keeps his eyes off camera, a single sequin caught on his cheekbone. The bounce flash holds that small, dishevelled pause."
       },
       "angles": {
         "email": "atmosphere",
-        "instagram": "direct_address",
-        "telegram": "detail"
+        "telegram": "direct_address"
       }
     },
     {
       "analysis": "a18",
       "captions": {
-        "email": "Trust is built in the quiet moments. The watch still ticks, a reminder of time, while vulnerability shapes the space between us. What are you willing to uncover when no one is watching?",
-        "instagram": "The soft tick of the watch fills the air. Warm light embraces crossed wrists, hinting at the untold. There’s an electric intimacy in this moment. #rope #shibari",
-        "telegram": "I wanted to capture a sense of intimacy without overt restraint. The watch on the wrist signifies presence, while the crossed hands suggest something more profound beneath the surface. Every choice made whispers a story."
+        "email": "You keep the watch on, its face turned inward against your wrist. I see your eyes settle near my shoulder while I stand close. The room stays quiet, and I let that small choice remain yours.",
+        "telegram": "A low note from the fan sits under the room’s quiet. The air feels cool on my hands. He stands with his wrists crossed behind his back, no restraint in view, while his watch stays on, face turned inward. I keep the light low and wait beside him."
       },
       "angles": {
         "email": "direct_address",
-        "instagram": "atmosphere",
-        "telegram": "craft"
+        "telegram": "atmosphere"
       }
     },
     {
       "analysis": "a19",
       "captions": {
-        "email": "The warmth of the steam clings to my skin. I trace the outline of a handprint on the mirror, feeling the cool surface beneath. It's a moment captured between breaths.",
-        "instagram": "A handprint on a fogged mirror tells part of the story, but the hush in the room wraps around us like a whisper. #rope #shibari",
-        "telegram": "The air is thick with warmth as steam rises, muffling sounds and creating an intimate cocoon. The fluorescent light casts sharp reflections. It feels like we are the only two people in existence."
+        "email": "My left palm presses warm against the bathroom mirror, then lifts. Fluorescent light catches the steam around its clear print. I feel the cool glass through my skin, a small private contrast in the room.",
+        "telegram": "The camera misses the moment my palm clears the steam. It catches the left-handed print on the bathroom mirror, fluorescent light flattening the damp glass. I stand close enough to see the edges soften while the room stays quiet."
       },
       "angles": {
         "email": "sensation",
-        "instagram": "moment",
-        "telegram": "atmosphere"
+        "telegram": "moment"
       }
     },
     {
       "analysis": "a20",
       "captions": {
-        "email": "The soles sit forgotten, one upright and one toppled. I noticed the price sticker still clinging on. A hint of a story untold lingers in that hallway. What could have happened here?",
-        "instagram": "The floor feels cool underfoot, a stark contrast to the warmth of the abandoned shoes. Each step brings a narrative alive, where stories intersect and pause. #rope #shibari",
-        "telegram": "Take a moment with this image. Notice the price tag on the sole, a reminder of something once valued now left behind. What stories do you think these shoes hold? Share your thoughts."
+        "email": "The camera missed the little price sticker still clinging to one sole. I noticed it after the shoes landed in the hallway, one upright, one tipped over, while daylight met the tungsten glow.",
+        "telegram": "The hallway light catches the edge of the sticker. One shoe stands, the other lies on its side. I feel the cool floor through my socks while the room holds its quiet."
       },
       "angles": {
         "email": "moment",
-        "instagram": "sensation",
-        "telegram": "direct_address"
+        "telegram": "sensation"
       }
     }
   ]

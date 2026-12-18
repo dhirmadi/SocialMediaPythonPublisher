@@ -1,4 +1,4 @@
-"""PUB-134 Phase A: the nightly caption eval measures what production writes.
+"""PUB-134: the nightly caption eval measures what production writes.
 
 ``scripts/caption_eval.py`` is loaded by path, as ``test_caption_eval_script.py``
 does: ``scripts/`` is not an importable package.
@@ -13,8 +13,9 @@ What this file pins:
   committed history, which Phase B changes.
 - Provenance (AC7, AC8): ``snapshot.json`` records ``caption_model`` and
   ``vision_model`` beside ``entries`` and ``report.md`` holds a
-  ``Models: caption=X, vision/judge=Y`` line. The models here are made up;
-  this file names no real model.
+  ``Models: caption=X, vision/judge=Y`` line. The models in these tests are
+  made up; the only real model id in this file is the one the committed
+  baseline runs must record (Phase B, below).
 - Failure detail (AC9-AC16): the withheld failure line gains
   ``(AIServiceError; cause=<C> status=<S> code=<K>)`` describing the direct
   ``__cause__`` under strict allow-list rules, and never prints upstream text.
@@ -22,6 +23,13 @@ What this file pins:
   ``__str__`` / ``__repr__`` raise.
 - Workflow (AC17, AC18): the report is uploaded on every uncancelled run, and
   the regenerate step still gets exactly one secret and no model.
+- The committed baseline (Phase B, AC19-AC21): every ``baseline_runs/run*.json``
+  is a 20-entry live run that records the baseline models and captions only
+  ``email`` and ``telegram``; the history fixtures cover only those two; and
+  the committed bars are exactly the bars derived from those runs, except
+  ``closing_question_share``, which PUB-094 fixes by hand at 0.5. These tests
+  read the committed fixtures on purpose: they are the check that a
+  re-baseline was done from the right runs.
 """
 
 from __future__ import annotations
@@ -562,3 +570,57 @@ def test_nightly_workflow_passes_only_the_api_key_and_no_model() -> None:
         assert "OPENAI_SETTINGS" not in env, f"the {scope} env sets OPENAI_SETTINGS"
 
     assert job.get("permissions") == {"contents": "write", "pull-requests": "write"}, job.get("permissions")
+
+
+# --- Phase B: the committed baseline (AC19-AC21) ------------------------------
+
+# The model every committed baseline run must have been written and judged by.
+# A re-baseline on another model changes this line in the same change as the runs.
+BASELINE_MODEL = "gpt-6-luna"
+LIVE_PLATFORMS = {"email", "telegram"}
+BASELINE_ENTRIES = 20
+# PUB-094: fixed by hand, not derived from the baseline runs.
+FIXED_CLOSING_BAR = {"direction": "max", "value": 0.5}
+
+
+def _baseline_runs() -> list[Path]:
+    runs = sorted((FIXTURES / "baseline_runs").glob("run*.json"))
+    assert runs, "no baseline runs are committed"
+    return runs
+
+
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_every_baseline_run_records_the_baseline_models_and_live_platforms() -> None:
+    """AC19: each committed run is a full live run on the baseline models, for the live platforms only."""
+    for run in _baseline_runs():
+        snapshot = _read_json(run)
+        entries = snapshot.get("entries")
+
+        assert isinstance(entries, list) and len(entries) == BASELINE_ENTRIES, f"{run.name}: not 20 entries"
+        assert snapshot.get("caption_model") == BASELINE_MODEL, f"{run.name}: {snapshot.get('caption_model')!r}"
+        assert snapshot.get("vision_model") == BASELINE_MODEL, f"{run.name}: {snapshot.get('vision_model')!r}"
+        for entry in entries:
+            platforms = set(entry.get("captions") or {})
+            assert platforms == LIVE_PLATFORMS, f"{run.name}: an entry captions {sorted(platforms)}"
+
+
+def test_history_fixtures_cover_only_live_platforms() -> None:
+    """AC20: no history file is left for a platform production no longer has."""
+    assert set(_module().load_history(FIXTURES)) == LIVE_PLATFORMS
+
+
+def test_committed_bars_equal_the_derived_bars_except_the_fixed_closing_bar() -> None:
+    """AC21: the committed bars are what the committed runs derive, apart from the bar PUB-094 fixes."""
+    mod = _module()
+    tables = [mod.score_snapshot(_read_json(run), FIXTURES) for run in _baseline_runs()]
+    derived = mod.generate_thresholds(mod.worst_scores(tables))
+    committed = _read_json(FIXTURES / "caption_eval_thresholds.json")
+
+    assert committed["closing_question_share"] == FIXED_CLOSING_BAR
+    assert set(committed) == set(derived)
+    for metric, bar in derived.items():
+        if metric != "closing_question_share":
+            assert committed[metric] == bar, f"{metric}: committed {committed[metric]}, derived {bar}"
