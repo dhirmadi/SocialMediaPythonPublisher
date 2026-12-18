@@ -360,6 +360,9 @@ model = gpt-4o-mini             ; Good quality for both tasks
 - **Split (gpt-4o + gpt-4o-mini):** $4.55 ⭐ RECOMMENDED
 - **Both gpt-4o:** $6.50 (overkill, not recommended)
 
+Current per-token prices are in [OPENAI_PRICING.md](../07_AI/OPENAI_PRICING.md). The figures above
+date from November 2025.
+
 ### When to Use Each:
 - **Photography/Art:** Use `gpt-4o` for vision (subtle details matter)
 - **Casual/Social:** `gpt-4o-mini` for both (budget-friendly)

@@ -16,6 +16,9 @@ Last Updated: November 8, 2025
 - **Budget:** `model=gpt-4o-mini` for both (~$0.32 per 1K images)
 - **Premium:** Both gpt-4o (~$6.50 per 1K images, not recommended)
 
+Current per-token prices for every model this repo names, including `gpt-6-luna`, are in
+[OPENAI_PRICING.md](OPENAI_PRICING.md). The per-1K figures above date from November 2025.
+
 ## 2. Vision Analysis Prompt (OpenAI)
 System:
 “You are an expert vision curator for social media and AI art datasets. Produce a detailed but structured breakdown suitable for downstream captioning and SD prompts. Return strict JSON only; no prose.”
