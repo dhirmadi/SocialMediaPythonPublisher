@@ -239,6 +239,14 @@ def test_nightly_captions_only_platforms_with_their_own_registry_entry(tmp_path:
         assert history == full_history, f"call {index}: the history argument must stay the full, unfiltered history"
 
 
+def test_nightly_platforms_never_include_generic() -> None:
+    """``generic`` is a registry key but not a platform of its own: a history file for it is not captioned."""
+    mod = _module()
+
+    assert mod.nightly_platforms({"email": [], "generic": [], "telegram": []}) == ["email", "telegram"]
+    assert mod.nightly_platforms({"generic": []}) == ["telegram"]
+
+
 def test_nightly_falls_back_to_telegram_when_no_history_platform_is_registered(tmp_path: Path) -> None:
     """AC5: with only an instagram history file, the nightly captions telegram alone."""
     fixtures = _fixtures_with_history(tmp_path, ["instagram"])
@@ -425,6 +433,19 @@ def test_nightly_failure_without_status_or_code_names_the_cause_class(
     message = _nightly_failure(tmp_path, cause, capsys, caplog)
 
     assert "cause=UpstreamConnectionError status=none code=none" in message, message
+
+
+def test_failure_detail_describes_the_direct_cause_and_nothing_deeper(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The detail is the direct ``__cause__`` only: a status and code one link further down are not reported."""
+    cause = UpstreamConnectionError(f"Connection to sk-{MARKER} failed")
+    cause.__cause__ = _auth_cause()
+
+    message = _nightly_failure(tmp_path, cause, capsys, caplog)
+
+    assert "cause=UpstreamConnectionError status=none code=none" in message, message
+    assert "401" not in message and "invalid_api_key" not in message, message
 
 
 def test_nightly_failure_without_a_cause_reports_none(
