@@ -6,7 +6,7 @@
 | **Category** | AI |
 | **Priority** | P1 (deadline 2027-01-14) |
 | **Effort** | S |
-| **Status** | Not Started |
+| **Status** | Implementation Complete |
 | **Dependencies** | PUB-095 (reasoning-model request shape, merged in PR #360). PUB-134 Phase B depends on this item; PUB-134 Phase A merges before or after it (see Risks). |
 
 ## User Story

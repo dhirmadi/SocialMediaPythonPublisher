@@ -258,8 +258,8 @@ def test_the_readme_env_example_loads_through_the_real_loader(monkeypatch) -> No
     assert config.telegram.channel_id == telegram_entry["channel_id"]
 
     openai_settings = json.loads(documented["OPENAI_SETTINGS"])
-    assert config.openai.vision_model == openai_settings["vision_model"] == "gpt-4o"
-    assert config.openai.caption_model == openai_settings["caption_model"] == "gpt-4o-mini"
+    assert config.openai.vision_model == openai_settings["vision_model"] == "gpt-6-luna"
+    assert config.openai.caption_model == openai_settings["caption_model"] == "gpt-6-luna"
 
 
 _QUOTED_ENV_NAME = re.compile(r"[\"']([A-Z][A-Z0-9_]{2,})[\"']")
