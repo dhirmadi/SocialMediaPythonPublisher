@@ -25,7 +25,7 @@ The web dyno runs every tenant in one process. The review ([#177](https://github
 
 ## Desired Outcome
 
-A burst of requests for an unknown host costs the orchestrator at most one lookup per TTL; cache expiry produces one refetch. No upload above a pixel budget is stored; at most four thumbnails decode concurrently; warm caches survive TTL expiry when the config version is unchanged. No two tenants share a limiter bucket and every mutating route has one. ~~No Instagram HTTP call can hang indefinitely~~ (superseded by [PUB-089](PUB-089_remove-instagram-unblock-pillow.md): Instagram is removed) and hung publisher threads cannot starve storage work. Each small item is fixed in its own PR. Keys are derived per purpose.
+A burst of requests for an unknown host costs the orchestrator at most one lookup per TTL; cache expiry produces one refetch. No upload above a pixel budget is stored; at most four thumbnails decode concurrently; warm caches survive TTL expiry when the config version is unchanged. No two tenants share a limiter bucket and every mutating route has one. ~~No Instagram HTTP call can hang indefinitely~~ (superseded by [PUB-089](archive/PUB-089_remove-instagram-unblock-pillow.md): Instagram is removed) and hung publisher threads cannot starve storage work. Each small item is fixed in its own PR. Keys are derived per purpose.
 
 ## Scope
 
@@ -58,7 +58,7 @@ A burst of requests for an unknown host costs the orchestrator at most one looku
 - AC5: Given two tenants behind one IP, when tenant A exhausts analyze, then tenant B is not limited; given a second login for the same admin, then the upload budget is not reset; given each mutating route, then it returns 429 after its budget
 - AC6: ~~Given the instagrapi client, when its session adapter is inspected, then a default timeout is mounted;~~ (superseded by PUB-089) given a hung fake publisher, when a thumbnail is generated concurrently, then it completes within its own duration
 - AC7: Given each of the nine small items, when its PR merges, then its named test passes through the real object and #168 is closed by the `head_object` PR
-- AC8: **Superseded by [PUB-089](PUB-089_remove-instagram-unblock-pillow.md)** — Instagram sessions and `pv2_instagram_session` are removed, so there is nothing to re-key. ~~Given the cookie-purpose key version is bumped, when a stored Instagram session is read, then it is still decrypted and re-encrypted under the derived key~~
+- AC8: **Superseded by [PUB-089](archive/PUB-089_remove-instagram-unblock-pillow.md)** — Instagram sessions and `pv2_instagram_session` are removed, so there is nothing to re-key. ~~Given the cookie-purpose key version is bumped, when a stored Instagram session is read, then it is still decrypted and re-encrypted under the derived key~~
 - AC9: Given this item ships, when its implementing PRs merge, then each closes its issue with `Closes #N` in the PR body: #196, #197, #198, #201, #202, #203, #169 and #170, plus #168 through the `head_object` item of #202 (PUB-063 fixes only the web write guards and does not close #168)
 - AC10: Given `config/` and `web/tenant_factory.py`, when they are searched, then one TTL-cache implementation serves runtime config and credentials, `_cred_latest_version` does not exist, and no caller validates a `get_credentials` result back into its model; the implementing PR closes [#289](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/289) with `Closes #289`
 

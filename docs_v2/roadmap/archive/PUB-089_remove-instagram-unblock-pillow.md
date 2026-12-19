@@ -6,8 +6,11 @@
 | **Category** | Publishing |
 | **Priority** | P1 |
 | **Effort** | L |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-11-28 |
 | **Dependencies** | PUB-088 (land first, so the two lock changes do not conflict) |
+
+**Verified:** PR [#341](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/341), merge commit `0a1ce19`. 2047 passed / 2 skipped in random order (seed 905234275), coverage 93.69% overall; ruff check + ruff format --check clean; mypy clean (see `PUB-089_summary.md`). AC11 done: Dependabot PR #326 closed; #201 and #203 commented. Production v77 (2026-12-19) is built from a `main` that contains it. No delivery review record; archived 2026-12-19 from the merged PR.
 
 ## User Story
 

@@ -6,9 +6,12 @@
 | **Category** | AI |
 | **Priority** | P0 (deadline 2027-01-14) |
 | **Effort** | S |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-11-29 |
 | **Issue** | [#359](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/359) |
 | **Dependencies** | none. Orchestrator side: dhirmadi/platform-orchestrator#270 |
+
+**Verified:** PR [#360](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/360), merge commit `4633258`; issue #359 closed. 2175 passed / 2 skipped, coverage 93.98% overall; ruff check clean; mypy clean (PR body). Production v77 (2026-12-19) is built from a `main` that contains it. No summary file or delivery review record; archived 2026-12-19 from the merged PR.
 
 ## User Story
 

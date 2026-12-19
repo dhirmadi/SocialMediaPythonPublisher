@@ -6,8 +6,11 @@
 | **Category** | AI |
 | **Priority** | P2 |
 | **Effort** | S |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-12-16 |
 | **Dependencies** | — |
+
+**Verified:** PR [#391](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/391), merge commit `00a3db1`; issue #388 closed. 2373 passed / 2 skipped in random order (seeds 2307333235, 1581004071), coverage 94% overall; ruff check + ruff format --check clean; mypy clean (see `PUB-132_summary.md`). Production v77 (2026-12-19) is built from a `main` that contains it. No delivery review record; archived 2026-12-19 from the merged PR.
 
 ## User Story
 

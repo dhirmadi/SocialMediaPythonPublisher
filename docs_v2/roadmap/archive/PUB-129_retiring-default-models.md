@@ -6,8 +6,11 @@
 | **Category** | AI |
 | **Priority** | P1 (deadline 2027-01-14) |
 | **Effort** | S |
-| **Status** | Implementation Complete |
+| **Status** | Done |
+| **Shipped date** | 2026-12-18 |
 | **Dependencies** | PUB-095 (reasoning-model request shape, merged in PR #360). PUB-134 Phase B depends on this item; PUB-134 Phase A merges before or after it (see Risks). |
+
+**Verified:** PR [#399](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/399), merge commit `b93c833`. 2601 passed / 2 skipped; ruff check + ruff format --check clean; mypy clean (see `PUB-129_summary.md`). Deployed to production as v75. No delivery review record; archived 2026-12-19 from the merged PR.
 
 ## User Story
 
@@ -353,9 +356,9 @@ Score (3 + 4 + 3 + 4) / (1 + 2) = 4.7. P1 with a deadline of 2027-01-14.
 - PUB-134 (nightly caption eval, spec on branch `feat/pub-134-nightly-eval-models`): pins no
   model and leaves the nightly on these defaults. Its Phase B (bars re-derived from `gpt-6-luna`
   runs) depends on this item; its Phase A does not.
-- [PUB-131](PUB-131_image-catalog-batch-backfill.md): lists PUB-129 as the owner of the local
+- [PUB-131](../PUB-131_image-catalog-batch-backfill.md): lists PUB-129 as the owner of the local
   defaults; source of the vision measurements.
-- [PUB-057](PUB-057_configuration-consolidation.md) step 7 and
+- [PUB-057](../PUB-057_configuration-consolidation.md) step 7 and
   [#287](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/287): every loader default
   defined once. Not closed here.
 - [#283](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/283),

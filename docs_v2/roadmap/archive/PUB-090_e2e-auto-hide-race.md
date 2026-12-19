@@ -6,8 +6,11 @@
 | **Category** | Testing |
 | **Priority** | P1 |
 | **Effort** | XS |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-11-28 |
 | **Dependencies** | — |
+
+**Verified:** PR [#342](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/342), merge commit `d20770c`. Test-only change: target test 10/10 locally, e2e suite 27 passed; ruff check + ruff format clean on the file (see `PUB-090_summary.md`). Nothing to deploy. No delivery review record; archived 2026-12-19 from the merged PR.
 
 ## User Story
 
