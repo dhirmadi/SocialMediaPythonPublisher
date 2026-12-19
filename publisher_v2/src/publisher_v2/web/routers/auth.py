@@ -11,7 +11,7 @@ from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import RedirectResponse
 
-from publisher_v2.utils.logging import log_json
+from publisher_v2.utils.logging import describe_error, log_json
 from publisher_v2.web.auth import request_binding, set_admin_cookie
 from publisher_v2.web.dependencies import get_request_service
 from publisher_v2.web.rate_limit import request_scheme
@@ -181,7 +181,7 @@ async def callback(request: Request, service: WebImageService = Depends(get_requ
         return response
 
     except Exception as exc:
-        log_json(logger, logging.ERROR, "auth_callback_exception", error=str(exc))
+        log_json(logger, logging.ERROR, "auth_callback_exception", error=describe_error(exc))
         return RedirectResponse(url="/?auth_error=callback_failed", status_code=status.HTTP_303_SEE_OTHER)
 
 

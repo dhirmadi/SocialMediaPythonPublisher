@@ -33,7 +33,7 @@ from publisher_v2.core.exceptions import (
     OrchestratorUnavailableError,
     PublishInProgressError,
 )
-from publisher_v2.utils.logging import elapsed_ms, log_json, now_monotonic, setup_logging
+from publisher_v2.utils.logging import describe_error, elapsed_ms, log_json, now_monotonic, setup_logging
 from publisher_v2.web.auth import (
     clear_admin_cookie,
     is_admin_configured,
@@ -276,10 +276,9 @@ def raise_for_service_error(
 ) -> NoReturn:
     """Map service-layer exceptions to HTTP responses, with error telemetry.
 
-    The exception text is kept server-side (logged with correlation_id) and is
-    NOT included in the response body, since exception strings can carry
-    secrets (SMTP auth strings, Telegram URLs with bot tokens, stack frames).
-    The correlation_id is returned so an operator can match an error to logs.
+    An unmapped exception is logged as ``describe_error(exc)`` (class, HTTP status
+    and error code) with its ``error_type`` and correlation_id, and answers 500
+    with only the correlation_id, so an operator can match the error to the log.
     """
     # Route by typed exception first — these don't leak sensitive context.
     if isinstance(exc, FileNotFoundError):
@@ -305,7 +304,7 @@ def raise_for_service_error(
         logger,
         logging.ERROR,
         f"{event_name}_error",
-        error=msg,
+        error=describe_error(exc),
         error_type=type(exc).__name__,
         correlation_id=telemetry.correlation_id,
         **{f"{event_name}_ms": ms},

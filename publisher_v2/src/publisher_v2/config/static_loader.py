@@ -350,10 +350,10 @@ def _load_yaml(path: Path) -> dict[str, Any]:
                 )
                 return {}
             return data
-    except Exception as exc:  # pragma: no cover - defensive
+    except Exception as exc:
         logger.warning(
             "Failed to load static config file",
-            extra={"path": str(path), "error": str(exc)},
+            extra={"path": str(path), "error_type": type(exc).__name__},
         )
         return {}
 

@@ -505,7 +505,7 @@ class WebImageService:
                 logging.ERROR,
                 "email_credential_unexpected_error",
                 host=self._runtime.host,
-                error=str(exc),
+                error=describe_error(exc),
             )
             self.config.platforms.email_enabled = False
 
@@ -534,7 +534,7 @@ class WebImageService:
                 logging.ERROR,
                 "telegram_credential_unexpected_error",
                 host=self._runtime.host,
-                error=str(exc),
+                error=describe_error(exc),
             )
             self.config.platforms.telegram_enabled = False
 
@@ -1144,7 +1144,7 @@ class WebImageService:
                 logging.ERROR,
                 "web_sd_caption_error",
                 image=filename,
-                error=str(exc),
+                error=describe_error(exc),
                 correlation_id=correlation_id,
             )
             # Best-effort fallback to legacy caption-only behaviour, still
