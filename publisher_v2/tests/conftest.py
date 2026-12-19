@@ -12,6 +12,7 @@ the fixtures below are thin wrappers over that module.
 
 from __future__ import annotations
 
+import logging
 import os
 
 # Set before any publisher_v2.web import: web/app.py raises at import time
@@ -154,6 +155,27 @@ def _reset_shared_http_client() -> Generator[None, None, None]:
     reset_shared_http_client()
     yield
     reset_shared_http_client()
+
+
+@pytest.fixture(autouse=True)
+def _restore_root_logger() -> Generator[None, None, None]:
+    """Restore the root logger's handlers and level after every test.
+
+    Code under test may call ``setup_logging``, which replaces the root handlers with a
+    StreamHandler bound to the stderr pytest provides for that one test. Without a
+    restore, later tests log through a handler whose stream is closed. Handlers added
+    during the test are closed and removed; the original handlers and level come back.
+    """
+    root = logging.getLogger()
+    saved_handlers = list(root.handlers)
+    saved_level = root.level
+    yield
+    for handler in list(root.handlers):
+        if handler not in saved_handlers:
+            root.removeHandler(handler)
+            handler.close()
+    root.handlers[:] = saved_handlers
+    root.setLevel(saved_level)
 
 
 @pytest.fixture(autouse=True)

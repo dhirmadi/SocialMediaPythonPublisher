@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 
 from publisher_v2.config.orchestrator_client import RetryConfig
 from publisher_v2.services.usage_meter import _spawn_if_loop
-from publisher_v2.utils.logging import log_json
+from publisher_v2.utils.logging import describe_error, log_json
 
 if TYPE_CHECKING:
     from publisher_v2.config.orchestrator_client import OrchestratorClient
@@ -201,7 +201,7 @@ class StorageOpsMeter:
                 metric="storage_ops_requests",
                 quantity=count,
                 tenant_id=self._tenant_id,
-                error=str(exc),
+                error=describe_error(exc),
             )
             return False
 

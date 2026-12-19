@@ -1832,8 +1832,12 @@ class CaptionGeneratorOpenAI:
                 self._condense_caption(caption, spec.max_length),
                 timeout=CONDENSE_TIMEOUT_SECONDS,
             )
+        except TimeoutError:
+            # wait_for chains its TimeoutError to the cancelled call, so describe_error would name the cause.
+            self._log_condense_failed(spec, original_len, reason="exception", error="TimeoutError")
+            return self._truncate_and_log(caption, spec, original_len)
         except Exception as exc:
-            self._log_condense_failed(spec, original_len, reason="exception", error=str(exc))
+            self._log_condense_failed(spec, original_len, reason="exception", error=describe_error(exc))
             return self._truncate_and_log(caption, spec, original_len)
 
         condensed = _clean_caption(condensed or "", spec.max_length)
@@ -1867,8 +1871,11 @@ class CaptionGeneratorOpenAI:
         original_len: int,
         *,
         reason: str,
+        error: str | None = None,
         **extra: Any,
     ) -> None:
+        if error is not None:
+            extra["error"] = error
         log_json(
             logger,
             logging.WARNING,

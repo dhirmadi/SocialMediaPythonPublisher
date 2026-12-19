@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from publisher_v2.services.storage_protocol import ObjectStorageProtocol
-from publisher_v2.utils.logging import log_json, setup_logging
+from publisher_v2.utils.logging import describe_error, log_json, setup_logging
 
 logger = logging.getLogger("publisher_v2.tools.migrate_storage")
 
@@ -92,7 +92,7 @@ async def _copy_sidecar(
         if sidecar_data is not None:
             await target.put_object(sidecar_key, sidecar_data, "text/plain; charset=utf-8")
     except Exception as exc:
-        log_json(logger, logging.WARNING, "migration_sidecar_error", file=filename, error=str(exc))
+        log_json(logger, logging.WARNING, "migration_sidecar_error", file=filename, error=describe_error(exc))
 
 
 async def run_migration(
@@ -178,7 +178,7 @@ async def run_migration(
                 image_data = await source.download_image(src_folder, filename)
             except Exception as exc:
                 result.errors += 1
-                log_json(logger, logging.ERROR, "migration_download_error", file=filename, error=str(exc))
+                log_json(logger, logging.ERROR, "migration_download_error", file=filename, error=describe_error(exc))
                 images_processed += 1
                 continue
 
@@ -189,7 +189,7 @@ async def run_migration(
                 result.total_bytes += len(image_data)
             except Exception as exc:
                 result.errors += 1
-                log_json(logger, logging.ERROR, "migration_upload_error", file=filename, error=str(exc))
+                log_json(logger, logging.ERROR, "migration_upload_error", file=filename, error=describe_error(exc))
                 images_processed += 1
                 continue
 

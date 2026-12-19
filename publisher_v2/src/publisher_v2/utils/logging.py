@@ -8,6 +8,7 @@ rather than ``logger.info`` with an f-string so the payload stays machine
 readable; never use ``print``.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -140,11 +141,36 @@ def log_json(logger: logging.Logger, level: int, message: str, **kwargs: Any) ->
     logger.log(level, json.dumps(entry), exc_info=exc_info)
 
 
+_SAFE_ERROR_CODE = re.compile(r"(?:[A-Za-z_]{1,48}|\d{3})")
+
+
+def safe_error_code(value: object) -> str | None:
+    """Return ``value`` when it is a plain error-code token, else a fixed placeholder.
+
+    A token is an exact ``str`` of 1-48 letters or underscores, or exactly three digits.
+    Any other non-empty ``str`` (including ``str`` subclasses) becomes ``"unrecognised"``;
+    ``None``, ``""`` and non-``str`` values give ``None``.
+    """
+    if not isinstance(value, str) or not value:
+        return None
+    if type(value) is str and _SAFE_ERROR_CODE.fullmatch(value):
+        return value
+    return "unrecognised"
+
+
 def root_cause(exc: BaseException) -> BaseException:
-    """The innermost ``__cause__`` of ``exc`` (``exc`` itself when it has none)."""
+    """The innermost ``__cause__`` of ``exc`` (``exc`` itself when it has none).
+
+    The walk stops before an ``asyncio.CancelledError`` cause and returns the exception it caused,
+    so a ``TimeoutError`` raised by ``asyncio.wait_for`` is reported as itself.
+    """
     root = exc
     seen = {id(root)}
-    while root.__cause__ is not None and id(root.__cause__) not in seen:
+    while (
+        root.__cause__ is not None
+        and id(root.__cause__) not in seen
+        and not isinstance(root.__cause__, asyncio.CancelledError)
+    ):
         root = root.__cause__
         seen.add(id(root))
     return root
@@ -166,8 +192,9 @@ def describe_error(exc: BaseException) -> str:
     parts = [type(root).__name__]
     if isinstance(status, int):
         parts.append(f"status={status}")
-    if isinstance(code, str) and code:
-        parts.append(f"code={code}")
+    safe_code = safe_error_code(code)
+    if safe_code:
+        parts.append(f"code={safe_code}")
     return " ".join(parts)
 
 

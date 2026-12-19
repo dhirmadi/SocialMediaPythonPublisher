@@ -30,7 +30,7 @@ from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_s
 from publisher_v2.config.schema import ManagedStorageConfig
 from publisher_v2.core.exceptions import StorageError
 from publisher_v2.services.storage_protocol import FileMetadata, ThumbnailFormat, ThumbnailSize
-from publisher_v2.utils.logging import log_json
+from publisher_v2.utils.logging import log_json, safe_error_code
 from publisher_v2.utils.memory_io import reader_over
 
 logger = logging.getLogger("publisher_v2.services.managed_storage")
@@ -667,7 +667,7 @@ class ManagedStorage:
                         logger,
                         logging.WARNING,
                         "head_object_failed",
-                        code=code or "unknown",
+                        code=safe_error_code(code) or "unknown",
                         key_length=len(key),
                     )
                 return None
@@ -938,7 +938,7 @@ class ManagedStorage:
             size=cache_key[3],
             op=op,
             error=type(cause).__name__,
-            code=code or None,
+            code=safe_error_code(code) or None,
         )
 
     @_managed_retry

@@ -15,7 +15,7 @@ from publisher_v2.services.publishers import build_publishers
 from publisher_v2.services.storage_factory import create_storage
 from publisher_v2.utils import preview as preview_utils
 from publisher_v2.utils.captions import build_metadata_phase1, build_metadata_phase2, format_caption, normalize_tags
-from publisher_v2.utils.logging import log_json, setup_logging
+from publisher_v2.utils.logging import describe_error, log_json, setup_logging
 
 
 def parse_args() -> argparse.Namespace:
@@ -142,7 +142,7 @@ async def main_async() -> int:
     except StorageError as exc:
         # #88: storage failures (e.g. expired refresh token) exit with a
         # one-line message instead of an unhandled traceback.
-        log_json(logger, logging.ERROR, "storage_error", error=str(exc))
+        log_json(logger, logging.ERROR, "storage_error", error=describe_error(exc))
         if args.preview:
             preview_utils.print_error(str(exc))
         return 1
