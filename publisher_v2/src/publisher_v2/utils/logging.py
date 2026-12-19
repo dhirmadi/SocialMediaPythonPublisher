@@ -8,6 +8,7 @@ rather than ``logger.info`` with an f-string so the payload stays machine
 readable; never use ``print``.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -158,10 +159,18 @@ def safe_error_code(value: object) -> str | None:
 
 
 def root_cause(exc: BaseException) -> BaseException:
-    """The innermost ``__cause__`` of ``exc`` (``exc`` itself when it has none)."""
+    """The innermost ``__cause__`` of ``exc`` (``exc`` itself when it has none).
+
+    The walk stops before an ``asyncio.CancelledError`` cause and returns the exception it caused,
+    so a ``TimeoutError`` raised by ``asyncio.wait_for`` is reported as itself.
+    """
     root = exc
     seen = {id(root)}
-    while root.__cause__ is not None and id(root.__cause__) not in seen:
+    while (
+        root.__cause__ is not None
+        and id(root.__cause__) not in seen
+        and not isinstance(root.__cause__, asyncio.CancelledError)
+    ):
         root = root.__cause__
         seen.add(id(root))
     return root

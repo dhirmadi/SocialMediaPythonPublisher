@@ -7,10 +7,12 @@ prints no code at all.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
 
+from publisher_v2.core.exceptions import AIServiceError
 from publisher_v2.utils.logging import describe_error
 
 MARKER = "ZQXEXCMESSAGE"
@@ -115,3 +117,26 @@ def test_describe_error_survives_failing_str_and_repr() -> None:
             raise RuntimeError(MARKER)
 
     assert describe_error(_Unprintable(MARKER)) == "_Unprintable"
+
+
+async def test_describe_error_reports_wait_for_timeout_as_timeout_error() -> None:
+    """A real ``asyncio.wait_for`` timeout, bare or wrapped in a service error, is described as ``TimeoutError``."""
+    timeout_exc: TimeoutError | None = None
+    try:
+        await asyncio.wait_for(asyncio.sleep(1), timeout=0.01)
+    except TimeoutError as exc:
+        timeout_exc = exc
+    assert timeout_exc is not None
+
+    wrapped: AIServiceError | None = None
+    try:
+        try:
+            raise timeout_exc
+        except TimeoutError as exc:
+            raise AIServiceError("ai stage timeout") from exc
+    except AIServiceError as exc:
+        wrapped = exc
+    assert wrapped is not None
+
+    assert describe_error(timeout_exc) == "TimeoutError"
+    assert describe_error(wrapped) == "TimeoutError"
