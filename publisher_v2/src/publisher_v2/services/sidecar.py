@@ -233,6 +233,7 @@ async def update_sidecar_with_caption(
     correlation_id: str | None = None,
     published_platform_captions: dict[str, str] | None = None,
     edit_check_captions: dict[str, str] | None = None,
+    existing_sidecar_text: str | None = None,
 ) -> SidecarCaptionUpdate:
     """Update an existing sidecar with the published caption.
 
@@ -244,6 +245,9 @@ async def update_sidecar_with_caption(
     PUB-098: ``caption_edited=None`` derives the flag from the sidecar read here:
     False only when every platform in ``edit_check_captions`` equals its
     ``caption_generated`` entry (see ``unedited_platforms``), True otherwise.
+
+    PUB-081: ``existing_sidecar_text`` is the sidecar the caller already read ("" when there
+    was none); when given, this skips its own download. None downloads as before.
 
     Returns:
         SidecarCaptionUpdate: the duration in milliseconds and the view of the
@@ -260,14 +264,17 @@ async def update_sidecar_with_caption(
             correlation_id=correlation_id,
         )
 
-        existing_data = await storage.download_sidecar_if_exists(folder, filename)
+        if existing_sidecar_text is None:
+            existing_data = await storage.download_sidecar_if_exists(folder, filename)
+            text = existing_data.decode("utf-8", errors="replace") if existing_data else ""
+        else:
+            text = existing_sidecar_text
 
         sd_caption: str | None = None
         meta: dict[str, Any] = {}
         prior_view: dict[str, Any] | None = None
 
-        if existing_data:
-            text = existing_data.decode("utf-8", errors="replace")
+        if text:
             prior_view = rehydrate_sidecar_view(text, source=filename)
             sd_caption = prior_view.get("sd_caption")
             parsed_meta = prior_view.get("metadata")

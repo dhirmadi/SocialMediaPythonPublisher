@@ -6,7 +6,7 @@
 | **Category** | AI |
 | **Priority** | P2 |
 | **Effort** | S |
-| **Status** | Proposal |
+| **Status** | In Progress |
 | **Dependencies** | PUB-051 |
 
 ## User Story
@@ -20,16 +20,16 @@ Tracked in [#250](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/
 publish (2026-09-27, `210724_FL_9700.jpg`) ran vision twice. The first call was in Analyze. The second
 came in Publish with `caption_overrides` for every platform, and it cost 4.8s of a 13.4s publish.
 
-1. **The reuse path excludes overrides.** `wants_ai_captions` (`core/workflow.py:482-484`) is False as
-   soon as any override is set. The PUB-051 reuse at `:485-490` therefore runs only for a partial retry
-   with no overrides. It also sits inside the lease block (`:451`), which runs only when a publish store
+1. **The reuse path excludes overrides.** `wants_ai_captions` (`core/workflow.py:567-569`) is False as
+   soon as any override is set. The PUB-051 reuse at `:570-575` therefore runs only for a partial retry
+   with no overrides. It also sits inside the lease block (`:508` onwards), which runs only when a publish store
    is configured.
-2. **Vision runs anyway.** The analyzer is called at `:493-510` whenever `reused_captions is None`. The
-   override branch (`:550-561`) logs `ai_skipped=True`, but vision has already run by then.
+2. **Vision runs anyway.** The analyzer is called at `:578-650` whenever `reused_captions is None`. The
+   override branches (`:673-697`) logs `ai_skipped=True`, but vision has already run by then.
 3. **The only consumer of that second call is publisher context.** `_build_publisher_context`
-   (`:1275-1284`) passes `analysis_tags` and, with `FEATURE_ALT_TEXT`, `alt_text`. The email confirmation
-   reads the tags (`services/publishers/email.py:150-153`). No publisher reads `alt_text` today.
-4. **The helper exists but is all-or-nothing.** `_reuse_generated_captions` (`:1242-1273`) rebuilds
+   (`:1520-1529`) passes `analysis_tags` and, with `FEATURE_ALT_TEXT`, `alt_text`. The email confirmation
+   reads the tags (`services/publishers/email.py:154-157`). No publisher reads `alt_text` today.
+4. **The helper exists but is all-or-nothing.** `_reuse_generated_captions` (`:1475-1507`) rebuilds
    `ImageAnalysis(tags, alt_text)` from sidecar metadata, but it returns something only when
    `caption_generated` covers every platform.
 
@@ -52,12 +52,15 @@ sidecar with no `sha256` is accepted.
   with extended metadata off) falls back to vision.
 - **Stale:** if `metadata.sha256` is present and differs from the run's `selected_hash`, the sidecar
   describes other bytes, so vision runs. An absent `sha256` is accepted, because web Analyze writes
-  `sha256=""` (`web/service.py:1045`) and `build_metadata_phase1` omits the key when it is empty.
+  `sha256=""` (`web/service.py:1215`) and `build_metadata_phase1` omits the key when it is empty.
 - **One sidecar read.** The early read's view feeds `_override_angles`. Its raw text is passed to
   `update_sidecar_with_caption` through a new optional argument, so the existing single-download test
   still holds.
 - **Gating:** the new path runs only when `will_publish` is True and `publish_targets` is non-empty. This
   check sits outside the publish-store block, so it covers both the store and no-store configurations.
+  The read also requires `FEATURE_ANALYZE_CAPTION` on: with it off vision never runs, and reading the
+  sidecar would newly add tags to publisher context (covered by
+  `test_analyze_feature_off_does_not_reuse_sidecar_analysis`).
 
 ## Scope
 
@@ -66,12 +69,12 @@ sidecar with no `sha256` is accepted.
   both the PUB-051 retry path and a new metadata-only reuse method.
 - In `execute`, add the gated early read and skip the vision block when it yields an analysis. Log
   `feature_analyze_caption_skipped` with `reason="analysis reused from sidecar"`, and leave
-  `vision_analysis_ms` null. No new event names.
+  `vision_analysis_ms` null. The only new event name is `analysis_reuse_failed` (AC6).
 - `update_sidecar_with_caption` accepts the already-read sidecar text and skips its own download.
 
 **Out of scope:**
 - Making web Analyze record `sha256`, which would give a stricter staleness check (possible follow-up).
-- Partial overrides, which the web layer already rejects (`web/service.py:1086-1096`).
+- Partial overrides, which the web layer already rejects (`web/service.py:1264-1274`).
 - The cron/CLI path. It never passes overrides, so its behaviour is unchanged.
 - Preview, dry-publish and debug, which are unchanged. They never reach the new read.
 - Stage extraction (PUB-058).
@@ -125,6 +128,12 @@ sidecar with no `sha256` is accepted.
 | AC11 | `publisher_v2/tests/test_caption_context_intelligence.py::test_partial_retry_makes_zero_additional_ai_calls` (existing) |
 | AC12 | `publisher_v2/tests/web/test_per_platform_captions_real_app.py::test_analyze_then_publish_with_every_caption_calls_vision_once` |
 
+## Open points (settled 2026-12-14, owner)
+
+- **Event name:** AC6's `analysis_reuse_failed` stands, kept apart from the existing `caption_reuse_failed`. Scope now allows this one new event.
+- **Extended metadata:** the fetlife tenant had `extended_metadata_enabled=False` (checked on a one-off dyno, 2026-12-14), so its sidecars hold no `tags` and this item alone would save nothing there. The owner chose to keep the spec as written and turn the flag on for the tenant in the orchestrator. Only images analyzed after that switch benefit.
+- **PUB-109:** Not Started, so AC10 is checked against the current sidecar-update flow.
+
 ## Overlap with PUB-058
 
 There is no functional overlap, only a question of sequencing. PUB-058 extracts `execute` into stages and
@@ -134,6 +143,11 @@ analysis" scenario, and the Analyze stage should own the rule. If PUB-058 lands 
 an edit to that stage, as PUB-058 AC6 (working rule 3) requires. Neither item blocks the other.
 
 ## Risks
+
+- **Longer read-modify-write window.** The sidecar text read before the AI stage is written back by the
+  post-publish caption update, so the window now spans the whole publish (seconds, not milliseconds). An
+  Analyze of the same image that lands mid-publish would be overwritten. Accepted: one operator, and the
+  spec asks for the single read.
 
 - **Same-name replacement.** An image replaced under the same filename after an Analyze that stored no
   `sha256` would publish with old tags. Only the email confirmation tags line is affected; captions come
@@ -146,3 +160,10 @@ an edit to that stage, as PUB-058 AC6 (working rule 3) requires. Neither item bl
 - PUB-051 (archive): partial-retry sidecar reuse, override angles, single sidecar read
 - PUB-058: workflow stages and layering
 - [#147](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/147): per-platform caption overrides
+
+## Change Log
+
+- 2026-12-05 — Refreshed against 636cb9a: updated line references and recorded three open points. The problem still holds; ACs unchanged.
+- 2026-12-14 — Settled the three open points with the owner; status In Progress.
+- 2026-12-14 — Implemented. Added the `FEATURE_ANALYZE_CAPTION` gate to the read and recorded the longer read-modify-write window under Risks.
+- 2026-12-21 — Replayed onto `main` at `9d3d970` (PUB-131/132/133 shipped meanwhile); no conflicts. Problem-section line references refreshed to that `main`. Review nits: the empty-`tags` branch gets its own AC4 case, and the gate reuses PUB-132's `_every_target_has_operator_caption` instead of a second helper.
