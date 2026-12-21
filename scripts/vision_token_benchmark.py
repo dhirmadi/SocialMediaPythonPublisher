@@ -48,6 +48,7 @@ from publisher_v2.config.schema import DEFAULT_CAPTION_MODEL, DEFAULT_VISION_MOD
 from publisher_v2.config.static_loader import get_static_config
 from publisher_v2.core.models import CaptionSpec, ImageAnalysis
 from publisher_v2.services.ai import CaptionGeneratorOpenAI, build_vision_request
+from publisher_v2.utils.logging import describe_error
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -414,8 +415,8 @@ async def _async_main(
             results = await benchmark_image(
                 client, vision_model, system_prompt, user_prompt, path, generator, caption_spec
             )
-        except Exception:
-            logger.exception("Failed on %s", path)
+        except Exception as exc:
+            logger.error("Failed on %s: %s", path, describe_error(exc))
             return None
         for r in results:
             r["image"] = path.name

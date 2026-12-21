@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
+import threading
+import warnings
 
 # Set before any publisher_v2.web import: web/app.py raises at import time
 # without a session secret, which would abort test collection in env-less CI.
@@ -157,18 +160,85 @@ def _reset_shared_http_client() -> Generator[None, None, None]:
     reset_shared_http_client()
 
 
+#: Named loggers whose handlers, handler filters/formatters, level and propagation are put back
+#: after every test: uvicorn's three (``setup_logging`` adopts their handlers), ``py.warnings``
+#: (warnings capture adds a handler there) and the third-party loggers whose level it pins.
+_RESTORED_LOGGERS = (
+    "uvicorn",
+    "uvicorn.error",
+    "uvicorn.access",
+    "py.warnings",
+    "httpx",
+    "httpcore",
+    "telegram",
+    "openai",
+    "botocore",
+    "aiobotocore",
+    "urllib3",
+    "authlib",
+    "instagrapi",
+    "private_request",
+    "public_request",
+)
+
+_LoggerSnapshot = tuple[list[tuple[logging.Handler, list[Any], logging.Formatter | None, int]], int, bool, bool]
+
+
+def _snapshot_logger(name: str) -> _LoggerSnapshot:
+    logger = logging.getLogger(name)
+    handlers = [(h, list(h.filters), h.formatter, h.level) for h in logger.handlers]
+    return handlers, logger.level, logger.propagate, logger.disabled
+
+
+def _restore_logger(name: str, snapshot: _LoggerSnapshot) -> None:
+    logger = logging.getLogger(name)
+    handlers, level, propagate, disabled = snapshot
+    kept = [h for h, _filters, _formatter, _level in handlers]
+    for handler in list(logger.handlers):
+        if handler not in kept:
+            logger.removeHandler(handler)
+            handler.close()
+    logger.handlers[:] = kept
+    for handler, filters, formatter, handler_level in handlers:
+        handler.filters[:] = filters
+        handler.setFormatter(formatter)
+        handler.setLevel(handler_level)
+    logger.setLevel(level)
+    logger.propagate = propagate
+    logger.disabled = disabled
+
+
 @pytest.fixture(autouse=True)
 def _restore_root_logger() -> Generator[None, None, None]:
-    """Restore the root logger's handlers and level after every test.
+    """Restore process-wide logging state after every test.
 
     Code under test may call ``setup_logging``, which replaces the root handlers with a
     StreamHandler bound to the stderr pytest provides for that one test. Without a
     restore, later tests log through a handler whose stream is closed. Handlers added
     during the test are closed and removed; the original handlers and level come back.
+
+    ``setup_logging`` also adopts the uvicorn handlers (formatter and filters), pins
+    third-party logger levels, installs ``sys.excepthook`` / ``threading.excepthook``,
+    sets ``logging.raiseExceptions`` and turns on warnings capture; importing the logging utilities
+    sets the formatter and filter of ``logging.lastResort``. All of these are
+    snapshotted here and put back, so a test that configures logging cannot change
+    what the next test sees under random order.
     """
     root = logging.getLogger()
     saved_handlers = list(root.handlers)
     saved_level = root.level
+    saved_root_handler_state = [(h, list(h.filters), h.formatter, h.level) for h in saved_handlers]
+    saved_named = {name: _snapshot_logger(name) for name in _RESTORED_LOGGERS}
+    saved_hooks = (sys.excepthook, threading.excepthook)
+    saved_raise_exceptions = logging.raiseExceptions
+    saved_showwarning = warnings.showwarning
+    saved_last_resort = logging.lastResort
+    saved_last_resort_state = (
+        (list(saved_last_resort.filters), saved_last_resort.formatter, saved_last_resort.level)
+        if saved_last_resort is not None
+        else None
+    )
+    saved_logging_showwarning = getattr(logging, "_warnings_showwarning", None)
     yield
     for handler in list(root.handlers):
         if handler not in saved_handlers:
@@ -176,6 +246,22 @@ def _restore_root_logger() -> Generator[None, None, None]:
             handler.close()
     root.handlers[:] = saved_handlers
     root.setLevel(saved_level)
+    for handler, filters, formatter, level in saved_root_handler_state:
+        handler.filters[:] = filters
+        handler.setFormatter(formatter)
+        handler.setLevel(level)
+    for name, snapshot in saved_named.items():
+        _restore_logger(name, snapshot)
+    sys.excepthook, threading.excepthook = saved_hooks
+    logging.raiseExceptions = saved_raise_exceptions
+    logging.lastResort = saved_last_resort
+    if saved_last_resort is not None and saved_last_resort_state is not None:
+        filters, formatter, level = saved_last_resort_state
+        saved_last_resort.filters[:] = filters
+        saved_last_resort.setFormatter(formatter)
+        saved_last_resort.setLevel(level)
+    warnings.showwarning = saved_showwarning
+    logging._warnings_showwarning = saved_logging_showwarning  # type: ignore[attr-defined]
 
 
 @pytest.fixture(autouse=True)
