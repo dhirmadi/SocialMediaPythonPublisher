@@ -411,6 +411,9 @@ class WorkflowOrchestrator:
         reused_captions: dict[str, str] | None = None
         reused_analysis: ImageAnalysis | None = None
         reused_angles: dict[str, str] = {}
+        # PUB-081: the sidecar an every-caption publish read before the AI stage ("" = none).
+        prefetched_sidecar_text: str | None = None
+        sidecar_analysis: ImageAnalysis | None = None
         angles: dict[str, str] = {}
         temp_link = ""
         # #84: re-anchored just before vision runs; initialized here for scope.
@@ -574,8 +577,25 @@ class WorkflowOrchestrator:
                     if reuse is not None:
                         reused_captions, reused_analysis, reused_angles = reuse
 
+            # PUB-081: every caption supplied, so a usable sidecar analysis spares the vision call.
+            if (
+                will_publish
+                and publish_targets
+                and reused_captions is None
+                and self.config.features.analyze_caption_enabled
+                and self._every_target_has_operator_caption(publish_targets, caption_override, caption_overrides)
+            ):
+                prefetch = await self._prefetch_sidecar_analysis(selected_image, selected_hash, correlation_id)
+                if prefetch is not None:
+                    prefetched_sidecar_text, sidecar_analysis = prefetch
+
             # 3. Analyze image with vision AI (feature-gated)
-            if self.config.features.analyze_caption_enabled and not skip_ai_stage and reused_captions is None:
+            if (
+                self.config.features.analyze_caption_enabled
+                and not skip_ai_stage
+                and reused_captions is None
+                and sidecar_analysis is None
+            ):
                 if not preview_mode:
                     log_json(
                         self.logger,
@@ -659,9 +679,13 @@ class WorkflowOrchestrator:
                         if skip_ai_stage
                         else "captions reused from sidecar"
                         if reused_captions is not None
+                        else "analysis reused from sidecar"
+                        if sidecar_analysis is not None
                         else "FEATURE_ANALYZE_CAPTION=false"
                     ),
                 )
+                if sidecar_analysis is not None:
+                    analysis = sidecar_analysis
 
             # 4. Generate caption from analysis (feature-gated)
             specs = CaptionSpec.for_platforms(self.config)
@@ -1009,6 +1033,7 @@ class WorkflowOrchestrator:
                         edit_check_captions={
                             p.platform_name: platform_captions.get(p.platform_name, caption) for p in publish_targets
                         },
+                        existing_sidecar_text=prefetched_sidecar_text,
                     )
                 except Exception:
                     # Error already logged inside the helper; the history save below
@@ -1437,14 +1462,58 @@ class WorkflowOrchestrator:
                 variants[platform] = tmp_path
         return variants
 
+    async def _read_sidecar_text(self, filename: str) -> str:
+        """The raw sidecar text of ``filename``, or "" when it has no sidecar. May raise."""
+        blob = await self.storage.download_sidecar_if_exists(self.config.storage_paths.image_folder, filename)
+        return blob.decode("utf-8", errors="replace") if blob else ""
+
     async def _read_sidecar_view(self, filename: str) -> dict[str, Any] | None:
         """The rehydrated sidecar view of ``filename``, or None when it has no sidecar. May raise."""
         from publisher_v2.services.sidecar_parser import rehydrate_sidecar_view
 
-        blob = await self.storage.download_sidecar_if_exists(self.config.storage_paths.image_folder, filename)
-        if not blob:
+        text = await self._read_sidecar_text(filename)
+        if not text:
             return None
-        return rehydrate_sidecar_view(blob.decode("utf-8", errors="replace"), source=filename)
+        return rehydrate_sidecar_view(text, source=filename)
+
+    @staticmethod
+    def _analysis_from_sidecar_meta(meta: dict[str, Any]) -> ImageAnalysis:
+        """The tags and alt text a sidecar's metadata recorded, as an ``ImageAnalysis``."""
+        tags = meta.get("tags")
+        alt_text = meta.get("alt_text")
+        return ImageAnalysis(
+            description="",
+            mood="",
+            tags=[str(t) for t in tags] if isinstance(tags, list) else [],
+            alt_text=alt_text if isinstance(alt_text, str) and alt_text.strip() else None,
+        )
+
+    async def _prefetch_sidecar_analysis(
+        self, filename: str, selected_hash: str, correlation_id: str
+    ) -> tuple[str, ImageAnalysis | None] | None:
+        """PUB-081: read the sidecar once before the AI stage of an every-caption publish.
+
+        Returns ``(text, analysis)``: ``text`` is the raw sidecar ("" when there is none), handed
+        on to the override sidecar update so it does not download again; ``analysis`` is rebuilt
+        from the metadata when it holds a non-empty ``tags`` list and either no ``sha256`` or the
+        run's own hash, else None (vision runs). A failed read returns None after a content-free
+        warning, and the run falls back to vision.
+        """
+        try:
+            text = await self._read_sidecar_text(filename)
+            if not text:
+                return text, None
+            from publisher_v2.services.sidecar_parser import rehydrate_sidecar_view
+
+            meta = rehydrate_sidecar_view(text, source=filename).get("metadata") or {}
+        except Exception:
+            log_json(self.logger, logging.WARNING, "analysis_reuse_failed", correlation_id=correlation_id)
+            return None
+        tags = meta.get("tags")
+        recorded_hash = meta.get("sha256")
+        if not isinstance(tags, list) or not tags or (recorded_hash and recorded_hash != selected_hash):
+            return text, None
+        return text, self._analysis_from_sidecar_meta(meta)
 
     def _override_angles(
         self,
@@ -1494,15 +1563,7 @@ class WorkflowOrchestrator:
         captions = {p: generated[p] for p in platforms if isinstance(generated.get(p), str) and generated[p].strip()}
         if len(captions) != len(platforms):
             return None
-        meta = view.get("metadata") or {}
-        tags = meta.get("tags")
-        alt_text = meta.get("alt_text")
-        analysis = ImageAnalysis(
-            description="",
-            mood="",
-            tags=[str(t) for t in tags] if isinstance(tags, list) else [],
-            alt_text=alt_text if isinstance(alt_text, str) and alt_text.strip() else None,
-        )
+        analysis = self._analysis_from_sidecar_meta(view.get("metadata") or {})
         return captions, analysis, dict(view.get("caption_angles") or {})
 
     @staticmethod
