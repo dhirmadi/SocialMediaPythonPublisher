@@ -328,18 +328,20 @@ Config fields:
 | `port` | int | ❌ | Default `587` |
 | `from_email` | string | ✅ | Sender email address |
 | `password_ref` | string \| null | ❌ | **Required when any `fetlife` publisher is enabled** |
-| `use_tls` | bool | ❌ | Default `true`. Present in schema; **currently ignored by Publisher** |
+| `use_tls` | bool | ❌ | Default `true`. Ignored on port `465` (implicit TLS). On any other port it must be `true` (STARTTLS); `false` is refused |
 | `username` | string \| null | ❌ | Present in schema; **currently ignored by Publisher** |
 
 Publisher behavior (current):
 
-- Always uses **STARTTLS**.
+- Port `465` uses **implicit TLS**; any other port uses **STARTTLS** before login.
+- The server certificate and host name are verified; a failed handshake ends the send before login.
+- `use_tls: false` on a port other than `465` is refused before connecting (`SMTP requires TLS: enable use_tls or use port 465`).
 - Always logs in with **username = `from_email`**.
 
 Therefore:
 
-- The GUI should assume STARTTLS and validate that the chosen SMTP server/port supports it.
-- `use_tls` and `username` can be shown as “reserved / not yet used by Publisher V2”.
+- The GUI should offer port `465` (implicit TLS) or a STARTTLS port such as `587`, and validate that the chosen SMTP server presents a certificate valid for its host name.
+- `username` can be shown as “reserved / not yet used by Publisher V2”.
 
 ### 4.5 `config.ai`
 

@@ -28,7 +28,7 @@ class _DummySMTP:
     def __exit__(self, exc_type, exc, tb) -> None:
         self.quit()
 
-    def starttls(self) -> None:
+    def starttls(self, context=None) -> None:
         if self.fail:
             raise RuntimeError("tls failure")
         self.starttls_called = True
