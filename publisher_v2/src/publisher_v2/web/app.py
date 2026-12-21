@@ -45,6 +45,7 @@ from publisher_v2.web.auth import (
 from publisher_v2.web.dependencies import get_request_service, get_service
 from publisher_v2.web.io_executor import install_io_executor
 from publisher_v2.web.middleware import tenant_middleware
+from publisher_v2.web.middleware_body_limit import BodyLimitMiddleware
 from publisher_v2.web.middleware_csrf import CSRFMiddleware
 from publisher_v2.web.middleware_security import SecurityHeadersMiddleware
 from publisher_v2.web.models import (
@@ -62,6 +63,7 @@ from publisher_v2.web.models import (
 from publisher_v2.web.rate_limit import SlidingWindowLimiter, remote_ip
 from publisher_v2.web.routers import auth as auth_router
 from publisher_v2.web.routers import library as library_router
+from publisher_v2.web.routing import GuardedRoute, admin_then_auth, auth_then_admin, check_before_body
 from publisher_v2.web.service import WebImageService
 from publisher_v2.web.settings import get_runtime_settings
 
@@ -217,6 +219,8 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None,
 )
+# Routes declared on the app run their marked credential checks before the body is read.
+app.router.route_class = GuardedRoute
 
 logger = logging.getLogger("publisher_v2.web")
 
@@ -345,6 +349,9 @@ app.add_middleware(SessionMiddleware, secret_key=session_secret, https_only=secu
 # middleware so it can read cookies if needed.
 
 app.add_middleware(CSRFMiddleware)
+# Body cap: inside SecurityHeaders so a 413 carries the headers, outside CSRF and
+# tenant resolution so an oversize body is refused before either runs.
+app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 
 app.include_router(auth_router.router)
@@ -612,6 +619,7 @@ async def api_analyze_image(
         409: {"model": ErrorResponse},
     },
 )
+@check_before_body(auth_then_admin)
 async def api_publish_image(
     filename: str,
     request: Request,
@@ -932,6 +940,7 @@ async def api_get_voice_profile(
 
 
 @app.post("/api/config/voice-profile", response_model=VoiceProfileResponse)
+@check_before_body(admin_then_auth)
 async def api_set_voice_profile(
     request: Request,
     body: VoiceProfileUpdateRequest,

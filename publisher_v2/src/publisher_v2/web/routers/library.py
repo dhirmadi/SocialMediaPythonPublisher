@@ -16,7 +16,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from publisher_v2.config.library_folders import resolve_folder
 from publisher_v2.config.runtime_settings import RuntimeSettings
@@ -28,12 +28,13 @@ from publisher_v2.utils.memory_io import reader_over
 from publisher_v2.web.auth import require_admin, require_auth
 from publisher_v2.web.catalog_sync import request_catalog_sync
 from publisher_v2.web.dependencies import get_request_service
+from publisher_v2.web.routing import GuardedRoute, auth_then_admin, check_before_body
 from publisher_v2.web.service import WebImageService
 from publisher_v2.web.settings import get_runtime_settings
 
 logger = logging.getLogger("publisher_v2.web.library")
 
-router = APIRouter(prefix="/api/library", tags=["library"])
+router = APIRouter(prefix="/api/library", tags=["library"], route_class=GuardedRoute)
 
 
 def _library_list_prefix(paths: StoragePathConfig, logical: str) -> str:
@@ -174,8 +175,8 @@ class LibraryMoveRequest(BaseModel):
     the router assumed before it existed — existing callers are unaffected.
     """
 
-    target_folder: str
-    source_folder: str = "root"
+    target_folder: str = Field(max_length=64)
+    source_folder: str = Field(default="root", max_length=64)
 
 
 class LibraryMoveResponse(BaseModel):
@@ -876,6 +877,7 @@ async def delete_object(
 
 
 @router.post("/objects/{filename}/move", response_model=LibraryMoveResponse)
+@check_before_body(auth_then_admin)
 async def move_object(
     filename: str,
     body: LibraryMoveRequest,

@@ -24,6 +24,13 @@ logger = logging.getLogger("publisher_v2.web.auth0")
 # OAuth instance is global but configured lazily
 oauth = OAuth()
 
+# Provider ``error`` values passed through to the page; any other value becomes ``callback_failed``.
+_PASSTHROUGH_CALLBACK_ERRORS = frozenset(
+    {"access_denied", "login_required", "consent_required", "interaction_required", "unauthorized"}
+)
+# The provider's ``error_description`` is logged up to this many characters.
+_MAX_CALLBACK_DESC_CHARS = 200
+
 
 def configure_oauth(config):
     """Called by app startup to register Auth0."""
@@ -121,8 +128,10 @@ async def callback(request: Request, service: WebImageService = Depends(get_requ
         error = request.query_params.get("error")
         error_desc = request.query_params.get("error_description")
         if error:
-            log_json(logger, logging.WARNING, "auth_callback_error", error=error, desc=error_desc)
-            return RedirectResponse(url=f"/?auth_error={error}", status_code=status.HTTP_303_SEE_OTHER)
+            code = error if error in _PASSTHROUGH_CALLBACK_ERRORS else "callback_failed"
+            desc = (error_desc or "")[:_MAX_CALLBACK_DESC_CHARS]
+            log_json(logger, logging.WARNING, "auth_callback_error", error=code, desc=desc)
+            return RedirectResponse(url=f"/?auth_error={code}", status_code=status.HTTP_303_SEE_OTHER)
 
         redirect_uri = get_auth0_callback_url(request) or auth0_config.callback_url
         if not redirect_uri:
