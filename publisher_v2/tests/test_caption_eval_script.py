@@ -41,6 +41,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from pydantic import ValidationError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).parent / "fixtures" / "captions"
@@ -302,17 +303,19 @@ def test_build_generator_reports_a_config_failure_without_echoing_the_key(
     place a leak survives unnoticed, because nobody reads a successful run's
     output but everybody pastes a traceback into an issue.
 
-    The first assertion below is deliberate: it proves the leak is real, so
-    this test cannot quietly become vacuous if the upstream error text changes.
+    The first assertions below are deliberate: they prove the load really fails
+    on ``api_key``, so this test cannot quietly become vacuous.
     """
     canary = "pub049-canary-key-do-not-echo-9f3c1d"
     monkeypatch.setenv("OPENAI_API_KEY", canary)  # no "sk-" prefix -> fails validation
 
     from publisher_v2.config.loader import load_application_config
 
-    with pytest.raises(Exception) as raw:  # noqa: B017 — the type is pydantic's, the payload is the point
+    with pytest.raises(ValidationError) as raw:
         load_application_config()
-    assert canary in str(raw.value), "upstream no longer quotes the key; this test would be vacuous"
+    # Config models hide their input in error text, so the precondition is the failing field, not the echo.
+    assert any("api_key" in err["loc"] for err in raw.value.errors(include_input=False)), raw.value
+    assert canary not in str(raw.value)
 
     mod = _module()
 

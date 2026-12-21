@@ -17,7 +17,7 @@ from publisher_v2.config.static_loader import get_static_config
 from publisher_v2.core.models import PublishResult
 from publisher_v2.services.publishers.base import Publisher
 from publisher_v2.utils.captions import normalize_tags, platform_caption_limit, smart_truncate
-from publisher_v2.utils.logging import log_publisher_publish, now_monotonic
+from publisher_v2.utils.logging import describe_error, log_publisher_publish, now_monotonic
 
 logger = logging.getLogger("publisher_v2.publishers.email")
 
@@ -173,5 +173,5 @@ class EmailPublisher(Publisher):
             from publisher_v2.services.publishers._sanitize import sanitize_publisher_error
 
             safe = sanitize_publisher_error(exc)
-            log_publisher_publish(logger, self.platform_name, start, success=False, error=safe)
+            log_publisher_publish(logger, self.platform_name, start, success=False, error=describe_error(exc))
             return PublishResult(success=False, platform=self.platform_name, error=safe)

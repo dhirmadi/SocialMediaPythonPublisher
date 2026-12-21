@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 from publisher_v2.config.runtime_settings import load_runtime_settings
 from publisher_v2.services.storage_protocol import ThumbnailSize
 from publisher_v2.tools.migrate_storage import build_managed_storage_from_env
-from publisher_v2.utils.logging import log_json
+from publisher_v2.utils.logging import log_json, setup_logging
 
 if TYPE_CHECKING:
     from publisher_v2.services.managed_storage import ManagedStorage
@@ -94,6 +94,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     """Entry point for ``python -m publisher_v2.tools.backfill_thumbnails``; prints a JSON summary."""
     args = parse_args(argv)
+    setup_logging()
     storage = build_managed_storage_from_env()
 
     async def _run() -> dict[str, int]:

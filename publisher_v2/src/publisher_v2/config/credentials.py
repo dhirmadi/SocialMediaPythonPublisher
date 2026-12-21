@@ -23,7 +23,7 @@ class DropboxCredentials(BaseModel):
     does not expire.
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     provider: Literal["dropbox"]
     version: str
@@ -34,7 +34,7 @@ class DropboxCredentials(BaseModel):
 class OpenAICredentials(BaseModel):
     """OpenAI API secret bundle used by the Vision/caption services."""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     provider: Literal["openai"]
     version: str
@@ -44,7 +44,7 @@ class OpenAICredentials(BaseModel):
 class TelegramCredentials(BaseModel):
     """Telegram Bot API secret bundle used by the Telegram publisher."""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     provider: Literal["telegram"]
     version: str
@@ -58,7 +58,7 @@ class SMTPCredentials(BaseModel):
     runtime config rather than from the credential API.
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     provider: Literal["smtp"]
     version: str
@@ -73,7 +73,7 @@ class ManagedStorageCredentials(BaseModel):
     R2 expects.
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     provider: Literal["managed"]
     version: str
