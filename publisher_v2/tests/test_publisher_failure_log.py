@@ -53,7 +53,7 @@ async def _publish_email(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error:
         def __exit__(self, *_exc: object) -> None:
             return None
 
-        def starttls(self) -> None:
+        def starttls(self, context=None) -> None:
             return None
 
         def login(self, _user: str, _pwd: str) -> None:

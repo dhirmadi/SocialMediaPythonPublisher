@@ -553,8 +553,11 @@ STORAGE_PATHS={"root": "/Photos/MySocialMedia", "archive": "sent", "keep": "favo
 PUBLISHERS=[{"type": "fetlife", "recipient": "user@fetlife.com", "caption_target": "subject", "subject_mode": "normal"}]
 EMAIL_SERVER={"sender": "mybot@gmail.com", "smtp_server": "smtp.gmail.com", "smtp_port": 587}
 
-# Optional (#97 stage 3): "use_tls" (default true, STARTTLS) and "smtp_username"
-# (login user; defaults to sender). Orchestrator mode maps email_server.use_tls /
+# Optional (#97 stage 3): "use_tls" (default true) and "smtp_username"
+# (login user; defaults to sender). Port 465 uses implicit TLS (use_tls ignored);
+# any other port uses STARTTLS and requires use_tls true (false is refused with
+# "SMTP requires TLS: enable use_tls or use port 465"). The server certificate
+# and host name are verified. Orchestrator mode maps email_server.use_tls /
 # email_server.username to the same fields. SMTP socket timeout comes from
 # service_limits.yaml smtp.timeout_seconds (fallback 30s).
 CONFIRMATION_SETTINGS={"confirmation_to_sender": true, "confirmation_tags_count": 5}

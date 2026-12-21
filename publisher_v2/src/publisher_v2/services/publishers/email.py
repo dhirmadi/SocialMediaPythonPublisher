@@ -7,6 +7,7 @@ confirmation copy — with the analysis tags appended — to the admin addresses
 import asyncio
 import logging
 import smtplib
+import ssl
 from email.header import Header
 from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
@@ -20,6 +21,9 @@ from publisher_v2.utils.captions import normalize_tags, platform_caption_limit, 
 from publisher_v2.utils.logging import describe_error, log_publisher_publish, now_monotonic
 
 logger = logging.getLogger("publisher_v2.publishers.email")
+
+_IMPLICIT_TLS_PORT = 465
+_TLS_REQUIRED_ERROR = "SMTP requires TLS: enable use_tls or use port 465"
 
 
 def _dedupe_email_recipients(emails: list[str]) -> list[str]:
@@ -36,6 +40,17 @@ def _dedupe_email_recipients(emails: list[str]) -> list[str]:
         seen.add(key)
         out.append(e)
     return out
+
+
+def _open_smtp(config: EmailConfig, timeout: float, context: ssl.SSLContext) -> smtplib.SMTP:
+    """Open the SMTP connection: implicit TLS on port 465, plain socket otherwise.
+
+    On any other port the caller upgrades the connection with STARTTLS using
+    the same ``context`` before logging in.
+    """
+    if config.smtp_port == _IMPLICIT_TLS_PORT:
+        return smtplib.SMTP_SSL(config.smtp_server, config.smtp_port, timeout=timeout, context=context)
+    return smtplib.SMTP(config.smtp_server, config.smtp_port, timeout=timeout)
 
 
 class EmailPublisher(Publisher):
@@ -85,6 +100,11 @@ class EmailPublisher(Publisher):
         subject header. ``context["analysis_tags"]``, when present, is
         normalized into the tag line of the confirmation copy. The blocking SMTP
         conversation runs in a worker thread.
+
+        The connection is always encrypted and the server certificate and host
+        name are verified: port 465 uses implicit TLS, any other port uses
+        STARTTLS before login. ``use_tls=False`` on a port other than 465 is
+        refused before any connection is opened.
         """
         config = self._config
         if not self._enabled or not config:
@@ -95,6 +115,10 @@ class EmailPublisher(Publisher):
             return PublishResult(success=False, platform=self.platform_name, error="Password not configured")
 
         start = now_monotonic()
+        if config.smtp_port != _IMPLICIT_TLS_PORT and not config.use_tls:
+            log_publisher_publish(logger, self.platform_name, start, success=False, error=_TLS_REQUIRED_ERROR)
+            return PublishResult(success=False, platform=self.platform_name, error=_TLS_REQUIRED_ERROR)
+
         try:
 
             def _build_message(to_addrs: str | list[str], subject: str, body: str) -> MIMEMultipart:
@@ -122,11 +146,13 @@ class EmailPublisher(Publisher):
                 # Use the context manager so QUIT always runs and the
                 # connection is closed even when sendmail raises mid-batch.
                 # #97 stage 3: timeout from static config (was hard-coded 30);
-                # STARTTLS and login user honor the wired email_server fields.
+                # the login user honors the wired email_server fields.
                 timeout = get_static_config().service_limits.smtp.timeout_seconds or 30
-                with smtplib.SMTP(config.smtp_server, config.smtp_port, timeout=timeout) as server:
-                    if config.use_tls:
-                        server.starttls()
+                # The default context verifies the server certificate and host name.
+                tls_context = ssl.create_default_context()
+                with _open_smtp(config, timeout, tls_context) as server:
+                    if config.smtp_port != _IMPLICIT_TLS_PORT:
+                        server.starttls(context=tls_context)
                     server.login(config.smtp_username or config.sender, password)
 
                     prefix_map = {

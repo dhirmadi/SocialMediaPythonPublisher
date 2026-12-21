@@ -2,8 +2,8 @@
 
 - ``SMTPLimits.timeout_seconds`` (static config) drives the SMTP socket
   timeout; the hard-coded 30 becomes the fallback.
-- ``EmailConfig.use_tls`` controls STARTTLS (orchestrator
-  ``email_server.use_tls``).
+- ``EmailConfig.use_tls`` enables STARTTLS (orchestrator
+  ``email_server.use_tls``); with it off on a non-465 port the send is refused.
 - ``EmailConfig.smtp_username`` overrides the login user (orchestrator
   ``email_server.username``); sender remains the fallback.
 """
@@ -31,7 +31,7 @@ class _DummySMTP:
     def __exit__(self, exc_type, exc, tb) -> None:
         pass
 
-    def starttls(self) -> None:
+    def starttls(self, context=None) -> None:
         self.starttls_called = True
 
     def login(self, user: str, pwd: str) -> None:
@@ -99,7 +99,6 @@ async def test_smtp_timeout(smtp: _DummySMTP, image: str, monkeypatch, configure
     "use_tls",
     [
         pytest.param(True, id="use_tls_true_calls_starttls"),
-        pytest.param(False, id="use_tls_false_skips_starttls"),
     ],
 )
 async def test_use_tls_controls_starttls(smtp: _DummySMTP, image: str, use_tls) -> None:
