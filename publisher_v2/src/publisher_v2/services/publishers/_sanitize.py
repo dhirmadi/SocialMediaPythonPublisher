@@ -1,18 +1,19 @@
-"""Helpers for sanitizing publisher error strings before they leak outwards.
+"""Clean up publisher error strings for ``PublishResult.error``.
 
-Exception messages from SDKs frequently contain secrets:
-- Telegram URLs embed the bot token: ``https://api.telegram.org/bot<TOKEN>/sendPhoto``
+Exception messages from SDKs can carry request details:
+- Telegram URLs embed the bot identifier: ``https://api.telegram.org/bot<ID>/sendPhoto``
 - SMTP server responses can echo the username/AUTH line.
-- instagrapi raises exceptions that include cookies/CSRF tokens.
 
-``sanitize_publisher_error`` strips well-known patterns and trims length so the
-remaining text is safe to put into ``PublishResult.error`` (which is logged and
-returned to API clients).
+``sanitize_publisher_error`` masks well-known patterns (its own plus the shared
+``sanitize`` patterns) and trims length. The result is stored with the publish
+record and returned to the admin UI; log lines use ``describe_error`` instead.
 """
 
 from __future__ import annotations
 
 import re
+
+from publisher_v2.utils.logging import sanitize
 
 _TELEGRAM_TOKEN_RE = re.compile(r"\bbot[0-9]{6,}:[A-Za-z0-9_-]{20,}", re.IGNORECASE)
 _BEARER_RE = re.compile(r"(bearer)\s+[A-Za-z0-9._\-]+", re.IGNORECASE)
@@ -32,6 +33,7 @@ def sanitize_publisher_error(exc: BaseException) -> str:
     redacted = _BASIC_RE.sub(r"\1 <redacted>", redacted)
     redacted = _AUTH_KV_RE.sub(r"\1=<redacted>", redacted)
     redacted = _URL_RE.sub("<url>", redacted)
+    redacted = sanitize(redacted)
     if len(redacted) > _MAX_LEN:
         redacted = redacted[: _MAX_LEN - 1] + "…"
     return redacted

@@ -6,22 +6,26 @@
 - a *log call* is ``log_json``, ``log_publisher_publish``, a logger method (``debug``, ``info``,
   ``warning``, ``warn``, ``error``, ``exception``, ``critical``, ``log`` called on an attribute),
   or any function or method whose name starts with ``log_`` or ``_log``;
-- an *exception name* is bound by an enclosing ``except ... as <name>``, or is a parameter of the
-  enclosing function annotated with ``BaseException``, ``Exception`` or a class whose name ends in
+- an *exception name* is bound by an enclosing ``except ... as <name>`` (also inside a function or
+  class defined anywhere in that ``except`` body), or is a parameter of the enclosing function
+  annotated with ``BaseException``, ``Exception`` or a class whose name ends in
   ``Error`` or ``Exception``. A local assigned from an exception name, from ``<name>.__cause__`` /
   ``<name>.__context__``, or from a conditional expression of these, is an exception name too;
 - an argument (positional, keyword, ``**mapping``, or a value nested in a literal), other than the
   ``exc_info`` keyword, carries *exception text* when it contains an exception name or a tainted
   local anywhere except inside ``describe_error(...)``, ``safe_error_code(...)``,
-  ``sanitize_publisher_error(...)``, ``type(<x>).__name__``, ``isinstance(<x>, ...)``, or a read of
-  ``status_code``, ``category`` or ``backoff``;
+  ``type(<x>).__name__``, ``isinstance(<x>, ...)``, or a read of ``status_code``, ``category`` or
+  ``backoff`` (``sanitize_publisher_error(...)`` keeps the message, so it carries text);
 - a *tainted local* is a name assigned anywhere in the same function from exception text;
 - ``logger.exception(...)``, and ``traceback.format_*()`` or ``sys.exc_info()`` inside a log
-  argument, are always reported;
+  argument, are always reported, including through ``import traceback as <alias>`` and
+  ``from traceback import format_exc`` (or any ``format_*``, under any name);
+- class bodies are scanned like function bodies;
 - the bare exception name may be passed to a log helper when every function of that name in the
   same module has a parameter annotated as an exception type (those bodies are checked too).
 
-``line`` is the ``Call`` node's line; ``event`` is the first string-literal positional argument,
+The application package and the repository's ``scripts/`` are both scanned. ``line`` is the
+``Call`` node's line; ``event`` is the first string-literal positional argument,
 or ``None``.
 """
 
@@ -35,10 +39,12 @@ import pytest
 
 SRC_ROOT = Path(__file__).resolve().parents[1] / "src"
 PACKAGE_ROOT = SRC_ROOT / "publisher_v2"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS_ROOT = REPO_ROOT / "scripts"
 
 _LOG_FUNCTIONS = frozenset({"log_json", "log_publisher_publish"})
 _LOGGER_METHODS = frozenset({"debug", "info", "warning", "warn", "error", "exception", "critical", "log"})
-_DESCRIBING_CALLS = frozenset({"describe_error", "safe_error_code", "sanitize_publisher_error"})
+_DESCRIBING_CALLS = frozenset({"describe_error", "safe_error_code"})
 _ALLOWED_ATTRIBUTES = frozenset({"status_code", "category", "backoff"})
 _ALIAS_ATTRIBUTES = frozenset({"__cause__", "__context__"})
 _EXCEPTION_BASES = frozenset({"BaseException", "Exception"})
@@ -145,8 +151,8 @@ class _ScopeWalk:
         elif isinstance(node, ast.Call) and _is_log_call(node):
             self.log_calls.append((node, bound))
         for child in ast.iter_child_nodes(node):
-            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-                continue  # scanned as its own scope
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) and not bound:
+                continue  # scanned as its own scope; inside an ``except`` body it also sees the bound names
             self.walk(child, bound)
 
 
@@ -183,16 +189,44 @@ def _carries_text(node: ast.AST, names: set[str]) -> bool:
     return any(_carries_text(child, names) for child in ast.iter_child_nodes(node))
 
 
-def _has_traceback_call(node: ast.AST) -> bool:
+class _Imports:
+    """Names a module binds to ``traceback`` / ``sys`` and to their text-producing functions."""
+
+    def __init__(self, tree: ast.Module) -> None:
+        self.traceback_modules = {"traceback"}
+        self.sys_modules = {"sys"}
+        self.text_functions: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "traceback":
+                        self.traceback_modules.add(alias.asname or alias.name)
+                    elif alias.name == "sys":
+                        self.sys_modules.add(alias.asname or alias.name)
+            elif isinstance(node, ast.ImportFrom) and node.module in {"traceback", "sys"}:
+                for alias in node.names:
+                    if (node.module == "traceback" and alias.name.startswith("format_")) or (
+                        node.module == "sys" and alias.name == "exc_info"
+                    ):
+                        self.text_functions.add(alias.asname or alias.name)
+
+
+def _has_traceback_call(node: ast.AST, imports: _Imports) -> bool:
     for sub in ast.walk(node):
-        if not isinstance(sub, ast.Call) or not isinstance(sub.func, ast.Attribute):
+        if not isinstance(sub, ast.Call):
+            continue
+        if isinstance(sub.func, ast.Name):
+            if sub.func.id in imports.text_functions:
+                return True
+            continue
+        if not isinstance(sub.func, ast.Attribute):
             continue
         owner = sub.func.value
         if not isinstance(owner, ast.Name):
             continue
-        if owner.id == "traceback" and sub.func.attr.startswith("format_"):
+        if owner.id in imports.traceback_modules and sub.func.attr.startswith("format_"):
             return True
-        if owner.id == "sys" and sub.func.attr == "exc_info":
+        if owner.id in imports.sys_modules and sub.func.attr == "exc_info":
             return True
     return False
 
@@ -218,10 +252,15 @@ def _scan_scope(
     body_owner: ast.AST,
     params: set[str],
     helpers: dict[str, bool],
+    imports: _Imports,
     path: str,
 ) -> list[Finding]:
     walker = _ScopeWalk()
-    statements = body_owner.body if isinstance(body_owner, ast.Module | ast.FunctionDef | ast.AsyncFunctionDef) else []
+    statements = (
+        body_owner.body
+        if isinstance(body_owner, ast.Module | ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+        else []
+    )
     for stmt in statements:
         if isinstance(stmt, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             continue
@@ -256,7 +295,7 @@ def _scan_scope(
         for arg in arguments:
             if flagged:
                 break
-            if _has_traceback_call(arg):
+            if _has_traceback_call(arg, imports):
                 flagged = True
             elif isinstance(arg, ast.Name) and arg.id in exception_names and helpers.get(callee or "", False):
                 continue  # bare exception to a same-module helper that only takes it as an exception
@@ -271,10 +310,13 @@ def scan_source(source: str, path: str) -> list[Finding]:
     """Return ``(path, line, event)`` for every log call in ``source`` that receives exception text."""
     tree = ast.parse(source, filename=path)
     helpers = _exception_helpers(tree)
-    findings = _scan_scope(tree, set(), helpers, path)
+    imports = _Imports(tree)
+    findings = _scan_scope(tree, set(), helpers, imports, path)
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            findings += _scan_scope(node, _exception_params(node), helpers, path)
+            findings += _scan_scope(node, _exception_params(node), helpers, imports, path)
+        elif isinstance(node, ast.ClassDef):
+            findings += _scan_scope(node, set(), helpers, imports, path)
     return sorted(set(findings), key=lambda f: (f[0], f[1], f[2] or ""))
 
 
@@ -418,6 +460,70 @@ def f():
         [(9, "read")],
         id="bare_to_helper_without_exception_parameter",
     ),
+    pytest.param(
+        """\
+def f():
+    try:
+        work()
+    except Exception as exc:
+        err = sanitize_publisher_error(exc)
+        log_json(logger, logging.ERROR, "ev", error=err)
+""",
+        [(6, "ev")],
+        id="sanitize_publisher_error_in_log_call",
+    ),
+    pytest.param(
+        """\
+def f():
+    try:
+        work()
+    except Exception as exc:
+        if retry:
+
+            def report():
+                log_json(logger, logging.ERROR, "ev", error=str(exc))
+
+            report()
+""",
+        [(8, "ev")],
+        id="closure_in_handler",
+    ),
+    pytest.param(
+        """\
+def f():
+    try:
+        work()
+    except Exception as exc:
+        if retry:
+
+            class Report:
+                logger.error("ev %s", exc)
+""",
+        [(8, "ev %s")],
+        id="class_body_in_handler",
+    ),
+    pytest.param(
+        """\
+from traceback import format_exc
+
+
+def f():
+    log_json(logger, logging.ERROR, "ev", trace=format_exc())
+""",
+        [(5, "ev")],
+        id="from_traceback_import_format_exc",
+    ),
+    pytest.param(
+        """\
+import traceback as tb
+
+
+def f():
+    log_json(logger, logging.ERROR, "ev", trace=tb.format_exc())
+""",
+        [(5, "ev")],
+        id="traceback_module_alias",
+    ),
 ]
 
 ALLOWED = [
@@ -433,17 +539,6 @@ def f():
         log_json(logger, logging.ERROR, "ev", code=safe_error_code(code))
 """,
         id="safe_error_code_on_tainted_local",
-    ),
-    pytest.param(
-        """\
-def f():
-    try:
-        work()
-    except Exception as exc:
-        err = sanitize_publisher_error(exc)
-        log_json(logger, logging.ERROR, "ev", error=err)
-""",
-        id="sanitize_publisher_error_local",
     ),
     pytest.param(_in_handler('log_json(logger, logging.ERROR, "ev", category=exc.category)'), id="category"),
     pytest.param(_in_handler('log_json(logger, logging.ERROR, "ev", status=exc.status_code)'), id="status_code"),
@@ -502,6 +597,20 @@ def test_log_calls_in_handlers_use_describe_error() -> None:
     findings: list[Finding] = []
     for module in modules:
         rel = module.relative_to(SRC_ROOT).as_posix()
+        findings += scan_source(module.read_text(encoding="utf-8"), rel)
+
+    report = "\n".join(f"{path}:{line} {event}" for path, line, event in findings)
+    assert findings == [], f"{len(findings)} log call(s) receive exception text:\n{report}"
+
+
+def test_log_calls_in_scripts_use_describe_error() -> None:
+    """No log call in the repository's ``scripts/`` receives the text of an exception."""
+    modules = sorted(SCRIPTS_ROOT.glob("*.py"))
+    assert modules, f"no scripts found under {SCRIPTS_ROOT}"
+
+    findings: list[Finding] = []
+    for module in modules:
+        rel = module.relative_to(REPO_ROOT).as_posix()
         findings += scan_source(module.read_text(encoding="utf-8"), rel)
 
     report = "\n".join(f"{path}:{line} {event}" for path, line, event in findings)

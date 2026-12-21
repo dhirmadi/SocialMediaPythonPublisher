@@ -2,7 +2,6 @@
 
 import argparse
 import asyncio
-import dataclasses
 import logging
 from datetime import UTC, datetime
 
@@ -288,7 +287,7 @@ async def main_async() -> int:
         image=result.image_name,
         archived=result.archived,
         correlation_id=result.correlation_id,
-        results={k: dataclasses.asdict(v) for k, v in result.publish_results.items()},
+        results={k: {"success": v.success, "post_id": v.post_id} for k, v in result.publish_results.items()},
     )
     return 0 if result.success else 1
 
