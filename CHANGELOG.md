@@ -24,6 +24,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Setting:** `FLOW_PICK_DISABLED=1` turns it off
 - Deployed as v74; backfill updated 58 records
 
+### Fixed - PUB-132: An Unusable Vision Reply Fails Instead of Passing as an Empty Analysis
+- **Guard:** a vision reply that is a refusal, content-filtered, cut off by length, empty, missing its description or not JSON raises `VisionReplyError` (an `AIServiceError` with a `category`); the existing fallback pass retries once at the fallback size
+- **Outcome:** if the retry also fails, web Analyze returns an error and writes nothing, and publish posts nothing unless the operator supplied a caption for every target, in which case those captions go out without alt text or tags
+- **Metering:** tokens of failed vision calls are still metered, combined across the fallback
+- Closes #388
+
+### Changed - PUB-130: Emailed Images Capped at 2048 px Wide
+- **Email variant:** the email publisher gets a downsized variant like Telegram does, capped at 2048 px wide after EXIF orientation; aspect ratio and source format are kept, and an image already within the limit is sent unchanged
+- **Config:** `resize_width_px` for `email` in `platform_limits.yaml` and in the `PlatformLimitsConfig.email` default
+- Stored originals keep full resolution. Deployed as v71
+
+### Changed - PUB-129: `gpt-6-luna` Is the Built-In Default Model
+- **Defaults:** with no model configured, vision and captions both run on `gpt-6-luna`, replacing the retiring OpenAI models
+- **One source:** each default is written once in `config/schema.py`; the loader and the benchmark script read it from there
+- **Docs:** no shipped doc or example recommends a retiring model; operators can read in one place what changed and how to keep a model of their own choosing
+- Deployed as v75
+
 ### Added - PUB-105: Several Caption Drafts, One That Breaks No Rule
 - **Setting:** `service_limits.ai.caption_candidates` (default 1, range 1–5; the shipped YAML sets 3)
 - **Rule gate:** with more than one draft, a draft is rejected when a caption is empty, invites the viewer's fantasies, or the PUB-103 judge scores it 1; the draft least similar to recent captions is kept. The judge never ranks passing drafts, and a judge failure never loses a caption
@@ -84,6 +101,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Caption rules:** "happening" instead of "happened", the ending leans to plain statements, and a persona or request that sets a sentence count or ending mix takes precedence (#361)
 - **Measured on the live caption harness (5 runs each, `gpt-6-luna`):** past-tense email captions 0.35 → 0.11; closing-question and machine-tell shares unchanged. Deployed as v55
 
+### Added - PUB-095: Request Shape for Reasoning Models
+- **Adapter:** one pure function adapts requests for model ids starting with `gpt-5`, `gpt-6`, `o1`, `o3` or `o4`: `max_tokens` becomes `max_completion_tokens`, `reasoning_effort` is `low` for vision and `none` for captions where the model accepts it, the penalty parameters are dropped, and `temperature` is sent only at effort `none`
+- **Headroom:** at effort `low` the token cap gains 2048 tokens for reasoning
+- Non-reasoning models keep their request byte for byte. Closes #359
+
 ### Changed - PUB-094: Break the Caption Closing Formula
 - **Closing nudge:** when a platform's three most recent captions all ended with a question, its prompt block asks for a plain statement instead (`needs_closing_nudge`; skipped when the platform mandates a closing)
 - **Observability:** one `caption_closing_nudge` INFO event per caption call lists the nudged platforms, never caption text
@@ -124,6 +146,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dependencies:** Pillow 12.3.0 → 13.0.0 (floor `pillow>=13.0.0`), clearing the 42 Pillow
   advisories; `instagrapi`, `pycryptodomex` and `pysocks` leave the lock
 - Log redaction of Instagram session shapes stays as defence in depth
+
+### Fixed - PUB-090: Auto-Hide Race in the Enqueue e2e Test
+- `test_enqueuing_clears_finished_queue_entries` waits for the dismiss button to be visible before fast-forwarding the auto-hide clock, like its sibling tests, so the e2e job no longer fails intermittently
+- Test-only change; nothing to deploy
+
+### Security - PUB-088: Unblocked Dependency Advisories Cleared
+- **Upgrades:** authlib, joserfc, certifi, filelock and virtualenv locked at or above their fixing versions; `pyproject.toml` floor raised to `authlib>=1.9.1`
+- **Guard:** a test pins the advisory floors in `uv.lock` so a later lock change cannot regress them
+- The remaining pillow advisories were cleared by PUB-089
+
+### Added - PUB-087: Database Server TLS Certificate Verification
+- **CA:** the Hetzner database CA ships in the slug as `certs/hetzner-sqlca.crt` (public certificate only), guarded by a test
+- **Config:** setting `PGSSLMODE=verify-full` and `PGSSLROOTCERT=/app/certs/hetzner-sqlca.crt` makes every connection, web and release-phase migrations alike, refuse a server whose certificate the CA did not sign; documented in `CONFIGURATION.md`, to be set at cutover, not before
+- No Python changes
 
 ### Changed - Caption Eval: Widen the Live Baseline From Five Runs to Ten
 - Caption Eval Nightly was failing its own offline scoring step on about 60% of nights (9 of the

@@ -106,14 +106,15 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-084 | Foundation | [DRY Review Standalone Batch](archive/PUB-084_dry-review-standalone-batch.md) | P2 | L | — (waves 1-2 before PUB-054, PUB-056) | Done |
 | PUB-085 | Foundation | [Gitleaks CI Honesty and Admin-UI Behaviour Coverage](archive/PUB-085_gitleaks-ci-honesty-and-ui-e2e-coverage.md) | P2 | M | PUB-084 | Done |
 | PUB-086 | Foundation | [Release Leases Claimed Before a Cancellation](archive/PUB-086_release-leases-claimed-before-cancel.md) | P1 | S | — (related PUB-054) | Done |
-| PUB-087 | Config | [Verify the Database Server's TLS Certificate](PUB-087_db-tls-certificate-verification.md) | P1 | S | — (paired with orchestrator SEC_08) | Not Started |
-| PUB-088 | Ops | [Clear the Unblocked Dependency Advisories](PUB-088_unblocked-dependency-advisories.md) | P1 | S | — | In Progress |
-| PUB-089 | Publishing | [Remove the Descoped Instagram Publisher and Upgrade Pillow to 13](PUB-089_remove-instagram-unblock-pillow.md) | P1 | L | PUB-088 | In Progress |
-| PUB-090 | Testing | [Fix the Auto-Hide Race in the Enqueue e2e Test](PUB-090_e2e-auto-hide-race.md) | P1 | XS | — | In Progress |
+| PUB-087 | Config | [Verify the Database Server's TLS Certificate](archive/PUB-087_db-tls-certificate-verification.md) | P1 | S | — (paired with orchestrator SEC_08) | Done |
+| PUB-088 | Ops | [Clear the Unblocked Dependency Advisories](archive/PUB-088_unblocked-dependency-advisories.md) | P1 | S | — | Done |
+| PUB-089 | Publishing | [Remove the Descoped Instagram Publisher and Upgrade Pillow to 13](archive/PUB-089_remove-instagram-unblock-pillow.md) | P1 | L | PUB-088 | Done |
+| PUB-090 | Testing | [Fix the Auto-Hide Race in the Enqueue e2e Test](archive/PUB-090_e2e-auto-hide-race.md) | P1 | XS | — | Done |
 | PUB-091 | Ops | [Bound Thumbnail Rendering Memory](archive/PUB-091_bounded-thumbnail-rendering.md) | P1 | S | — | Done |
 | PUB-092 | Ops | [Store Thumbnails in R2 by Photo Fingerprint](archive/PUB-092_r2-thumbnail-store.md) | P1 | L | PUB-091 | Done |
 | PUB-093 | Ops | [Size the Web Worker Thread Pool for Storage I/O](archive/PUB-093_io-thread-pool-sizing.md) | P2 | S | PUB-092 | Done |
 | PUB-094 | AI | [Break the Caption Closing Formula](archive/PUB-094_caption-closing-mix.md) | P1 | S | PUB-049 (Done), PUB-051 (Done) | Done |
+| PUB-095 | AI | [Request Shape for Reasoning Models (gpt-6-luna)](archive/PUB-095_reasoning-model-requests.md) | P0 | S | — (orchestrator side: platform-orchestrator #270) | Done |
 | PUB-096 | AI | [Let the Caption Prompt Carry the Whole Photo and the Whole Persona](archive/PUB-096_caption-prompt-limits.md) | P1 | S | PUB-051 (Done), PUB-094 (Done) | Done |
 | PUB-097 | Ops | [Skip the Orchestrator Lookup for Unrouted Paths](archive/PUB-097_skip-tenant-lookup-unrouted.md) | P2 | XS | — | Done |
 | PUB-098 | AI | [Record a Caption as Edited Only When the Operator Changed It](archive/PUB-098_caption-edited-flag.md) | P2 | S | PUB-051 (Done) | Done |
@@ -124,7 +125,9 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-103 | AI | [An LLM Judge Calibrated Against the Owner's Scores](archive/PUB-103_caption-judge.md) | P1 | M | PUB-102 (Done) | Done |
 | PUB-104 | AI | [The Vision Analysis Sees the Model, Not Only the Rope](archive/PUB-104_vision-sees-the-model.md) | P1 | S | PUB-099 (Done), PUB-103 (Done) | Done |
 | PUB-105 | AI | [Write Several Caption Drafts and Keep One That Breaks No Rule](archive/PUB-105_best-of-n-captions.md) | P1 | M | PUB-103 (Done), PUB-104 (Done) | Done |
-| PUB-129 | AI | [Replace the Retiring Default OpenAI Models](PUB-129_retiring-default-models.md) | P1 | S | PUB-095 | Implementation Complete |
+| PUB-129 | AI | [Replace the Retiring Default OpenAI Models](archive/PUB-129_retiring-default-models.md) | P1 | S | PUB-095 (Done) | Done |
+| PUB-130 | Publishing | [Cap the Image Size Sent by Email](archive/PUB-130_email-image-size-cap.md) | P2 | XS | — | Done |
+| PUB-132 | AI | [Reject an Unusable Vision Reply Instead of Treating It as an Empty Analysis](archive/PUB-132_vision-unusable-reply.md) | P2 | S | — | Done |
 | PUB-134 | AI | [Point the Nightly Caption Eval at What Production Writes](archive/PUB-134_nightly-eval-production-model.md) | P1 | M | PUB-129, PUB-089 (Done), PUB-080 (Done) | Done |
 | **Image Catalog** ||||||
 | PUB-131 | AI | [Image Catalog With a Batch Backfill](PUB-131_image-catalog-batch-backfill.md) | P1 | L | PUB-132 (Done) | Phase 1 shipped (v72, 2,424 rows); phase 2 (hooks, sync after upload) implemented; phase 3 (batch) parked |

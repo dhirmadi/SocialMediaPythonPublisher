@@ -1,6 +1,6 @@
 # PUB-130 Summary: Cap the Image Size Sent by Email
 
-**Branch:** `pub-130-email-image-size-cap` · **Plan:** [PUB-130_plan.md](PUB-130_plan.md) · **Handoff:** [PUB-130_handoff.md](PUB-130_handoff.md)
+**Branch:** `pub-130-email-image-size-cap` · **Plan:** [PUB-130_plan.md](PUB-130_plan.md) · **Handoff:** `PUB-130_handoff.md` (deleted at archive)
 
 ## Files changed
 

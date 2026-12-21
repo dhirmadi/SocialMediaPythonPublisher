@@ -6,8 +6,11 @@
 | **Category** | Publishing |
 | **Priority** | P2 |
 | **Effort** | XS |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-12-14 |
 | **Dependencies** | — |
+
+**Verified:** PR [#387](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/387), merge commit `d8c0a22`. 2326 passed / 2 skipped in random order (seed 2783053671), coverage 94% overall; ruff check + ruff format --check clean; mypy clean (see `PUB-130_summary.md`). Deployed to production as v71. No delivery review record; archived 2026-12-19 from the merged PR.
 
 ## User Story
 

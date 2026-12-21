@@ -6,8 +6,11 @@
 | **Category** | Ops |
 | **Priority** | P1 |
 | **Effort** | S |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-11-28 |
 | **Dependencies** | — (PUB-089 clears the remaining pillow advisories) |
+
+**Verified:** PR [#339](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/339), merge commit `c3a3425`. 2101 passed / 2 skipped in random order (seed 3182967660); ruff check + ruff format --check clean; mypy clean (see `PUB-088_summary.md`). Dependabot #336 commented as AC6 required. Production v77 (2026-12-19) is built from a `main` that contains it. No delivery review record; archived 2026-12-19 from the merged PR.
 
 ## User Story
 

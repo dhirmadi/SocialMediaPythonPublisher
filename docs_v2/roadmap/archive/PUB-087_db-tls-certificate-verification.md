@@ -6,8 +6,11 @@
 | **Category** | Config |
 | **Priority** | P1 |
 | **Effort** | S |
-| **Status** | Not Started |
+| **Status** | Done |
+| **Shipped date** | 2026-11-28 |
 | **Dependencies** | — (paired with orchestrator `SEC_08`; neither blocks the other) |
+
+**Verified:** PR [#343](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/343), merge commit `546a1b3`. No runtime code changed: tests lock in that asyncpg honours `PGSSLMODE`/`PGSSLROOTCERT` while no explicit `ssl` argument is passed. 2107 passed / 1 skipped, coverage 93.59% overall; ruff check + ruff format --check clean; mypy clean (PR body). Whether production sets `PGSSLMODE=verify-full` is deployment config, not checked here. No delivery review record; archived 2026-12-19 from the merged PR.
 
 ## User Story
 
