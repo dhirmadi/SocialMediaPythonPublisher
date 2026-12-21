@@ -6,8 +6,11 @@
 | **Category** | AI |
 | **Priority** | P2 |
 | **Effort** | S |
-| **Status** | In Progress |
+| **Status** | Done |
+| **Shipped date** | 2026-12-21 |
 | **Dependencies** | PUB-051 |
+
+**Verified:** PR [#407](https://github.com/dhirmadi/SocialMediaPythonPublisher/pull/407), merge commit `c654f9c`; issue #250 closed. 2741 passed / 2 skipped in random order (seed 1417813878), coverage 95% overall (`core/workflow.py` 97%); ruff check + ruff format --check clean; mypy clean. `code-reviewer`: pass with nits; the empty-`tags` case and the duplicate helper were fixed before merge; the concurrent-Analyze window stays an accepted risk. Mutation checks: removing the reuse step fails 8 tests; removing the hash check, read-once handoff, every-caption gate, feature gate or empty-tags check each fails a test. Staging v312 clean, promoted to production as v78 (2026-12-21). The fetlife tenant's `extended_metadata_enabled` was turned on the same day (production read `True`), so only images analyzed from then on carry the tags this reuse needs. No separate delivery-review record.
 
 ## User Story
 
@@ -167,3 +170,4 @@ an edit to that stage, as PUB-058 AC6 (working rule 3) requires. Neither item bl
 - 2026-12-14 — Settled the three open points with the owner; status In Progress.
 - 2026-12-14 — Implemented. Added the `FEATURE_ANALYZE_CAPTION` gate to the read and recorded the longer read-modify-write window under Risks.
 - 2026-12-21 — Replayed onto `main` at `9d3d970` (PUB-131/132/133 shipped meanwhile); no conflicts. Problem-section line references refreshed to that `main`. Review nits: the empty-`tags` branch gets its own AC4 case, and the gate reuses PUB-132's `_every_target_has_operator_caption` instead of a second helper.
+- 2026-12-21 — Shipped: PR #407 merged (`c654f9c`), production v78. Archived.

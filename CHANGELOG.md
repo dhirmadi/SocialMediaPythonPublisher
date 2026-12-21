@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - PUB-081: Publish Reuses the Sidecar Analysis When Every Caption Is Supplied
+- **Reuse:** a real publish where the operator supplied every caption (or a legacy single `caption_override`) reads the sidecar once before the AI stage. When its metadata holds a non-empty `tags` list and no `sha256` or the run's own hash, publish reuses that analysis and makes no OpenAI call; the skip reason is `analysis reused from sidecar`
+- **Fallback:** a missing, stale or tagless sidecar runs vision as before; a failed read does too and logs `analysis_reuse_failed` (WARNING, correlation id only)
+- **One read:** the text read is handed to the override sidecar update, so the sidecar is still downloaded once. Preview, dry-publish and debug are unchanged
+- Needs `extended_metadata_enabled` on the tenant so sidecars carry tags (turned on for fetlife 2026-12-21). Deployed as v78. Closes #250
+
 ### Changed - PUB-134: The Nightly Caption Eval Measures What Production Writes
 - **Platforms:** the nightly captions only platforms with their own entry in the caption registry (`email`, `telegram`); the removed Instagram style is no longer scored
 - **Provenance:** every snapshot records `caption_model` and `vision_model`, and the report carries a `Models:` line
