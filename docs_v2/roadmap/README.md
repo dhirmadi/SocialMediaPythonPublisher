@@ -129,6 +129,8 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-130 | Publishing | [Cap the Image Size Sent by Email](archive/PUB-130_email-image-size-cap.md) | P2 | XS | — | Done |
 | PUB-132 | AI | [Reject an Unusable Vision Reply Instead of Treating It as an Empty Analysis](archive/PUB-132_vision-unusable-reply.md) | P2 | S | — | Done |
 | PUB-134 | AI | [Point the Nightly Caption Eval at What Production Writes](archive/PUB-134_nightly-eval-production-model.md) | P1 | M | PUB-129, PUB-089 (Done), PUB-080 (Done) | Done |
+| PUB-135 | Observability | [Log the Exception Class, Never Its Text](archive/PUB-135_exception-text-in-logs.md) | P2 | S | — | Done |
+| PUB-113 | Observability | [Secrets Never Reach the Logs](archive/PUB-113_secrets-never-reach-logs.md) | P1 | L | PUB-135 (Done) | Done |
 | **Image Catalog** ||||||
 | PUB-131 | AI | [Image Catalog With a Batch Backfill](PUB-131_image-catalog-batch-backfill.md) | P1 | L | PUB-132 (Done) | Phase 1 shipped (v72, 2,424 rows); phase 2 (hooks, sync after upload) implemented; phase 3 (batch) parked |
 | PUB-133 | Workflow | [Flow-Aware Image Pick](archive/PUB-133_flow-aware-image-pick.md) | P2 | M | PUB-131 phase 1 (Done) | Done |

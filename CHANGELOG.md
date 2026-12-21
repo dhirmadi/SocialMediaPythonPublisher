@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security - PUB-113: Secrets Never Reach the Logs
+- **One formatter:** root, uvicorn and fallback log handlers are wrapped in `RedactingFormatter`. Tracebacks list frames and exception class names only; exception arguments, notes and embedded reprs never reach the line; pattern masking runs on the whole formatted line; a formatting failure writes a fixed `log format error: <Class>` line instead of raising
+- **Access lines:** uvicorn access lines drop the query string, so login callback parameters are no longer logged
+- **Process hooks:** warnings and uncaught exceptions (main thread and threads) go through logging; third-party client loggers are pinned to WARNING
+- **Config models:** every config and credential model hides its input in validation errors
+- **Call sites:** publisher failure logs and the CLI completion log carry class descriptions and outcomes only; the log-call guard test also scans `scripts/` and nested handler scopes
+
+### Security - PUB-135: Log the Exception Class, Never Its Text
+- **`describe_error`:** failure logs record `<Class>[ status=<int>][ code=<str>]` of the root cause instead of the exception message, which could quote provider response bodies
+- **Guard:** an AST test fails when a log call inside an `except` block passes exception text instead of `describe_error`
+
 ### Changed - PUB-081: Publish Reuses the Sidecar Analysis When Every Caption Is Supplied
 - **Reuse:** a real publish where the operator supplied every caption (or a legacy single `caption_override`) reads the sidecar once before the AI stage. When its metadata holds a non-empty `tags` list and no `sha256` or the run's own hash, publish reuses that analysis and makes no OpenAI call; the skip reason is `analysis reused from sidecar`
 - **Fallback:** a missing, stale or tagless sidecar runs vision as before; a failed read does too and logs `analysis_reuse_failed` (WARNING, correlation id only)
