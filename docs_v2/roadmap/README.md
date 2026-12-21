@@ -100,7 +100,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-078 | Ops | [CI Security-Gate Cleanup Batch](PUB-078_ci-security-gate-cleanup-batch.md) | P2 | S | PUB-055 | Proposal |
 | PUB-079 | Ops | [Dependabot Correctness and Scope Batch](PUB-079_dependabot-correctness-and-scope-batch.md) | P1 | M | PUB-055, PUB-066 | Proposal |
 | PUB-080 | AI | [Re-baseline the Caption Eval From Live Output](archive/PUB-080_caption-eval-live-baseline.md) | P1 | S | PUB-049, PUB-051 | Done |
-| PUB-081 | AI | [Publish Reuses the Sidecar Analysis When Every Caption Is Supplied](PUB-081_publish-reuses-analysis-with-overrides.md) | P2 | S | PUB-051 | Proposal |
+| PUB-081 | AI | [Publish Reuses the Sidecar Analysis When Every Caption Is Supplied](archive/PUB-081_publish-reuses-analysis-with-overrides.md) | P2 | S | PUB-051 (Done) | Done |
 | PUB-082 | AI | [Consume the Orchestrator's Per-Instance Caption Overrides](PUB-082_runtime-platform-captions.md) | P1 | M | PUB-046, PUB-051 | Proposal |
 | PUB-083 | Web UI | [Close the Tenant Factory Shutdown Race](PUB-083_tenant-factory-shutdown-race.md) | P2 | S | — (before PUB-053 #197) | Proposal |
 | PUB-084 | Foundation | [DRY Review Standalone Batch](archive/PUB-084_dry-review-standalone-batch.md) | P2 | L | — (waves 1-2 before PUB-054, PUB-056) | Done |
@@ -191,7 +191,7 @@ Lane 4 (PUB-079), but is deferred — pick it up after stabilization or when con
 |-------|----|------|----------|--------|-------------------------------|
 | 1 | [PUB-052](PUB-052_caption-candidate-selection.md) | Caption candidate selection and model trial | P1 | S | No blockers left (PUB-049, PUB-051 both Done) — ready today, and depends on PUB-064 above being true for its own Success Metrics to mean anything. |
 | 2 | [PUB-082](PUB-082_runtime-platform-captions.md) | Consume orchestrator per-instance caption overrides | P1 | M | No blockers left (PUB-046, PUB-051 both Done, orchestrator AI_03/PLT_12 shipped). Owner-confirmed need; the orchestrator already sends the data, publisher drops it on the floor. |
-| 3 | [PUB-081](PUB-081_publish-reuses-analysis-with-overrides.md) | Publish reuses sidecar analysis when every caption supplied | P2 | S | Saves one vision call per web publish. Depends on PUB-051 (Done). No blockers. |
+| 3 | [PUB-081](archive/PUB-081_publish-reuses-analysis-with-overrides.md) | Publish reuses sidecar analysis when every caption supplied | P2 | S | ✅ Done — shipped 2026-12-21 (#407, v78). Saves one vision call per web publish where every caption is supplied. |
 | 4 | [PUB-027](PUB-027_bluesky-publisher.md) | Bluesky publisher | P1 | S | Blocked on PUB-059 (typed captions make this a cheap add instead of an eight-file change). Queue immediately behind PUB-052. |
 | 5 | [PUB-030](PUB-030_mastodon-fediverse-publisher.md) | Mastodon / Fediverse publisher | P1 | S | Same blocker as PUB-027; sibling item, same effort. |
 
