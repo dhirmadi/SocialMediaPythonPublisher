@@ -35,6 +35,7 @@ from publisher_v2.core.models import CaptionSpec, ImageAnalysis, PublishResult, 
 from publisher_v2.services.ai import AIService
 from publisher_v2.services.flow_pick import PickOutcome, pick_order
 from publisher_v2.services.publishers.base import Publisher
+from publisher_v2.services.publishers.unavailable import UnavailablePublisher
 from publisher_v2.services.storage_protocol import StorageProtocol
 
 if TYPE_CHECKING:
@@ -985,7 +986,11 @@ class WorkflowOrchestrator:
                         publish_results[pub.platform_name] = pr
                 else:
                     for p in enabled_publishers:
-                        publish_results[p.platform_name] = PublishResult(success=True, platform=p.platform_name)
+                        if isinstance(p, UnavailablePublisher):
+                            # Does no I/O: reports the platform's fixed failure reason.
+                            publish_results[p.platform_name] = await p.publish("", "")
+                        else:
+                            publish_results[p.platform_name] = PublishResult(success=True, platform=p.platform_name)
                     if enabled_publishers:
                         publish_parallel_ms = 0
             else:

@@ -461,7 +461,7 @@ async def test_credential_unexpected_error_logs_describe_error(
     caplog: pytest.LogCaptureFixture,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A malformed credential payload logs ``describe_error`` of the validation error and disables the platform."""
+    """A malformed credential payload logs ``describe_error`` of the validation error and leaves the platform enabled."""
     from pydantic import ValidationError
 
     from publisher_v2.config.credentials import SMTPCredentials, TelegramCredentials
@@ -488,10 +488,10 @@ async def test_credential_unexpected_error_logs_describe_error(
 
     if platform == "email":
         await svc._ensure_email_publisher()
-        assert svc.config.platforms.email_enabled is False
+        assert svc.config.platforms.email_enabled is True
     else:
         await svc._ensure_telegram_publisher()
-        assert svc.config.platforms.telegram_enabled is False
+        assert svc.config.platforms.telegram_enabled is True
 
     records = _records(caplog, event)
     assert len(records) == 1, caplog.text

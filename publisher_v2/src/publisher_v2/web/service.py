@@ -67,6 +67,11 @@ from publisher_v2.services.flow_pick import PickOutcome, pick_order  # noqa: E40
 from publisher_v2.services.managed_storage import ManagedStorage, is_fingerprint  # noqa: E402
 from publisher_v2.services.publishers import build_publishers  # noqa: E402
 from publisher_v2.services.publishers.base import Publisher  # noqa: E402
+from publisher_v2.services.publishers.unavailable import (  # noqa: E402
+    REASON_NOT_CONFIGURED,
+    REASON_UNAVAILABLE,
+    UnavailablePublisher,
+)
 from publisher_v2.services.sidecar_parser import rehydrate_sidecar_view  # noqa: E402
 from publisher_v2.services.storage_factory import create_storage  # noqa: E402
 from publisher_v2.services.storage_ops_meter import StorageOpsMeter  # noqa: E402
@@ -480,25 +485,30 @@ class WebImageService:
             self._start_ai_backoff()
             return None
 
-    async def _ensure_email_publisher(self) -> None:
+    async def _ensure_email_publisher(self) -> str | None:
+        """Resolve the SMTP password if needed; return a failure reason, or None.
+
+        Never changes ``config.platforms.email_enabled``: a platform that cannot
+        be prepared is reported as failed by ``_ensure_publishers`` instead.
+        """
         if not self._is_orchestrated() or self._runtime is None or self._config_source is None:
-            return
+            return None
         if not self.config.platforms.email_enabled or not self.config.email:
-            return
+            return None
         if getattr(self.config.email, "password", None):
-            return
+            return None
         ref = self._cred_ref("smtp")
         if not ref:
-            self.config.platforms.email_enabled = False
-            return
+            return REASON_NOT_CONFIGURED
         try:
             data = await self._config_source.get_credentials(self._runtime.host, ref, tenant=self._runtime.tenant)
             creds = SMTPCredentials.model_validate(data)
             new_email = self.config.email.model_copy(update={"password": creds.password})
             self.config = self.config.model_copy(update={"email": new_email})
+            return None
         except (CredentialResolutionError, OrchestratorUnavailableError):
             log_json(self.logger, logging.WARNING, "email_credential_resolution_failed", host=self._runtime.host)
-            self.config.platforms.email_enabled = False
+            return REASON_UNAVAILABLE
         except (ValidationError, json.JSONDecodeError, TenantNotFoundError, TypeError) as exc:
             log_json(
                 self.logger,
@@ -507,27 +517,32 @@ class WebImageService:
                 host=self._runtime.host,
                 error=describe_error(exc),
             )
-            self.config.platforms.email_enabled = False
+            return REASON_UNAVAILABLE
 
-    async def _ensure_telegram_publisher(self) -> None:
+    async def _ensure_telegram_publisher(self) -> str | None:
+        """Resolve the Telegram bot token if needed; return a failure reason, or None.
+
+        Never changes ``config.platforms.telegram_enabled``: a platform that cannot
+        be prepared is reported as failed by ``_ensure_publishers`` instead.
+        """
         if not self._is_orchestrated() or self._runtime is None or self._config_source is None:
-            return
+            return None
         if not self.config.platforms.telegram_enabled or not self.config.telegram:
-            return
+            return None
         if getattr(self.config.telegram, "bot_token", None):
-            return
+            return None
         ref = self._cred_ref("telegram")
         if not ref:
-            self.config.platforms.telegram_enabled = False
-            return
+            return REASON_NOT_CONFIGURED
         try:
             data = await self._config_source.get_credentials(self._runtime.host, ref, tenant=self._runtime.tenant)
             creds = TelegramCredentials.model_validate(data)
             new_tg = self.config.telegram.model_copy(update={"bot_token": creds.bot_token})
             self.config = self.config.model_copy(update={"telegram": new_tg})
+            return None
         except (CredentialResolutionError, OrchestratorUnavailableError):
             log_json(self.logger, logging.WARNING, "telegram_credential_resolution_failed", host=self._runtime.host)
-            self.config.platforms.telegram_enabled = False
+            return REASON_UNAVAILABLE
         except (ValidationError, json.JSONDecodeError, TenantNotFoundError, TypeError) as exc:
             log_json(
                 self.logger,
@@ -536,14 +551,33 @@ class WebImageService:
                 host=self._runtime.host,
                 error=describe_error(exc),
             )
-            self.config.platforms.telegram_enabled = False
+            return REASON_UNAVAILABLE
 
     async def _ensure_publishers(self) -> None:
-        """In orchestrator mode, resolve optional publisher secrets lazily before publishing."""
-        await self._ensure_email_publisher()
-        await self._ensure_telegram_publisher()
+        """In orchestrator mode, resolve optional publisher credentials lazily before publishing.
 
-        self.publishers = build_publishers(self.config)
+        Every platform enabled in config ends up in the list, either as a ready
+        publisher or as an ``UnavailablePublisher`` that reports a failed result,
+        so the run never archives without it. The list is built locally and
+        assigned once, since the service is shared by overlapping requests.
+        """
+        reasons = {
+            "email": await self._ensure_email_publisher(),
+            "telegram": await self._ensure_telegram_publisher(),
+        }
+        publishers = build_publishers(self.config)
+        if self._is_orchestrated():
+            enabled_in_config = {
+                "email": self.config.platforms.email_enabled,
+                "telegram": self.config.platforms.telegram_enabled,
+            }
+            publishers = [
+                UnavailablePublisher(p.platform_name, reasons.get(p.platform_name) or REASON_UNAVAILABLE)
+                if enabled_in_config.get(p.platform_name) and not p.is_enabled()
+                else p
+                for p in publishers
+            ]
+        self.publishers = publishers
 
     async def _ensure_orchestrator(self) -> WorkflowOrchestrator:
         if self.orchestrator is not None:
