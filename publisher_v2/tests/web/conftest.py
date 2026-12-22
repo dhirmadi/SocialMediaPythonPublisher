@@ -226,7 +226,7 @@ class _FakeSMTP:
     def __exit__(self, *_exc: object) -> None:
         return None
 
-    def starttls(self) -> None:
+    def starttls(self, context=None) -> None:
         return None
 
     def login(self, *_args: Any) -> None:

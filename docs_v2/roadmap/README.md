@@ -131,6 +131,9 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-134 | AI | [Point the Nightly Caption Eval at What Production Writes](archive/PUB-134_nightly-eval-production-model.md) | P1 | M | PUB-129, PUB-089 (Done), PUB-080 (Done) | Done |
 | PUB-135 | Observability | [Log the Exception Class, Never Its Text](archive/PUB-135_exception-text-in-logs.md) | P2 | S | — | Done |
 | PUB-113 | Observability | [Secrets Never Reach the Logs](archive/PUB-113_secrets-never-reach-logs.md) | P1 | L | PUB-135 (Done) | Done |
+| PUB-108 | Publishing | [A Credential Failure Must Not Silently Drop a Platform](archive/PUB-108_credential-failure-must-not-drop-platform.md) | P0 | S | — | Done |
+| PUB-112 | Publishing | [Verify the SMTP Server's Certificate](archive/PUB-112_smtp-tls-verification.md) | P1 | S | — | Done |
+| PUB-115 | Web UI | [Web Request Hardening: Authenticate Before Parsing, Bound Every Body](archive/PUB-115_web-request-hardening.md) | P1 | S | — | Done |
 | **Image Catalog** ||||||
 | PUB-131 | AI | [Image Catalog With a Batch Backfill](PUB-131_image-catalog-batch-backfill.md) | P1 | L | PUB-132 (Done) | Phase 1 shipped (v72, 2,424 rows); phase 2 (hooks, sync after upload) implemented; phase 3 (batch) parked |
 | PUB-133 | Workflow | [Flow-Aware Image Pick](archive/PUB-133_flow-aware-image-pick.md) | P2 | M | PUB-131 phase 1 (Done) | Done |

@@ -151,7 +151,7 @@ intelligence, smart hashtags, alt text, email length control).
 
 **TelegramPublisher** — `python-telegram-bot` 20+, async `send_photo`.
 
-**EmailPublisher** — SMTP with STARTTLS, attaches image. FetLife-specific behavior:
+**EmailPublisher** — SMTP over TLS (implicit TLS on port 465, STARTTLS otherwise) with a verified server certificate, attaches image. FetLife-specific behavior:
 - Caption placement via `caption_target` (`subject`|`body`|`both`)
 - Subject prefix via `subject_mode` (`private`|`avatar`|`normal`)
 - Hashtags stripped; punctuation normalized; length capped ≤240 chars (short-limit path, see §5)

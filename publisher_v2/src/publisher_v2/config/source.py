@@ -12,6 +12,7 @@ import uuid
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Protocol, cast
+from urllib.parse import urlsplit
 
 from publisher_v2.config.credential_cache import CredentialCache, SingleFlight
 from publisher_v2.config.credentials import (
@@ -247,6 +248,28 @@ class EnvConfigSource:
         raise ConfigurationError("EnvConfigSource does not support credentials_ref resolution")
 
 
+_LOCAL_HTTP_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _check_orchestrator_base_url(base_url: str) -> None:
+    """Require https, allowing plain http only on localhost, 127.0.0.1 or ::1.
+
+    Raises:
+        ConfigurationError: If the URL uses another scheme, has no host, or cannot be parsed.
+    """
+    try:
+        parts = urlsplit(base_url)
+        host = parts.hostname
+    except ValueError:
+        raise ConfigurationError("ORCHESTRATOR_BASE_URL is not a valid URL") from None
+    scheme = parts.scheme.lower()
+    if host and (scheme == "https" or (scheme == "http" and host in _LOCAL_HTTP_HOSTS)):
+        return
+    raise ConfigurationError(
+        "ORCHESTRATOR_BASE_URL must use https (plain http is accepted only for localhost, 127.0.0.1 or ::1)"
+    )
+
+
 class OrchestratorConfigSource:
     """Orchestrator-backed config source (multi-tenant).
 
@@ -267,6 +290,8 @@ class OrchestratorConfigSource:
             raise ConfigurationError("ORCHESTRATOR_BASE_URL must be set for orchestrator config source")
         if not self.token:
             raise ConfigurationError("ORCHESTRATOR_SERVICE_TOKEN must be set when ORCHESTRATOR_BASE_URL is set")
+
+        _check_orchestrator_base_url(self.base_url)
 
         max_runtime = int(os.environ.get("RUNTIME_CONFIG_CACHE_MAX_SIZE") or "1000")
         self._runtime_cache: RuntimeConfigCache[str, RuntimeConfig] = RuntimeConfigCache(max_size=max_runtime)

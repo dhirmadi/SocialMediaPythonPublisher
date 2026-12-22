@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security - PUB-115: Web Request Hardening: Authenticate Before Parsing, Bound Every Body
+- **Auth before body:** publish, voice-profile and library move run their auth checks (unchanged order and status codes) before the JSON body is read, so anonymous invalid JSON gets 401/403 instead of 422
+- **Body cap:** request bodies are capped at 1 MiB (upload keeps its own limit), by declared `Content-Length` and while streaming; oversize bodies get 413 before auth, CSRF and tenant lookup
+- **Headers:** `Permissions-Policy` on every response; `Cache-Control: no-store` on `/api/` responses that set none (thumbnails keep their cache headers)
+- **Orchestrator URL:** `ORCHESTRATOR_BASE_URL` must be https (http only on localhost, 127.0.0.1, ::1)
+- **Login callback:** provider error codes pass through only from a fixed list; the page shows fixed messages, never the raw `auth_error` value
+- **Field limits:** length limits on publish, voice-profile and move request fields (422)
+
+### Security - PUB-112: Verify the SMTP Server's Certificate
+- **Verified TLS:** every SMTP connection uses `ssl.create_default_context()`, so the certificate and host name are checked before login
+- **Ports:** port 465 uses implicit TLS; other ports require STARTTLS; `use_tls=false` on a port other than 465 is refused before connecting
+
+### Fixed - PUB-108: A Credential Failure Must Not Silently Drop a Platform
+- **Platform stays enabled:** a failed or missing credential no longer turns the platform off on the cached tenant service; the platform is reported as a failed result, the image is not archived, and the next publish retries resolution
+- **Debug runs:** an unavailable platform is reported as failed instead of sent
+
 ### Security - PUB-113: Secrets Never Reach the Logs
 - **One formatter:** root, uvicorn and fallback log handlers are wrapped in `RedactingFormatter`. Tracebacks list frames and exception class names only; exception arguments, notes and embedded reprs never reach the line; pattern masking runs on the whole formatted line; a formatting failure writes a fixed `log format error: <Class>` line instead of raising
 - **Access lines:** uvicorn access lines drop the query string, so login callback parameters are no longer logged

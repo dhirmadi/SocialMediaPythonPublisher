@@ -2583,7 +2583,22 @@
       const urlParams = new URLSearchParams(window.location.search);
       const authError = urlParams.get('auth_error');
       if (authError) {
-        showToast("Authentication Error: " + authError, "error");
+        // Fixed text per known code; any other value gets the generic message.
+        const authErrorMessages = {
+          auth_not_configured: "Authentication Error: admin login is not configured.",
+          no_email_provided: "Authentication Error: the login provider did not return an email address.",
+          email_unverified: "Authentication Error: the email address is not verified.",
+          access_denied: "Authentication Error: access was denied.",
+          callback_failed: "Authentication Error: the login could not be completed.",
+          login_required: "Authentication Error: please log in again.",
+          consent_required: "Authentication Error: consent is required to log in.",
+          interaction_required: "Authentication Error: the login provider needs more input; please try again.",
+          unauthorized: "Authentication Error: this account is not authorized.",
+        };
+        const authErrorMessage = Object.prototype.hasOwnProperty.call(authErrorMessages, authError)
+          ? authErrorMessages[authError]
+          : "Authentication Error: the login could not be completed.";
+        showToast(authErrorMessage, "error");
         // Clean URL
         window.history.replaceState({}, document.title, "/");
       }
