@@ -137,6 +137,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-111 | Publishing | [Strip Location and Device Metadata From Everything That Leaves the System](archive/PUB-111_strip-image-metadata.md) | P1 | S | — | Done |
 | PUB-114 | Foundation | [Revocation Takes Effect Within a Stated Bound](archive/PUB-114_revocation-takes-effect.md) | P1 | M | — | Done |
 | PUB-116 | AI | [Validate AI Output and AI Settings Before They Are Used](archive/PUB-116_ai-output-and-config-validation.md) | P2 | S | — | Done |
+| PUB-123 | Observability | [JSON Log Lines and One ID per Request](archive/PUB-123_json-log-lines.md) | P2 | M | PUB-113, PUB-135 (Done) | Done |
 | **Image Catalog** ||||||
 | PUB-131 | AI | [Image Catalog With a Batch Backfill](PUB-131_image-catalog-batch-backfill.md) | P1 | L | PUB-132 (Done) | Phase 1 shipped (v72, 2,424 rows); phase 2 (hooks, sync after upload) implemented; phase 3 (batch) parked |
 | PUB-133 | Workflow | [Flow-Aware Image Pick](archive/PUB-133_flow-aware-image-pick.md) | P2 | M | PUB-131 phase 1 (Done) | Done |
