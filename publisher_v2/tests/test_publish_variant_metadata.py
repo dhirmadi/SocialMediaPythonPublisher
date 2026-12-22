@@ -162,7 +162,7 @@ class _RecordingPublisher(Publisher):
     async def publish(self, image_path: str, caption: str, context: Any = None) -> PublishResult:
         with open(image_path, "rb") as f:  # noqa: ASYNC230 — test helper reads a small local file
             data = f.read()
-        self._received[self._name] = {"path": image_path, "bytes": data}
+        self._received[self._name] = {"path": image_path, "bytes": data, "context": context}
         if self._on_publish is not None:
             self._on_publish(self._name)
         return PublishResult(success=True, platform=self._name)
@@ -472,3 +472,14 @@ async def test_publishing_leaves_source_bytes_unchanged(monkeypatch: pytest.Monk
     assert all(data == stored for data in storage.served)
     # No publisher was handed the source temp file itself.
     assert all(info["path"] != created[0] for info in received.values())
+
+
+async def test_publishers_receive_the_original_filename() -> None:
+    """The sent file is a temporary copy, so the stored image's name travels in the context."""
+    result, received = await _run(_tagged_jpeg(1000, 700), "lingerie-1369.jpg")
+
+    assert result.success, result.error
+    assert set(received) == {"telegram", "email"}
+    for platform, info in received.items():
+        assert "lingerie-1369" not in info["path"], platform
+        assert info["context"]["image_filename"] == "lingerie-1369.jpg", platform

@@ -6,6 +6,7 @@ confirmation copy — with the analysis tags appended — to the admin addresses
 
 import asyncio
 import logging
+import os
 import smtplib
 import ssl
 from email.header import Header
@@ -40,6 +41,22 @@ def _dedupe_email_recipients(emails: list[str]) -> list[str]:
         seen.add(key)
         out.append(e)
     return out
+
+
+def _attachment_name(image_path: str, original: str | None) -> str:
+    """Name the attachment after the stored image instead of the temporary copy.
+
+    When the copy was converted to another format, the original stem gets the
+    copy's extension, so the name always matches the attached bytes.
+    """
+    sent_name = os.path.basename(image_path)
+    # A header cannot hold a line break; storage keys may contain a path.
+    name = " ".join(os.path.basename(original or "").splitlines())
+    if not name:
+        return sent_name
+    stem, ext = os.path.splitext(name)
+    sent_ext = os.path.splitext(sent_name)[1]
+    return name if ext.lower() == sent_ext.lower() else f"{stem}{sent_ext}"
 
 
 def _open_smtp(config: EmailConfig, timeout: float, context: ssl.SSLContext) -> smtplib.SMTP:
@@ -98,7 +115,8 @@ class EmailPublisher(Publisher):
         ``success=False`` and a sanitized message that cannot leak the password.
         Line breaks in the caption are folded into spaces before it is used as a
         subject header. ``context["analysis_tags"]``, when present, is
-        normalized into the tag line of the confirmation copy. The blocking SMTP
+        normalized into the tag line of the confirmation copy. The attachment is
+        named after ``context["image_filename"]`` when present. The blocking SMTP
         conversation runs in a worker thread.
 
         The connection is always encrypted and the server certificate and host
@@ -119,6 +137,8 @@ class EmailPublisher(Publisher):
             log_publisher_publish(logger, self.platform_name, start, success=False, error=_TLS_REQUIRED_ERROR)
             return PublishResult(success=False, platform=self.platform_name, error=_TLS_REQUIRED_ERROR)
 
+        attachment_name = _attachment_name(image_path, (context or {}).get("image_filename"))
+
         try:
 
             def _build_message(to_addrs: str | list[str], subject: str, body: str) -> MIMEMultipart:
@@ -138,7 +158,7 @@ class EmailPublisher(Publisher):
                 msg.attach(MIMEText(body, "plain", "utf-8"))
                 with open(image_path, "rb") as f:
                     img = MIMEImage(f.read())
-                    img.add_header("Content-Disposition", "attachment", filename=image_path.split("/")[-1])
+                    img.add_header("Content-Disposition", "attachment", filename=attachment_name)
                     msg.attach(img)
                 return msg
 

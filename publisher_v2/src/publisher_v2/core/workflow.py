@@ -932,7 +932,8 @@ class WorkflowOrchestrator:
             if self.config.features.publish_enabled:
                 if enabled_publishers and not self.config.content.debug and not dry_publish and not preview_mode:
                     publish_start = now_monotonic()
-                    context = self._build_publisher_context(analysis)
+                    # Publishers get a temporary copy, so the stored name travels alongside it.
+                    context = {**(self._build_publisher_context(analysis) or {}), "image_filename": selected_image}
                     # #85/#139: the per-platform lease was already claimed above,
                     # before the AI stage, so a partial publish never double-posts
                     # and a web double-click publishes once.
