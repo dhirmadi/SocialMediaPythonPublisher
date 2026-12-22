@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from admin_identity import ADMIN_EMAIL
 from fastapi.testclient import TestClient
 
 from publisher_v2.web.app import app
@@ -12,6 +13,7 @@ def client(monkeypatch: pytest.MonkeyPatch, env_first_config: None) -> TestClien
     # #137: Auth0 is the only admin login; there is no password to set.
     monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
     monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+    monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
     monkeypatch.setenv("AUTH0_CLIENT_SECRET", "sec")
     # Disable secure cookies for test client (uses HTTP, not HTTPS)
     monkeypatch.setenv("WEB_SECURE_COOKIES", "false")
@@ -23,7 +25,7 @@ _CSRF = {"X-Requested-With": "XMLHttpRequest"}
 
 def test_keep_remove_endpoint_success_flow(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     # Become admin (#137: Auth0 is the only login; Auth0-mode cookie stands in for its callback)
-    client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver", mode="auth0"))
+    client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver", mode="auth0", email=ADMIN_EMAIL))
     assert client.get("/api/admin/status").json()["admin"] is True
 
     # Mock orchestrator methods to avoid real Dropbox calls

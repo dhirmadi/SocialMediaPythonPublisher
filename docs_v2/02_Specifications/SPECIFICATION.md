@@ -370,7 +370,7 @@ metering calls are made.
 
 Entrypoint:
 ```
-uv run python publisher_v2/src/publisher_v2/app.py [--env path/to/.env] [--debug] [--select filename] [--dry-publish] [--preview]
+uv run python publisher_v2/src/publisher_v2/app.py [--env path/to/.env] [--debug] [--select filename] [--dry-publish] [--preview] [--tenant name]
 ```
 - `--config`: accepted for compatibility and ignored — INI support was removed in #97 stage 4. Configuration comes from the environment.
 - `--env`: optional path to `.env` file (defaults to `.env` in cwd).
@@ -378,6 +378,7 @@ uv run python publisher_v2/src/publisher_v2/app.py [--env path/to/.env] [--debug
 - `--select filename`: target a specific file instead of random selection.
 - `--dry-publish`: run the full pipeline but skip actual platform publish and archive.
 - `--preview`: side-effect-free preview (see §8).
+- `--tenant name`: Tenant whose caption history and publish records the run reads and writes (default `default`; a blank value counts as not given). When the database holds rows for other tenants, the CLI requires it and otherwise exits with code 2 before doing any work; it also exits with code 2 when it cannot query the database for that check.
 
 ## 14. Testing
 - Unit: config loader/validator, prompt builders, caption post-processor, smart_truncate, sidecar builders.

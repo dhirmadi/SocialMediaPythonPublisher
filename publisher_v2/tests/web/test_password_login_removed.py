@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from types import SimpleNamespace
 
 import pytest
+from admin_identity import ADMIN_EMAIL
 from fastapi.testclient import TestClient
 
 from publisher_v2.web.auth import ADMIN_COOKIE_NAME, _cookie_epoch, _serializer, mint_admin_cookie_value
@@ -33,7 +34,7 @@ _AUTH0 = {
     "AUTH0_DOMAIN": "test.auth0.com",
     "AUTH0_CLIENT_ID": "cid",
     "AUTH0_CLIENT_SECRET": "csecret",
-    "ADMIN_LOGIN_EMAILS": "admin@example.com",
+    "ADMIN_LOGIN_EMAILS": ADMIN_EMAIL,
 }
 
 
@@ -76,7 +77,14 @@ def test_password_mode_cookie_rejected_by_real_app(monkeypatch: pytest.MonkeyPat
     client = _real_client(monkeypatch, auth0=True)
     # A cookie as the removed password route used to mint it: validly signed, bound, mode="password".
     legacy = _serializer().dumps(
-        {"sid": "s1", "tenant": None, "host": "testserver", "mode": "password", "epoch": _cookie_epoch()}
+        {
+            "sid": "s1",
+            "tenant": None,
+            "host": "testserver",
+            "mode": "password",
+            "email": ADMIN_EMAIL,
+            "epoch": _cookie_epoch(),
+        }
     )
     client.cookies.set(ADMIN_COOKIE_NAME, legacy)
     assert client.get("/api/admin/status").json()["admin"] is False
@@ -84,13 +92,13 @@ def test_password_mode_cookie_rejected_by_real_app(monkeypatch: pytest.MonkeyPat
 
 def test_auth0_mode_cookie_accepted_by_real_app(monkeypatch: pytest.MonkeyPatch) -> None:
     client = _real_client(monkeypatch, auth0=True)
-    client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver", mode="auth0"))
+    client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver", mode="auth0", email=ADMIN_EMAIL))
     assert client.get("/api/admin/status").json()["admin"] is True
 
 
 def test_mint_rejects_password_mode() -> None:
     with pytest.raises(ValueError):
-        mint_admin_cookie_value(host="testserver", mode="password")
+        mint_admin_cookie_value(host="testserver", mode="password", email=ADMIN_EMAIL)
 
 
 @pytest.mark.parametrize(
@@ -108,7 +116,7 @@ def test_features_auth_mode_is_auth0_or_none(monkeypatch: pytest.MonkeyPatch, au
 def test_standalone_without_auth0_admin_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     """No Auth0: require_admin answers 503 "not configured" even with a dyno password set."""
     client = _real_client(monkeypatch, auth0=False, extra={"web_admin_pw": "secret"})
-    client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver", mode="auth0"))
+    client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver", mode="auth0", email=ADMIN_EMAIL))
     res = client.get("/api/config/voice-profile")
     assert res.status_code == 503
 
@@ -139,7 +147,9 @@ def test_orchestrator_tenant_without_auth0_gets_403_with_valid_cookie(monkeypatc
     monkeypatch.setattr("publisher_v2.web.middleware._tenant_service_factory", lambda _settings=None: _FakeFactory())
 
     client = TestClient(client.app, base_url=f"http://{host}")
-    client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(tenant="tenant-a", host=host, mode="auth0"))
+    client.cookies.set(
+        ADMIN_COOKIE_NAME, mint_admin_cookie_value(tenant="tenant-a", host=host, mode="auth0", email=ADMIN_EMAIL)
+    )
     res = client.get("/api/config/voice-profile")
     assert res.status_code == 403
     assert res.json()["detail"] == "Admin mode disabled for this tenant"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from admin_identity import ADMIN_EMAIL
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
@@ -26,6 +27,8 @@ def test_require_admin_rejects_without_cookie(monkeypatch: pytest.MonkeyPatch) -
     # Ensure admin is considered configured so require_admin checks cookie
     monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
     monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+    monkeypatch.setenv("AUTH0_CLIENT_SECRET", "cs")
+    monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
     client = _make_app_for_admin()
     res = client.get("/protected")
     assert res.status_code == 403
@@ -34,6 +37,8 @@ def test_require_admin_rejects_without_cookie(monkeypatch: pytest.MonkeyPatch) -
 def test_require_admin_accepts_with_valid_cookie(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
     monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+    monkeypatch.setenv("AUTH0_CLIENT_SECRET", "cs")
+    monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
     monkeypatch.setenv("WEB_SESSION_SECRET", "test-secret")
     app = FastAPI()
 
@@ -44,7 +49,7 @@ def test_require_admin_accepts_with_valid_cookie(monkeypatch: pytest.MonkeyPatch
 
     client = TestClient(app)
     # Mint a valid signed cookie — plain "1" is no longer accepted post-hardening.
-    client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver"))
+    client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL))
     res = client.get("/protected")
     assert res.status_code == 200
     assert res.json() == {"ok": True}
@@ -53,6 +58,8 @@ def test_require_admin_accepts_with_valid_cookie(monkeypatch: pytest.MonkeyPatch
 def test_require_admin_rejects_tampered_cookie(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
     monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+    monkeypatch.setenv("AUTH0_CLIENT_SECRET", "cs")
+    monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
     monkeypatch.setenv("WEB_SESSION_SECRET", "test-secret")
     client = _make_app_for_admin()
     client.cookies.set(ADMIN_COOKIE_NAME, "1")  # not a valid signed payload

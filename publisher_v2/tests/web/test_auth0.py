@@ -1,6 +1,7 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from admin_identity import ADMIN_EMAIL
 from fastapi.testclient import TestClient
 
 from publisher_v2.config.schema import Auth0Config
@@ -132,7 +133,7 @@ def test_logout(client):
     # #91 (SEC-8): logout moved to a CSRF-covered POST; the GET route is gone.
     from publisher_v2.web.auth import mint_admin_cookie_value
 
-    client.cookies.set("pv2_admin", mint_admin_cookie_value(host="testserver"))
+    client.cookies.set("pv2_admin", mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL))
     response = client.post("/api/auth/logout", headers={"X-Requested-With": "XMLHttpRequest"})
     assert response.status_code == 200
     assert response.json()["admin"] is False

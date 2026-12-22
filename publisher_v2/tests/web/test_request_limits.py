@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+from admin_identity import ADMIN_EMAIL
 
 from publisher_v2.config.schema import Auth0Config, ManagedStorageConfig
 from publisher_v2.core.exceptions import ConfigurationError
@@ -116,7 +117,9 @@ class _Web:
             transport=httpx.ASGITransport(app=app),
             base_url="http://testserver",
             headers={"X-Requested-With": "XMLHttpRequest"} if xrw else {},
-            cookies={ADMIN_COOKIE_NAME: mint_admin_cookie_value(host="testserver")} if cookie else {},
+            cookies={ADMIN_COOKIE_NAME: mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL)}
+            if cookie
+            else {},
         )
         self._clients.append(client)
         return client
