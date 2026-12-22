@@ -170,7 +170,7 @@ any 512 MB dyno that serves the admin grid. All three have been live on `fetlife
   `WEB_THUMBNAIL_MAX_CONCURRENCY`.
 
 **Thumbnail store (PUB-092).** Managed storage keeps every rendered thumbnail in R2 at
-`<image_folder>/_thumbs/<size>/<etag>.jpg`, so `_thumbs` cannot be used as a keep, remove or archive
+`<image_folder>/_thumbs/<size>/<etag>.r2.jpg`, so `_thumbs` cannot be used as a keep, remove or archive
 folder name. To pre-build a tenant's store (the `w256h256` grid and `w960h640` preview sizes) run the
 backfill with the same `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT_URL`, `R2_BUCKET_NAME`
 (and optional `R2_REGION`) as `tools/migrate_storage.py`:

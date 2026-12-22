@@ -5,6 +5,7 @@ effect, so this module must be imported before untrusted image bytes are
 decoded.
 """
 
+import os
 import shutil
 from dataclasses import dataclass
 from datetime import datetime
@@ -38,11 +39,17 @@ def resize_image_bytes(data: bytes, max_dimension: int, quality: int = 85) -> by
         # request. A no-op for other formats. The target is computed from the
         # original size above, so output dimensions are unchanged.
         src.draft("RGB", target)
-    img: Image.Image = src.convert("RGB") if src.mode != "RGB" else src
+    # Apply EXIF orientation after draft() so the reduced decode still applies.
+    oriented = ImageOps.exif_transpose(src) or src
+    if target is not None and oriented.size != src.size:
+        target = (target[1], target[0])
+    img: Image.Image = oriented.convert("RGB") if oriented.mode != "RGB" else oriented
 
     if target is not None:
         img = img.resize(target, Image.Resampling.LANCZOS)
 
+    # Start from an empty info dict so no comment or other source metadata is re-written.
+    img.info = {}
     buf = BytesIO()
     img.save(buf, format="JPEG", quality=quality)
     return buf.getvalue()
@@ -128,3 +135,50 @@ def ensure_max_width(image_path: str, max_width: int = 1280, out_path: str | Non
         else:
             resized.save(target, quality=quality)
         return target
+
+
+# Modes a JPEG file can hold; anything else is converted to RGB before encoding.
+_JPEG_MODES = ("1", "L", "RGB", "CMYK")
+
+
+def render_clean_variant(src_path: str, out_path: str, max_width: int | None) -> str:
+    """Write a re-encoded publish copy of ``src_path`` and return the path written.
+
+    EXIF orientation is applied, the image is narrowed to ``max_width`` only when
+    wider (never without a width), and the ICC profile is kept. No EXIF, XMP,
+    IPTC or PNG text is carried over. The output format follows the decoded image
+    (PNG stays PNG, everything else becomes JPEG at quality 90), and the
+    extension of ``out_path`` is set to match it. The source file is only read.
+    """
+    base, suffix = os.path.splitext(out_path)
+    with Image.open(src_path) as img:
+        is_png = img.format == "PNG"
+        icc = img.info.get("icc_profile")
+        transparency = img.info.get("transparency")
+        out = ImageOps.exif_transpose(img) or img
+        width, height = out.size
+        if max_width and width > max_width:
+            out = out.resize((max_width, int((max_width / width) * height)), Image.Resampling.LANCZOS)
+        params: dict[str, object] = {}
+        if is_png:
+            fmt, ext = "PNG", ".png"
+            if transparency is not None and out.mode in ("P", "L", "RGB"):
+                params["transparency"] = transparency
+        else:
+            fmt = "JPEG"
+            ext = suffix if suffix.lower() in (".jpg", ".jpeg") else ".jpg"
+            params["quality"] = 90
+            if out.mode not in _JPEG_MODES:
+                out = out.convert("RGB")
+        if icc:
+            params["icc_profile"] = icc
+        # Start from an empty info dict so no metadata the decoder picked up is re-written.
+        out.info = {}
+        target = f"{base}{ext}"
+        try:
+            out.save(target, format=fmt, **params)  # type: ignore[arg-type]
+        except BaseException:
+            if os.path.exists(target):
+                os.unlink(target)
+            raise
+    return target

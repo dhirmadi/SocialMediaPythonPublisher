@@ -41,7 +41,7 @@ def _md5(body: bytes) -> str:
 
 
 def _store_key(etag: str, size: str) -> str:
-    return f"Photos/_thumbs/{size}/{etag}.jpg"
+    return f"Photos/_thumbs/{size}/{etag}.{managed_storage.THUMBNAIL_RENDER_VERSION}.jpg"
 
 
 class _CountingS3:

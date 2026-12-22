@@ -308,6 +308,45 @@ def make_app_config(**overrides: Any) -> ApplicationConfig:
     return ApplicationConfig(**fields)
 
 
+# --- real image bytes -------------------------------------------------------------
+#
+# Publish copies are re-encoded with Pillow and a copy that cannot be rendered is not
+# sent, so every fake storage serves real, decodable image bytes.
+
+
+def jpeg_bytes(width: int, height: int, color: tuple[int, int, int]) -> bytes:
+    """A real, decodable JPEG (vision resizes byte input locally)."""
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (width, height), color).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+def png_bytes(width: int, height: int, color: tuple[int, int, int]) -> bytes:
+    """A real, decodable PNG."""
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (width, height), color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+# The shared default image a fake storage serves (a tiny RGB JPEG, matching ``test.jpg``).
+FAKE_IMAGE_BYTES: bytes = jpeg_bytes(8, 8, (120, 90, 60))
+
+
+def fake_image_bytes(filename: str) -> bytes:
+    """Real image bytes distinct per ``filename``: PNG for ``.png`` names, JPEG otherwise."""
+    import hashlib
+
+    digest = hashlib.sha256(filename.encode()).digest()
+    color = (digest[0], digest[1], digest[2])
+    if filename.lower().endswith(".png"):
+        return png_bytes(8, 8, color)
+    return jpeg_bytes(8, 8, color)
+
+
 # --- storage, AI stage and publisher dummies -------------------------------------
 
 
@@ -323,7 +362,7 @@ class BaseDummyStorage:
         self,
         config: DropboxConfig | None = None,
         images: list[str] | None = None,
-        content: bytes = b"\x89PNG\r\n\x1a\n",
+        content: bytes = FAKE_IMAGE_BYTES,
     ) -> None:
         self.config = config or DropboxConfig(
             app_key="k",
@@ -601,7 +640,7 @@ class SidecarStorage(BaseDummyStorage):
         self.sidecars: dict[str, str] = {}
 
     async def download_image(self, folder: str, filename: str) -> bytes:
-        return f"image-bytes:{filename}".encode()
+        return fake_image_bytes(filename)
 
     async def write_sidecar_text(self, folder: str, filename: str, text: str) -> None:
         await super().write_sidecar_text(folder, filename, text)
@@ -633,12 +672,3 @@ class ScriptedPublisher(Publisher):
         if self._outcomes[min(n, len(self._outcomes) - 1)]:
             return PublishResult(success=True, platform=self._name, post_id=f"{self._name}-{n}")
         return PublishResult(success=False, platform=self._name, error="scripted failure")
-
-
-def jpeg_bytes(width: int, height: int, color: tuple[int, int, int]) -> bytes:
-    """A real, decodable JPEG (vision resizes byte input locally)."""
-    from PIL import Image
-
-    buf = io.BytesIO()
-    Image.new("RGB", (width, height), color).save(buf, format="JPEG")
-    return buf.getvalue()

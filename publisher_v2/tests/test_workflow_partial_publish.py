@@ -12,7 +12,7 @@ import hashlib
 from typing import Any
 
 import pytest
-from caption_pipeline_fakes import BaseDummyStorage, make_app_config, stub_ai_service
+from caption_pipeline_fakes import FAKE_IMAGE_BYTES, BaseDummyStorage, make_app_config, stub_ai_service
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from publisher_v2.core.models import PublishResult
@@ -334,7 +334,7 @@ async def _lease_rows(publish_store: PublishStore) -> list[Any]:
         return list((await session.execute(select(PublishRecord))).scalars().all())
 
 
-IMAGE_SHA256 = hashlib.sha256(b"\x89PNG\r\n\x1a\n").hexdigest()
+IMAGE_SHA256 = hashlib.sha256(FAKE_IMAGE_BYTES).hexdigest()
 
 
 class _LeaseProbingAnalyzer(_CountingAnalyzer):

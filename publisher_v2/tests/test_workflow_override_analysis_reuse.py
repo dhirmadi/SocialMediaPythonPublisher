@@ -21,6 +21,7 @@ import pytest
 from caption_pipeline_fakes import (
     FakeOpenAI,
     SidecarStorage,
+    fake_image_bytes,
     install_fake_openai,
     pipeline_config,
     real_ai_service,
@@ -31,8 +32,8 @@ from publisher_v2.services.publishers.base import Publisher
 from publisher_v2.utils.captions import build_caption_sidecar
 
 IMAGE = "a.jpg"
-# SidecarStorage serves ``image-bytes:<filename>`` as the image, so this is the run's selected_hash.
-IMAGE_SHA256 = hashlib.sha256(f"image-bytes:{IMAGE}".encode()).hexdigest()
+# SidecarStorage serves ``fake_image_bytes(<filename>)`` as the image, so this is the run's selected_hash.
+IMAGE_SHA256 = hashlib.sha256(fake_image_bytes(IMAGE)).hexdigest()
 
 SIDECAR_TAGS = ["sidecar_rope", "sidecar_window_light", "sidecar_floorboards"]
 SIDECAR_ALT_TEXT = "SIDECAR ALT: a kneeling figure in rope by a window."

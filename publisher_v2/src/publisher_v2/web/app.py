@@ -38,6 +38,7 @@ from publisher_v2.web.auth import (
     clear_admin_cookie,
     is_admin_configured,
     is_admin_request,
+    is_admin_session,
     require_admin,
     require_auth,
     revoke_admin_request,
@@ -536,6 +537,13 @@ async def api_list_images(
     return ImageListResponse(**data)
 
 
+def _with_original_link_for_admin(img: ImageResponse, request: Request) -> ImageResponse:
+    """Keep ``temp_url`` (the original link) for admin sessions; other viewers get the thumbnail only."""
+    if is_admin_session(request):
+        return img
+    return img.model_copy(update={"temp_url": None})
+
+
 @app.get(
     "/api/images/random",
     response_model=ImageResponse,
@@ -551,7 +559,7 @@ async def api_get_random_image(
     try:
         img = await service.get_random_image()
         await endpoint_telemetry("web_random_image", response, telemetry, filename=img.filename)
-        return img
+        return _with_original_link_for_admin(img, request)
     except Exception as exc:
         raise_for_service_error(exc, "web_random_image", response, telemetry)
 
@@ -572,7 +580,7 @@ async def api_get_image_details(
     try:
         result = await service.get_image_details(filename)
         await endpoint_telemetry("web_get_image", response, telemetry, filename=filename)
-        return result
+        return _with_original_link_for_admin(result, request)
     except Exception as exc:
         raise_for_service_error(exc, "web_get_image", response, telemetry)
 
@@ -810,7 +818,7 @@ async def api_get_thumbnail(
 
     Thumbnails are generated server-side by Dropbox and cached by
     the browser. This provides fast loading for previews while
-    full-size images remain accessible via temp_url.
+    full-size images remain accessible to admin sessions via temp_url.
 
     Size options:
     - w256h256: Small icon (256×256)

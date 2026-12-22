@@ -20,14 +20,15 @@ class ImageListResponse(BaseModel):
 class ImageResponse(BaseModel):
     """One image and everything the UI needs to render it without a second call.
 
-    ``temp_url`` is a short-lived storage link, not a permanent address.
+    ``temp_url`` is a short-lived storage link to the original, not a permanent
+    address. It is set for admin sessions only and ``None`` otherwise.
     ``has_sidecar`` says whether analysis metadata already exists; when it does,
     ``caption``/``sd_caption``/``caption_generated`` are populated from the
     sidecar so the grid can show captions without re-running the AI.
     """
 
     filename: str
-    temp_url: str
+    temp_url: str | None
     thumbnail_url: str | None = None
     sha256: str | None = None
     caption: str | None = None
