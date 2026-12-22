@@ -1,19 +1,10 @@
 version: 2
 updates:
-  - package-ecosystem: "pip"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    groups:
-      python-dependencies:
-        update-types: ["minor", "patch"]
-  # `pip` does read this repo's `pyproject.toml` (GitHub supports PEP 621), but not
-  # `uv.lock` — and every direct dependency there is a bare `>=` lower bound, so it
-  # rarely has a bump to propose on its own. The `uv` ecosystem is what actually
-  # updates the lockfile (PUB-055). Whether the `pip` entry still earns its place,
-  # given that overlap, is PUB-072.
   - package-ecosystem: "uv"
     directory: "/"
+    # The archived V1 tree is never updated. GitHub documents exclude-paths for
+    # version updates only, not for security updates.
+    exclude-paths: ["code_v1/**"]
     schedule:
       interval: "weekly"
     groups:

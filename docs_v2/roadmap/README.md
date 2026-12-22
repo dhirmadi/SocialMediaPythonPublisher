@@ -98,7 +98,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-076 | Ops | [The `uv` Updater Cannot Resolve — `instagrapi` Pins `pydantic` Exactly](archive/PUB-076_uv-resolution-instagrapi-pydantic.md) | P1 | S | PUB-066 | Superseded by PUB-079 |
 | PUB-077 | Ops | [Fit the DB Connection Pool into the Shared 20-Connection Postgres](PUB-077_db-pool-budget.md) | P1 | S | PUB-047 | Proposal |
 | PUB-078 | Ops | [CI Security-Gate Cleanup Batch](PUB-078_ci-security-gate-cleanup-batch.md) | P2 | S | PUB-055 | Proposal |
-| PUB-079 | Ops | [Dependabot Correctness and Scope Batch](PUB-079_dependabot-correctness-and-scope-batch.md) | P1 | M | PUB-055, PUB-066 | Proposal |
+| PUB-079 | Ops | [Dependabot Scope: Exclude the Archived Tree and Decide the `pip` Entry](archive/PUB-079_dependabot-correctness-and-scope-batch.md) | P1 | S | PUB-055, PUB-066 | Done |
 | PUB-080 | AI | [Re-baseline the Caption Eval From Live Output](archive/PUB-080_caption-eval-live-baseline.md) | P1 | S | PUB-049, PUB-051 | Done |
 | PUB-081 | AI | [Publish Reuses the Sidecar Analysis When Every Caption Is Supplied](archive/PUB-081_publish-reuses-analysis-with-overrides.md) | P2 | S | PUB-051 (Done) | Done |
 | PUB-082 | AI | [Consume the Orchestrator's Per-Instance Caption Overrides](PUB-082_runtime-platform-captions.md) | P1 | M | PUB-046, PUB-051 | Proposal |
@@ -155,7 +155,7 @@ fixes active production/correctness risk and pays down the debt that gates the n
 features ship last because PUB-027/030 are blocked on stabilization work landing (PUB-059) while
 PUB-052/081/082 have no blockers left and can run in parallel with stabilization.
 
-Items already `Done` (PUB-055, PUB-065, PUB-066, PUB-061) are excluded — they are shipped and archived.
+Items already `Done` (PUB-055, PUB-065, PUB-066, PUB-061, PUB-079) are excluded — they are shipped and archived.
 
 ### 1. Security (do first)
 
@@ -163,19 +163,18 @@ Simplified from an earlier 12-row list on 2026-09-27: eight small, independent C
 had zero dependency on each other (only on already-`Done` items), so they're grouped below into
 **parallel lanes** by which files they touch, and the eight originals were merged into two tracked
 specs — [PUB-078](PUB-078_ci-security-gate-cleanup-batch.md) and
-[PUB-079](PUB-079_dependabot-correctness-and-scope-batch.md) — superseding
+[PUB-079](archive/PUB-079_dependabot-correctness-and-scope-batch.md) — superseding
 PUB-067/068/069/072/073/075/076 (see each file's `Superseded` note; no scope was added or removed).
 
-**Lanes 1-4 have zero file overlap and can run fully concurrently, starting now** (PUB-083 in lane 2
-must land before PUB-053 in lane 3). Lane 5 (PUB-078) shares `test_ci_security_gates.py` with
-Lane 4 (PUB-079), but is deferred — pick it up after stabilization or when convenient.
+**Lanes 1-3 have zero file overlap and can run fully concurrently, starting now** (PUB-083 in lane 2
+must land before PUB-053 in lane 3). Lane 4 (PUB-079) shipped on 2026-12-22. Lane 5 (PUB-078) is
+deferred — pick it up after stabilization or when convenient.
 
 | Lane | ID | Item | Priority | Effort | Why here |
 |------|----|------|----------|--------|----------|
 | 1 (solo) | [PUB-063](PUB-063_head-object-fail-open.md) | `head_object` fail-open write guards | P1 | S | Active data-loss risk today: a transient 403/503 reads as "object absent" and an upload/move guard overwrites or destroys an existing image. Cheapest, highest-urgency fix in the whole roadmap. |
 | 2 (solo, small) | [PUB-083](PUB-083_tenant-factory-shutdown-race.md) | Close the tenant factory shutdown race | P2 | S | Small, self-contained prerequisite for PUB-053's #197 factory-lock work. Gives #197/#201 an invariant to keep. |
 | 3 (solo, internally parallel) | [PUB-053](PUB-053_shared-dyno-isolation.md) | Shared-dyno isolation (host lookups, thumbnails, rate limits, executors, keys) | P1 | L | The largest security batch: cross-tenant amplification, decode bombs, shared rate-limit buckets, hung Instagram threads starving storage, per-purpose key derivation. Already decomposed into 6 sub-issues (#196-#203) that are themselves parallelizable across engineers/agents. Closes #168-#170 too. Requires PUB-083 first. |
-| 4 (batch, shares a file with lane 5) | [PUB-079](PUB-079_dependabot-correctness-and-scope-batch.md) | Dependabot correctness and scope (manifest check, requirements-guard gaps, live-tree scoping, `uv`/`pydantic` resolution) | P1 | M | Four fixes surfaced by the same PUB-066 live run, all editing `.github/dependabot.yml` and/or `test_ci_security_gates.py` — one spec instead of four. Directly unblocks `pydantic` security patches and kills PR-queue noise that could hide a real advisory. |
 | 5 (deferred) | [PUB-078](PUB-078_ci-security-gate-cleanup-batch.md) | CI security-gate cleanup (SHA-pin `code-quality.yml`, bandit's alembic gap, pip-audit version drift) | P2 | S | Defense-in-depth, not urgent. Three XS/S fixes finishing what PUB-055 started. No incident or active risk; pick up after stabilization or when convenient. |
 
 > **Removed from this table:** PUB-074 (folded into PUB-079), PUB-070 (absorbed by PUB-060), PUB-071 (deferred — no advisory, P3, blocks nothing).
