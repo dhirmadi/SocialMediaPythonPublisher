@@ -7,4 +7,9 @@
 # reason = "Why this is accepted (no fix yet, code path unused, etc.)."
 # expires = "2026-12-31"
 #
-# There is nothing to ignore today. Validated by scripts/pip_audit_ignore.py.
+# Validated by scripts/pip_audit_ignore.py.
+
+[[ignore]]
+id = "GHSA-rr9w-vmjp-9cg9"
+reason = "Pillow <= 13.0.0 ImageMath integer divide/modulo overflow (CVE-2026-137940). No patched release yet; the publisher never calls ImageMath. Re-check when Pillow ships a fix."
+expires = "2027-01-21"
