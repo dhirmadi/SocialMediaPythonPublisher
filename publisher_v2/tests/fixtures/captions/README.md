@@ -97,8 +97,9 @@ Actions run ids, in order `run1` to `run20`: 50304101287, 50304798050,
 Every run generated all 40 captions; none was discarded or retried.
 
 - `snapshot.json`: a copy of `run20.json` at the time of the re-baseline. The
-  nightly workflow's PRs replace it with later output; the baseline runs stay
-  put.
+  nightly does not change it: each run uploads its own `snapshot.json` in the
+  `caption-eval-report` artifact. To refresh this file, copy it by hand from an
+  artifact and open an ordinary pull request; the baseline runs stay put.
 - `caption_eval_thresholds.json`: nine bars **derived** from all twenty runs, one
   bar **fixed by hand**.
   - Derived: the worst score across the runs (highest for a "max" metric,
