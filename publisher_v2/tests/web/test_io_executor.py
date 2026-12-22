@@ -21,6 +21,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from json_lines import events
 
 
 def _thread_name() -> str:
@@ -40,18 +41,8 @@ def _json_payloads(caplog: pytest.LogCaptureFixture) -> list[tuple[int, dict[str
 
 
 def _stderr_payloads(err: str, message: str) -> list[dict[str, Any]]:
-    """JSON payloads of ``message`` lines in the lifespan's stderr (``asctime - name - LEVEL - {json}``)."""
-    out: list[dict[str, Any]] = []
-    for line in err.splitlines():
-        if message not in line or "{" not in line:
-            continue
-        try:
-            payload = json.loads(line[line.index("{") :])
-        except ValueError:
-            continue
-        if payload.get("message") == message:
-            out.append(payload)
-    return out
+    """The ``message`` lines in the lifespan's stderr, where every line is one JSON object."""
+    return events(err, message)
 
 
 def _no_standalone_service() -> Any:

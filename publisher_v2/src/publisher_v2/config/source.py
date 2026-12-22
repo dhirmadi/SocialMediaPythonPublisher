@@ -56,7 +56,7 @@ from publisher_v2.core.exceptions import (
     TenantNotFoundError,
     UnsupportedSchemaError,
 )
-from publisher_v2.utils.logging import describe_error, log_json
+from publisher_v2.utils.logging import current_correlation_id, describe_error, log_json
 
 # Negative cache for hosts the orchestrator does not know (404) or that are not bound to
 # publisher_v2. Incident 2026-09-27: a bot scan of custom domains without a tenant turned every
@@ -358,7 +358,7 @@ class OrchestratorConfigSource:
         if negative_fresh:
             raise TenantNotFoundError("Host is not a known publisher_v2 tenant")
 
-        request_id = str(uuid.uuid4())
+        request_id = current_correlation_id() or str(uuid.uuid4())
         try:
             payload = await self._client.get_runtime_by_host(h, request_id=request_id)
             runtime = OrchestratorRuntimeResponse.model_validate(payload)
@@ -445,7 +445,7 @@ class OrchestratorConfigSource:
         tenant = tenant.strip()
 
         async def _resolve() -> CredentialPayload:
-            request_id = str(uuid.uuid4())
+            request_id = current_correlation_id() or str(uuid.uuid4())
             data = await self._client.resolve_credentials(tenant, credentials_ref, request_id=request_id)
             provider = str(data.get("provider") or "")
             if provider == "dropbox":
@@ -494,7 +494,7 @@ class OrchestratorConfigSource:
         it proves connectivity and authentication without depending on a real tenant.
         """
         host = self.check_connectivity_host()
-        request_id = str(uuid.uuid4())
+        request_id = current_correlation_id() or str(uuid.uuid4())
         try:
             await self._client.get_runtime_by_host(host, request_id=request_id)
         except TenantNotFoundError:

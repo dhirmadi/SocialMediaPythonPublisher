@@ -1,26 +1,28 @@
 """Structured JSON logging with mandatory secret redaction.
 
-Every log line the application emits goes through ``sanitize``, either directly
-via ``log_json`` or via the ``SanitizingFilter`` that ``setup_logging`` attaches
-to the root handler — the filter is what catches secrets logged by third-party
-libraries (httpx, instagrapi) that never call our helpers. Use ``log_json``
-rather than ``logger.info`` with an f-string so the payload stays machine
-readable; never use ``print``.
+``RedactingFormatter`` writes every record, whoever logged it, as one JSON object on one
+physical line: ``timestamp``, ``level``, ``logger``, ``message``, the ``log_json`` fields, the
+request ID (``correlation_id``) and, when there is one, the ``traceback``. Values are redacted
+before they are serialised, so the line always parses. Use ``log_json`` rather than
+``logger.info`` with an f-string so the fields stay separate; never use ``print``.
 """
 
 import asyncio
 import copy
 import json
 import logging
+import math
 import re
 import sys
 import threading
 import time
 import traceback
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
-# Patterns to redact sensitive data from ALL log output
+# Patterns to redact sensitive data from ALL log output. U+F0000 to U+F00FF are stand-ins for whitespace,
+# see ``_redact_text``; two patterns also let a key or URL start right behind one.
 SENSITIVE_PATTERNS = [
     # OpenAI API keys: sk-xxx, sk-proj-xxx, sk-org-xxx (new formats include hyphens)
     (re.compile(r"sk-[A-Za-z0-9_-]{20,}"), "[OPENAI_KEY_REDACTED]"),
@@ -48,12 +50,13 @@ SENSITIVE_PATTERNS = [
     (re.compile(r"IGT:2:[A-Za-z0-9+/=_-]+"), "[INSTAGRAM_BEARER_REDACTED]"),
     # key=value / "key": "value" pairs. The key is up to twelve ``<alnum>_`` segments followed by
     # one of the listed names, and must end on a word boundary (``password_reset_url`` is left alone).
-    # A value already replaced by an earlier, more specific pattern keeps that marker.
+    # A value already replaced by an earlier, more specific pattern keeps that marker, unless the value
+    # goes on behind it after a stand-in.
     (
         re.compile(
-            r"((?<![A-Za-z0-9_])(?:[A-Za-z0-9]{1,32}_){0,12}"
+            r"((?<![A-Za-z0-9_])(?:(?<=[\U000F0000-\U000F00FF])_)?(?:[A-Za-z0-9]{1,32}_){0,12}"
             r"(?:password|passwd|pwd|auth_pass|secret|api_key|apikey|token|access_key_id|access_key)"
-            r"\b[\"']?\s*[:=]\s*[\"']?)(?!\[[A-Z0-9_]*REDACTED\])[^\s\"',;&{}]+",
+            r"\b[\"']?\s*[:=]\s*[\"']?)(?!\[[A-Z0-9_]*REDACTED\](?![\U000F0000-\U000F00FF]))[^\s\"',;&{}]+",
             re.IGNORECASE,
         ),
         r"\1[REDACTED]",
@@ -64,7 +67,10 @@ SENSITIVE_PATTERNS = [
         r"\1[REDACTED]",
     ),
     # URL userinfo: scheme://user:<value>@host
-    (re.compile(r"(\b[A-Za-z][A-Za-z0-9+.-]{0,31}://[^\s:/@]+:)[^\s@/]+(@)"), r"\1[REDACTED]\2"),
+    (
+        re.compile(r"((?:\b[A-Za-z][A-Za-z0-9+.-]{0,31}|[\U000F0000-\U000F00FF])://[^\s:/@]+:)[^\s@/]+(@)"),
+        r"\1[REDACTED]\2",
+    ),
     # Presigned URL query values.
     (re.compile(r"(\bX-Amz-(?:Signature|Credential|Security-Token)=)[^&\s\"']+", re.IGNORECASE), r"\1[REDACTED]"),
 ]
@@ -76,6 +82,111 @@ def sanitize(message: str) -> str:
     for pattern, repl in SENSITIVE_PATTERNS:
         sanitized = pattern.sub(repl, sanitized)
     return sanitized
+
+
+# Whitespace other than the plain space, each with a private-use stand-in the patterns treat as text.
+_INNER_WHITESPACE = "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f\x85\xa0\u1680" + "".join(map(chr, range(0x2000, 0x200B)))
+_INNER_WHITESPACE += "\u2028\u2029\u202f\u205f\u3000"
+_STAND_INS = "".join(chr(0xF0000 + i) for i in range(len(_INNER_WHITESPACE)))
+_HAS_INNER_WHITESPACE = re.compile(f"[{_INNER_WHITESPACE}]")
+_TO_STAND_IN = str.maketrans(_INNER_WHITESPACE, _STAND_INS)
+_FROM_STAND_IN = str.maketrans(_STAND_INS, _INNER_WHITESPACE)
+# The S3 markers replace the key as well, so what follows one is matched on the marker itself.
+_S3_VALUE_REST = re.compile(f"(\\[S3_[A-Z_]+_REDACTED\\])[{_STAND_INS}][^\\s\"',;&{{}}]*")
+
+
+def _redact_text(text: str) -> str:
+    """``sanitize`` for a field, where only a plain space ends a value.
+
+    The text is masked as it is, so whitespace next to a separator is understood, and then with other
+    whitespace replaced by stand-ins, so a newline or tab inside a value does not end it.
+    """
+    masked = sanitize(text)
+    if not _HAS_INNER_WHITESPACE.search(masked):
+        return masked
+    masked = _S3_VALUE_REST.sub(r"\1", sanitize(masked.translate(_TO_STAND_IN)))
+    return masked.translate(_FROM_STAND_IN)
+
+
+#: ID of the request or workflow run being handled; the formatter adds it to every line.
+correlation_id_var: ContextVar[str | None] = ContextVar("correlation_id", default=None)
+
+
+def current_correlation_id() -> str | None:
+    """The ID of the request or workflow run in progress, or None outside one."""
+    return correlation_id_var.get()
+
+
+_REDACTED = "[REDACTED]"
+_REDACTED_MARKER = re.compile(r"\[[A-Z0-9_]*REDACTED\]")
+# Keys whose value is masked whatever it is: the names of the key=value pattern above (alone or
+# after a separator), the S3 and session keys with any prefix, and the authorization key.
+_SENSITIVE_KEY = re.compile(
+    r"(?:(?<![A-Za-z0-9])(?:password|passwd|pwd|auth_pass|secret|api_key|apikey|token|access_key_id|access_key"
+    r"|authorization)|access_key_id|secret_access_key|sessionid|csrftoken|ds_user_id)[\s:=]*\Z",
+    re.IGNORECASE,
+)
+
+
+def _redact_key(key: Any) -> Any:
+    # A tuple would become a list, which cannot be a key; it gets its type name like other non-JSON keys.
+    return type(key).__name__ if isinstance(key, tuple) else redact_fields(key)
+
+
+def _redact_item(key: object, value: Any) -> Any:
+    if (
+        isinstance(key, str)
+        and _SENSITIVE_KEY.search(key)
+        and value is not None
+        and not isinstance(value, bool)
+        and not (isinstance(value, str) and _REDACTED_MARKER.fullmatch(value))
+    ):
+        return _REDACTED
+    return redact_fields(value)
+
+
+def redact_fields(value: Any) -> Any:
+    """Return ``value`` as redacted JSON types, at any depth.
+
+    Strings are masked by ``_redact_text``, exceptions become ``describe_exception`` and the value under a
+    sensitive key becomes ``[REDACTED]`` (None, booleans and existing markers are kept). NaN and the
+    infinities become strings; a value that is not a JSON type becomes its type name.
+    """
+    if isinstance(value, str):
+        return _redact_text(value)
+    if isinstance(value, dict):
+        return {_redact_key(k): _redact_item(k, v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [redact_fields(v) for v in value]
+    if value is None or isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else json.dumps(value)
+    if isinstance(value, BaseException):
+        return describe_exception(value)
+    return type(value).__name__
+
+
+_DOMAIN = re.compile(r"[A-Za-z0-9.-]{1,253}")
+
+
+def mask_email(value: object) -> str:
+    """First character and domain of an address (``e***@example.com``); ``***`` for anything else."""
+    if not isinstance(value, str) or value.count("@") != 1:
+        return "***"
+    local, domain = value.split("@")
+    return f"{local[0]}***@{domain}" if local and _DOMAIN.fullmatch(domain) else "***"
+
+
+# One or more ``@`` between characters that can be part of an address. A match starts only at the
+# start of such a run, and the runs are possessive, so the time is linear in the length of the text.
+_ADDRESS_CHAR = r"[^\s@<>()\[\],;:\"]"
+_ADDRESS = re.compile(f"(?<!{_ADDRESS_CHAR}){_ADDRESS_CHAR}++(?:@{_ADDRESS_CHAR}++)+")
+
+
+def mask_emails(text: str) -> str:
+    """``text`` with every address-shaped part replaced by its ``mask_email`` form."""
+    return _ADDRESS.sub(lambda match: mask_email(match[0].strip("'")), text)
 
 
 class SanitizingFilter(logging.Filter):
@@ -114,10 +225,10 @@ def _add_filter_once(handler: logging.Handler) -> None:
         handler.addFilter(SanitizingFilter())
 
 
-def _adopt_handler(handler: logging.Handler, *, access: bool = False) -> None:
-    """Wrap ``handler``'s formatter in ``RedactingFormatter`` and add the filter, once."""
+def _adopt_handler(handler: logging.Handler) -> None:
+    """Give ``handler`` the ``RedactingFormatter`` and the filter, once."""
     if not isinstance(handler.formatter, RedactingFormatter):
-        handler.setFormatter(RedactingFormatter(handler.formatter or logging.Formatter(), access=access))
+        handler.setFormatter(RedactingFormatter())
     _add_filter_once(handler)
 
 
@@ -143,23 +254,31 @@ def _log_uncaught_thread(args: threading.ExceptHookArgs) -> None:
 
 
 #: Third-party loggers held at WARNING whatever level ``setup_logging`` is given.
-_PINNED_LOGGERS = ("httpx", "httpcore", "telegram", "openai", "botocore", "aiobotocore", "urllib3", "authlib")
+_PINNED_LOGGERS = (
+    "httpx",
+    "httpcore",
+    "telegram",
+    "openai",
+    "botocore",
+    "aiobotocore",
+    "urllib3",
+    "authlib",
+    # Its per-request INFO line is replaced by the ``http_request`` line of ``web/middleware_request_log.py``.
+    "uvicorn.access",
+)
 
 
 def setup_logging(level: int = logging.INFO) -> None:
     """Configure process-wide logging; safe to call more than once.
 
     - one root ``StreamHandler`` with ``RedactingFormatter`` and ``SanitizingFilter``;
-    - the ``uvicorn`` / ``uvicorn.access`` handlers adopt the same formatter (wrapping their own)
-      and filter;
+    - the ``uvicorn`` / ``uvicorn.access`` handlers adopt the same formatter and filter;
     - warnings and uncaught exceptions (main thread and threads) are logged through the root
       logger, and handler errors are not echoed to stderr;
-    - HTTP and SDK client loggers are held at WARNING.
+    - HTTP and SDK client loggers and ``uvicorn.access`` are held at WARNING.
     """
-    formatter = RedactingFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
-
     console = logging.StreamHandler()
-    console.setFormatter(formatter)
+    console.setFormatter(RedactingFormatter())
     console.setLevel(level)
     console.addFilter(SanitizingFilter())
 
@@ -170,7 +289,7 @@ def setup_logging(level: int = logging.INFO) -> None:
 
     for name in ("uvicorn", "uvicorn.access"):
         for handler in logging.getLogger(name).handlers:
-            _adopt_handler(handler, access=name == "uvicorn.access")
+            _adopt_handler(handler)
 
     logging.captureWarnings(True)
     logging.raiseExceptions = False
@@ -191,23 +310,33 @@ def setup_logging(level: int = logging.INFO) -> None:
             logging.getLogger(_noisy).setLevel(logging.CRITICAL)
 
 
+#: Record attribute that carries the redacted ``log_json`` entry to the formatter.
+_FIELDS_ATTR = "_log_json_entry"
+
+
 def log_json(logger: logging.Logger, level: int, message: str, **kwargs: Any) -> None:
     """Emit one JSON log line with ``message`` plus ``kwargs`` as fields.
 
-    A ``timestamp`` field (UTC, ISO-8601) is added automatically and ``message``
-    is sanitized. ``exc_info`` is treated as a logging directive rather than
-    payload and forwarded to ``logger.log`` so tracebacks are rendered. All
-    other keyword arguments must be JSON-serialisable.
+    A ``timestamp`` field (UTC, ISO-8601) is added automatically and the whole entry goes through
+    ``redact_fields``, so any value is accepted; when the fields still cannot be written (nested too
+    deep, for example) the line has ``fields_error``, the error's class, instead. ``exc_info`` is treated as a logging directive
+    rather than payload and forwarded to ``logger.log`` so tracebacks are rendered. The record's
+    own message is the entry as a JSON string. Nothing is done when ``level`` is not enabled.
     """
+    if not logger.isEnabledFor(level):
+        return
     # #87 (REL-8): exc_info is a logging directive, not payload — forward it to
     # logger.log so tracebacks actually appear instead of '"exc_info": true'.
     exc_info = kwargs.pop("exc_info", None)
-    entry: dict[str, Any] = {
-        "timestamp": datetime.now(UTC).isoformat(),
-        "message": sanitize(message),
-        **kwargs,
-    }
-    logger.log(level, json.dumps(entry), exc_info=exc_info)
+    timestamp = datetime.now(UTC).isoformat()
+    try:
+        entry = redact_fields({"timestamp": timestamp, "message": message, **kwargs})
+        text = json.dumps(entry)
+    except Exception as err:
+        event = _redact_text(message) if isinstance(message, str) else type(message).__name__
+        entry = {"timestamp": timestamp, "message": event, "fields_error": type(err).__name__}
+        text = json.dumps(entry)
+    logger.log(level, text, exc_info=exc_info, extra={_FIELDS_ATTR: entry})
 
 
 _SAFE_ERROR_CODE = re.compile(r"(?:[A-Za-z_]{1,48}|\d{3})")
@@ -365,38 +494,56 @@ def _describe_arg(value: object) -> object:
     return value
 
 
+def _remove_texts(value: Any, texts: list[str]) -> Any:
+    """``value`` with every one of ``texts`` cut out of its strings, at any depth."""
+    if isinstance(value, str):
+        for text in texts:
+            value = value.replace(text, "")
+        return value
+    if isinstance(value, dict):
+        return {_remove_texts(k, texts): _remove_texts(v, texts) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_remove_texts(v, texts) for v in value]
+    return value
+
+
+#: Keys the formatter writes itself; an entry's own field of that name becomes ``field_<name>``.
+_OWNED_KEYS = frozenset({"level", "logger", "traceback", "stack"})
+
+
 class RedactingFormatter(logging.Formatter):
-    """Wrap another formatter so exception text never reaches the formatted line.
+    """Write a record as one JSON object on one line, without exception text.
 
-    The inner formatter sees a copy of the record with ``exc_info``, ``exc_text`` and
-    ``stack_info`` cleared and exception arguments replaced by ``describe_exception``; its format
-    string, colours and ``levelprefix`` are kept. Tracebacks are rendered by ``render_traceback``,
-    the ``str``/``repr`` (four or more characters) of each exception in the chain is removed from
-    the message part, and the whole line is passed through ``sanitize``. With ``access=True`` the query string of an access-log path is dropped.
+    The keys are ``timestamp``, ``level``, ``logger`` and ``message``, then the ``log_json`` fields,
+    ``correlation_id``, ``traceback`` (from ``render_traceback``) and ``stack``. Exception arguments
+    are replaced by ``describe_exception``, and the ``str``/``repr`` (four or more characters) of
+    each exception in the logged chain is removed from the message and the fields. Strings are
+    redacted before serialisation. Other ``extra=`` attributes are not written.
     """
-
-    def __init__(self, inner: logging.Formatter | None = None, *, access: bool = False) -> None:
-        """Wrap ``inner`` (a plain ``logging.Formatter`` when omitted); ``access`` drops query strings."""
-        super().__init__()
-        self.inner = inner if inner is not None else logging.Formatter()
-        self.access = access
 
     def format(self, record: logging.LogRecord) -> str:
         """Format ``record``; on any internal failure return a fixed line without record content."""
         try:
             return self._format(record)
         except Exception as err:
-            return f"log format error: {describe_exception(err)}"
+            return json.dumps(
+                {
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "level": "ERROR",
+                    "logger": sanitize(record.name),
+                    "message": "log format error",
+                    "error": describe_exception(err),
+                }
+            )
 
-    def _args(self, args: Any) -> Any:
-        if isinstance(args, tuple):
-            cleaned = tuple(_describe_arg(a) for a in args)
-            if self.access and len(cleaned) == 5 and isinstance(cleaned[2], str):
-                cleaned = (*cleaned[:2], cleaned[2].split("?", 1)[0], *cleaned[3:])
-            return cleaned
-        if isinstance(args, dict):
-            return {k: _describe_arg(v) for k, v in args.items()}
-        return args
+    def _message(self, record: logging.LogRecord) -> str:
+        clean = copy.copy(record)
+        clean.msg = _describe_arg(record.msg)
+        if isinstance(record.args, tuple):
+            clean.args = tuple(_describe_arg(a) for a in record.args)
+        elif isinstance(record.args, dict):
+            clean.args = {k: _describe_arg(v) for k, v in record.args.items()}
+        return clean.getMessage()
 
     def _format(self, record: logging.LogRecord) -> str:
         exc_info = record.exc_info
@@ -406,34 +553,40 @@ class RedactingFormatter(logging.Formatter):
         elif isinstance(exc_info, tuple) and len(exc_info) >= 2 and isinstance(exc_info[1], BaseException):
             exc = exc_info[1]
 
-        clean = copy.copy(record)
-        clean.exc_info = None
-        clean.exc_text = None
-        clean.stack_info = None
-        clean.msg = _describe_arg(record.msg)
-        clean.args = self._args(record.args)
+        # The entry comes from the record attribute: the handler's filter rewrites ``record.msg``.
+        entry = record.__dict__.get(_FIELDS_ATTR)
+        fields: dict[str, Any] = dict(entry) if entry is not None else {"message": self._message(record)}
         if exc is not None:
-            # Drop the text of each exception in the chain from the message part only; strings
-            # shorter than four characters are kept so ordinary digits and words survive.
-            message = clean.getMessage()
-            for member in _chain_members(exc):
-                for text in (repr(member), str(member)):
-                    if len(text) >= _MIN_REMOVED_TEXT:
-                        message = message.replace(text, "")
-            clean.msg = message
-            clean.args = None
-            clean.__dict__.pop("color_message", None)
-        line = self.inner.format(clean)
+            # Strings shorter than four characters are kept so ordinary digits and words survive.
+            texts = [
+                text
+                for member in _chain_members(exc)
+                for text in (repr(member), str(member))
+                if len(text) >= _MIN_REMOVED_TEXT
+            ]
+            fields = {key: _remove_texts(value, texts) for key, value in fields.items()}
+        if entry is None:
+            fields["message"] = sanitize(fields["message"])
+        elif exc is not None:  # ``log_json`` redacted the entry; removing text can join what was apart
+            fields = redact_fields(fields)
 
+        timestamp = fields.pop("timestamp", None) or datetime.fromtimestamp(record.created, UTC).isoformat()
+        correlation_id = fields.pop("correlation_id", None) or current_correlation_id()
+        line: dict[str, Any] = {
+            "timestamp": timestamp,
+            "level": record.levelname,
+            "logger": sanitize(record.name),
+            "message": fields.pop("message"),
+        }
+        for key, value in fields.items():
+            line[f"field_{key}" if key in _OWNED_KEYS else key] = value
+        if correlation_id:
+            line["correlation_id"] = correlation_id
         if exc is not None:
-            if line[-1:] != "\n":
-                line += "\n"
-            line += render_traceback(exc).rstrip("\n")
+            line["traceback"] = sanitize(render_traceback(exc).rstrip("\n"))
         if record.stack_info:
-            if line[-1:] != "\n":
-                line += "\n"
-            line += self.inner.formatStack(record.stack_info)
-        return sanitize(line)
+            line["stack"] = sanitize(self.formatStack(record.stack_info))
+        return json.dumps(line)
 
 
 def now_monotonic() -> float:
@@ -472,14 +625,6 @@ def log_publisher_publish(
     )
 
 
-def _adopt_last_resort() -> None:
-    """Give ``logging.lastResort`` (used while no handler is configured) the same formatting."""
-    handler = logging.lastResort
-    if handler is None:
-        return
-    if not isinstance(handler.formatter, RedactingFormatter):
-        handler.setFormatter(RedactingFormatter(logging.Formatter("%(message)s")))
-    _add_filter_once(handler)
-
-
-_adopt_last_resort()
+# ``logging.lastResort`` writes while no handler is configured; give it the same formatting.
+if logging.lastResort is not None:
+    _adopt_handler(logging.lastResort)

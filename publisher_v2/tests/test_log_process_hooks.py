@@ -14,6 +14,7 @@ import threading
 import warnings
 
 import pytest
+from json_lines import configured_root, only_line
 
 # Joined at runtime so repository scanners do not read fixtures as live values.
 FAKE_VALUE = "v1" + "ZQX"
@@ -38,22 +39,13 @@ def _raise_chained() -> None:
 
 
 def _configured_root(level: int = logging.INFO) -> io.StringIO:
-    from publisher_v2.utils.logging import setup_logging
-
-    setup_logging(level)
-    root = logging.getLogger()
-    assert len(root.handlers) == 1
-    handler = root.handlers[0]
-    assert isinstance(handler, logging.StreamHandler)
-    stream = io.StringIO()
-    handler.setStream(stream)
-    return stream
+    return configured_root(level)[1]
 
 
 def _assert_uncaught_output(output: str, err: str) -> None:
-    assert "CRITICAL" in output, output
-    assert "uncaught_exception" in output, output
-    lines = output.splitlines()
+    entry = only_line(output)
+    assert (entry["level"], entry["message"]) == ("CRITICAL", "uncaught_exception")
+    lines = entry["traceback"].splitlines()
     assert "Inner" in lines, output
     assert "Outer" in lines, output
     assert MARKER not in output
@@ -94,9 +86,10 @@ def test_warnings_are_routed_through_logging(capsys: pytest.CaptureFixture[str])
         warnings.warn(message, UserWarning, stacklevel=1)
 
     output = stream.getvalue()
-    assert "py.warnings" in output, output
-    assert "client_secret=[REDACTED]" in output, output
     assert FAKE_VALUE not in output
+    entry = only_line(output)
+    assert (entry["level"], entry["logger"]) == ("WARNING", "py.warnings")
+    assert "UserWarning: ZQX client_secret=[REDACTED]" in entry["message"]
     assert "ZQX" not in capsys.readouterr().err
 
 
@@ -159,7 +152,7 @@ def test_last_resort_handler_uses_redacting_formatter(monkeypatch: pytest.Monkey
         logger.error("x", exc_info=True)
 
     output = stream.getvalue()
-    lines = output.splitlines()
+    lines = only_line(output)["traceback"].splitlines()
     assert "Inner" in lines, output
     assert "Outer" in lines, output
     assert MARKER not in output

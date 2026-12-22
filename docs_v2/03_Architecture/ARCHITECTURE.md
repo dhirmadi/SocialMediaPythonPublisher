@@ -198,7 +198,9 @@ Migration CLI (PUB-031, standalone tool):
 - Heroku: `WEB_TRUST_FORWARDED_FOR=true` is required (CSRF and the Auth0 callback read the scheme from `X-Forwarded-Proto`); `FORWARDED_ALLOW_IPS` is not used and the `Procfile` does not trust all proxies. See [CONFIGURATION §10.2](../05_Configuration/CONFIGURATION.md) (#129)
 
 ## 7. Observability
-- Structured logging with correlation IDs and redaction
+- Structured logging with correlation IDs and redaction: `utils/logging.py` writes one JSON object per line
+- Request ID: `web/middleware_request_log.py` (outermost) takes a safe `X-Request-ID` or makes a UUID, returns it as `X-Correlation-ID`, and every line, the workflow, worker threads and orchestrator calls carry it. The plain 500 of an unhandled error has no such header; its log lines do carry the ID. A CLI run makes its own; background tasks that outlive a request (catalog sync, usage and storage-ops meters) carry none
+- One `http_request` line per request (`method`, `route` template, `status`, `duration_ms`), except successful health checks; it replaces uvicorn's access line
 - Success/failure counters per platform
 - Timing for analysis, captioning, and publishing
 - Static config load warnings (missing/corrupt YAML files)

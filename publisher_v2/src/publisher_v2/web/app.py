@@ -11,8 +11,6 @@ import asyncio
 import json
 import logging
 import os
-import re
-import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -48,6 +46,7 @@ from publisher_v2.web.io_executor import install_io_executor
 from publisher_v2.web.middleware import tenant_middleware
 from publisher_v2.web.middleware_body_limit import BodyLimitMiddleware
 from publisher_v2.web.middleware_csrf import CSRFMiddleware
+from publisher_v2.web.middleware_request_log import RequestLogMiddleware, _get_correlation_id
 from publisher_v2.web.middleware_security import SecurityHeadersMiddleware
 from publisher_v2.web.models import (
     AdminStatusResponse,
@@ -226,19 +225,6 @@ app.router.route_class = GuardedRoute
 logger = logging.getLogger("publisher_v2.web")
 
 
-# #144: fullmatch, not match — "$" also matches just before a trailing newline,
-# so "abc\n" passed and the newline reached the correlation id and every log line.
-_REQUEST_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,128}")
-
-
-def _get_correlation_id(request: Request) -> str:
-    """Echo X-Request-ID only when it is short and log/header-safe (#87 SEC-12)."""
-    header = request.headers.get("X-Request-ID")
-    if header and _REQUEST_ID_RE.fullmatch(header):
-        return header
-    return str(uuid.uuid4())
-
-
 @dataclass(frozen=True, slots=True)
 class RequestTelemetry:
     correlation_id: str
@@ -248,12 +234,11 @@ class RequestTelemetry:
 async def get_request_telemetry(request: Request) -> RequestTelemetry:
     """Derive a per-request correlation_id and capture a monotonic start time.
 
-    The correlation_id is based on X-Request-ID when present, or a new UUID4.
+    The correlation_id is the one ``RequestLogMiddleware`` gave the request; without that
+    middleware it is based on X-Request-ID when present, or a new UUID4.
     """
-    correlation_id = _get_correlation_id(request)
+    correlation_id = getattr(request.state, "correlation_id", None) or _get_correlation_id(request)
     start_time = now_monotonic()
-    # Expose on request.state so deeper layers can opt-in if needed.
-    request.state.correlation_id = correlation_id
     return RequestTelemetry(correlation_id=correlation_id, start_time=start_time)
 
 
@@ -282,7 +267,7 @@ def raise_for_service_error(
     """Map service-layer exceptions to HTTP responses, with error telemetry.
 
     An unmapped exception is logged as ``describe_error(exc)`` (class, HTTP status
-    and error code) with its ``error_type`` and correlation_id, and answers 500
+    and error code) with its ``error_type``, traceback and correlation_id, and answers 500
     with only the correlation_id, so an operator can match the error to the log.
     """
     # Route by typed exception first — these don't leak sensitive context.
@@ -312,6 +297,7 @@ def raise_for_service_error(
         error=describe_error(exc),
         error_type=type(exc).__name__,
         correlation_id=telemetry.correlation_id,
+        exc_info=exc,
         **{f"{event_name}_ms": ms},
     )
     raise HTTPException(
@@ -345,8 +331,8 @@ app.middleware("http")(tenant_middleware)
 secure_cookies = load_runtime_settings().secure_cookies
 app.add_middleware(SessionMiddleware, secret_key=session_secret, https_only=secure_cookies)
 
-# Defense-in-depth headers + CSRF protection. Order matters: SecurityHeaders is
-# outermost so even error responses receive headers; CSRF runs after session
+# Defense-in-depth headers + CSRF protection. Order matters: SecurityHeaders wraps
+# the rest so even error responses receive headers; CSRF runs after session
 # middleware so it can read cookies if needed.
 
 app.add_middleware(CSRFMiddleware)
@@ -354,6 +340,8 @@ app.add_middleware(CSRFMiddleware)
 # tenant resolution so an oversize body is refused before either runs.
 app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
+# Last, so it is outermost: requests refused by any layer above get an ID and a log line too.
+app.add_middleware(RequestLogMiddleware)
 
 app.include_router(auth_router.router)
 app.include_router(library_router.router)
@@ -488,7 +476,7 @@ def verify_view_permissions(
 
     # Otherwise, strict admin check
     is_conf = is_admin_configured()
-    logger.debug(f"verify_view_permissions: is_admin_configured={is_conf}")
+    log_json(logger, logging.DEBUG, "view_permission_check", is_admin_configured=is_conf)
     if not is_conf:
         # Admin required but not available -> Service Unavailable
         # Log telemetry if available

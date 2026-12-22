@@ -342,6 +342,10 @@ metering calls are made.
 ## 12. Security
 - Secrets only in `.env` / orchestrator-resolved credentials; never logged (regex-pattern
   redaction for `sk-`, `r8_`, tokens, bearer headers).
+- **Log lines**: each line is one JSON object with `timestamp`, `level`, `logger` and `message`,
+  the event's own fields, `correlation_id` (the request ID) and, for errors, `traceback`. Values,
+  and anything under a key such as `password`, are redacted before serialization. Login events hold
+  the email address masked (`e***@example.com`).
 - **Web auth**: `require_auth` accepts either HTTP auth (`WEB_AUTH_TOKEN` Bearer, or
   `WEB_AUTH_USER`/`WEB_AUTH_PASS` Basic) or the signed, tenant/host-bound admin session cookie —
   a valid cookie alone is sufficient by default (#91 SEC-3 decision b), and

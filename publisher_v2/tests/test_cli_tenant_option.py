@@ -242,8 +242,9 @@ def test_database_check_failure_exits_cleanly(
     assert "Traceback" not in captured.out
     # main_async() calls setup_logging(), which replaces the root handlers (pytest's caplog handler
     # included), so the log line is read from the stderr handler setup_logging installs.
-    error_lines = [line for line in captured.err.splitlines() if " - ERROR - " in line]
-    events = [json.loads(line.split(" - ERROR - ", 1)[1]) for line in error_lines]
+    # Lines that are not JSON are the CLI's own ``print`` to stderr.
+    entries = [json.loads(line) for line in captured.err.splitlines() if line.startswith("{")]
+    events = [entry for entry in entries if entry.get("level") == "ERROR"]
     assert any(
         event.get("message") == "cli_tenant_check_failed" and "OperationalError" in str(event.get("error"))
         for event in events
