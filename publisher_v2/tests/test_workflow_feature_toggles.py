@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from caption_pipeline_fakes import make_app_config
+from caption_pipeline_fakes import FAKE_IMAGE_BYTES, make_app_config
 
 from publisher_v2.config.schema import (
     DropboxConfig,
@@ -23,7 +23,7 @@ class _StubStorage:
         return ["test.jpg"]
 
     async def download_image(self, folder: str, filename: str) -> bytes:
-        return b"bytes"
+        return FAKE_IMAGE_BYTES
 
     async def get_temporary_link(self, folder: str, filename: str) -> str:
         return "http://temp-link"

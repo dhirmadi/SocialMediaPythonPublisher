@@ -1,8 +1,9 @@
 """REL-1 (#83): per-platform image variants rendered once by the orchestrator.
 
 Publishers must never write to a path they did not create; Telegram gets the
-1280-wide variant, email a 2048-wide one (PUB-130); an image already within a
-width is passed through unchanged.
+1280-wide variant, email a 2048-wide one (PUB-130). Since 2026-12-22 an image
+already within a width is re-encoded too (oriented, no embedded metadata), not
+passed through as the stored file.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from typing import Any
 
 import pytest
 from caption_pipeline_fakes import BaseDummyStorage, make_app_config, stub_ai_service
-from PIL import Image
+from PIL import Image, ImageChops
 
 from publisher_v2.core.models import PublishResult
 from publisher_v2.core.workflow import WorkflowOrchestrator
@@ -151,11 +152,19 @@ async def test_email_variant_applies_exif_orientation_before_capping() -> None:
         assert img.size == (2048, 2730)
 
 
-async def test_email_variant_at_exact_width_is_byte_identical() -> None:
-    """PUB-130 AC3: an image exactly 2048 wide is not resized."""
+async def test_email_variant_at_exact_width_keeps_size() -> None:
+    """PUB-130 AC3: an image exactly 2048 wide is not resized.
+
+    Changed 2026-12-22: the variant is re-encoded (no longer the stored bytes), so the size
+    and the pixels match the source rather than the bytes.
+    """
     source = _jpeg_bytes(2048, 1000)
     received = await _run_publish(source, "test.jpg")
-    assert received["email"]["bytes"] == source
+    assert received["email"]["bytes"] != source
+    with Image.open(BytesIO(source)) as src, Image.open(BytesIO(received["email"]["bytes"])) as out:
+        assert out.size == (2048, 1000)
+        diff = ImageChops.difference(src.convert("RGB"), out.convert("RGB"))
+        assert max(high for _low, high in diff.getextrema()) <= 8
 
 
 async def test_email_variant_keeps_png_format() -> None:
@@ -164,29 +173,6 @@ async def test_email_variant_keeps_png_format() -> None:
     with Image.open(BytesIO(received["email"]["bytes"])) as img:
         assert img.format == "PNG"
         assert img.size[0] == 2048
-
-
-async def test_email_variant_render_failure_falls_back_to_source(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """PUB-130 AC6: a failed email variant falls back to the source and is logged."""
-    from publisher_v2.utils import images
-
-    real = images.ensure_max_width
-
-    def _fail_for_email(image_path: str, max_width: int = 1280, out_path: str | None = None, quality: int = 90) -> str:
-        if out_path and ".email" in out_path:
-            raise OSError("simulated render failure")
-        return real(image_path, max_width, out_path, quality)
-
-    monkeypatch.setattr(images, "ensure_max_width", _fail_for_email)
-    source = _jpeg_bytes(3000, 2000)
-    with caplog.at_level("WARNING", logger="publisher_v2.workflow"):
-        received = await _run_publish(source, "test.jpg")
-
-    assert received["email"]["bytes"] == source
-    assert received["telegram"]["width"] == 1280
-    assert any("publish_variant_render_failed" in r.getMessage() and "email" in r.getMessage() for r in caplog.records)
 
 
 async def test_email_variant_of_large_jpeg_is_under_quarter_of_source() -> None:
@@ -200,16 +186,15 @@ async def test_email_variant_of_large_jpeg_is_under_quarter_of_source() -> None:
 
 async def test_preview_mode_renders_no_publish_variants(monkeypatch: pytest.MonkeyPatch) -> None:
     """PUB-130 AC8: preview never renders variants and never calls a publisher."""
-    from publisher_v2.utils import images
-
     calls: list[str] = []
-    real = images.ensure_max_width
+    real = WorkflowOrchestrator._render_publish_variants
 
-    def _spy(image_path: str, max_width: int = 1280, out_path: str | None = None, quality: int = 90) -> str:
-        calls.append(image_path)
-        return real(image_path, max_width, out_path, quality)
+    async def _spy(self: WorkflowOrchestrator, tmp_path: str, publishers: list[Publisher]) -> dict[str, str]:
+        calls.append(tmp_path)
+        return await real(self, tmp_path, publishers)
 
-    monkeypatch.setattr(images, "ensure_max_width", _spy)
+    # Spy on the variant stage itself, so the check holds whatever helper renders the variants.
+    monkeypatch.setattr(WorkflowOrchestrator, "_render_publish_variants", _spy)
     storage = BaseDummyStorage(images=["test.jpg"], content=_jpeg_bytes(3000, 2000))
     received: dict[str, dict[str, Any]] = {}
     publishers: list[Publisher] = [
@@ -240,11 +225,17 @@ async def test_email_variant_keeps_png_alpha() -> None:
         assert img.size[0] == 2048
 
 
-async def test_email_variant_rotated_under_width_is_copied() -> None:
-    """PUB-130 review focus: raw 3000x2000 with Orientation 6 is 2000 wide oriented, so it is copied as is."""
+async def test_email_variant_rotated_under_width_is_upright() -> None:
+    """PUB-130 review focus: raw 3000x2000 with Orientation 6 is 2000 wide oriented, so it is not resized.
+
+    Changed 2026-12-22: instead of the stored file, email gets a re-encoded copy with the
+    orientation applied (2000x3000) and no orientation tag.
+    """
     source = _jpeg_bytes(3000, 2000, orientation=6)
     received = await _run_publish(source, "test.jpg")
-    assert received["email"]["bytes"] == source
+    with Image.open(BytesIO(received["email"]["bytes"])) as img:
+        assert img.size == (2000, 3000)
+        assert img.getexif().get(0x0112) is None
 
 
 async def test_email_variant_keeps_icc_profile() -> None:

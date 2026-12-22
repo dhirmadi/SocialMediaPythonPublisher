@@ -75,6 +75,9 @@ class _ImageSelection:
 # a 409 so the operator sees the reason instead of an empty result set.
 ALREADY_PUBLISHED_ERROR = "Already published: "
 
+# PublishResult.error for a platform whose publish copy could not be rendered.
+_VARIANT_FAILED = "variant render failed"
+
 
 class WorkflowOrchestrator:
     """Runs one publish attempt end to end for a single tenant."""
@@ -941,11 +944,13 @@ class WorkflowOrchestrator:
                     # finally-release must not also touch them. Cleared after variant
                     # rendering: a failure in there still releases the leases.
                     pending_leases = set()
-                    results = await asyncio.gather(
+                    # A platform whose variant did not render is not sent anything.
+                    rendered_targets = [p for p in publish_targets if p.platform_name in variant_paths]
+                    gathered = await asyncio.gather(
                         *[
                             asyncio.wait_for(
                                 p.publish(
-                                    variant_paths.get(p.platform_name, tmp_path),
+                                    variant_paths[p.platform_name],
                                     format_caption(
                                         p.platform_name,
                                         platform_captions.get(p.platform_name, caption),
@@ -955,12 +960,21 @@ class WorkflowOrchestrator:
                                 ),
                                 timeout=self._settings.publish_timeout_for(p.platform_name),
                             )
-                            for p in publish_targets
+                            for p in rendered_targets
                         ],
                         return_exceptions=True,
                     )
                     publish_parallel_ms = elapsed_ms(publish_start)
-                    for pub, res in zip(publish_targets, results, strict=True):
+                    results_by_platform = {
+                        p.platform_name: res for p, res in zip(rendered_targets, gathered, strict=True)
+                    }
+                    for pub in publish_targets:
+                        if pub.platform_name not in results_by_platform:
+                            pr = PublishResult(success=False, platform=pub.platform_name, error=_VARIANT_FAILED)
+                            await self._mark_publish(lease_hash, pub.platform_name, "failed", error=_VARIANT_FAILED)
+                            publish_results[pub.platform_name] = pr
+                            continue
+                        res = results_by_platform[pub.platform_name]
                         if isinstance(res, asyncio.TimeoutError):
                             # The cancelled to_thread upload may still complete
                             # upstream: record as unknown, never auto-retried.
@@ -1432,14 +1446,16 @@ class WorkflowOrchestrator:
         return published
 
     async def _render_publish_variants(self, tmp_path: str, publishers: list[Publisher]) -> dict[str, str]:
-        """Render one resized variant per publisher before the publish gather (#83).
+        """Render one re-encoded variant per publisher before the publish gather (#83).
 
         Widths come from platform_limits.yaml (``resize_width_px``); platforms
-        without a width (e.g. generic) get the untouched source path. Publishers
-        never resize — the same shared temp file used to be rewritten to 1280
-        and 1080 concurrently while email attached it mid-write.
+        without a width get a re-encoded copy at full size. Publish copies are
+        re-encoded without embedded metadata, and the source file is never handed
+        to a publisher: a platform whose render fails is left out of the result.
+        Publishers never resize — the same shared temp file used to be rewritten
+        to 1280 and 1080 concurrently while email attached it mid-write.
         """
-        from publisher_v2.utils.images import ensure_max_width
+        from publisher_v2.utils.images import render_clean_variant
 
         limits = get_static_config().platform_limits
         base, suffix = os.path.splitext(tmp_path)
@@ -1447,24 +1463,30 @@ class WorkflowOrchestrator:
         for publisher in publishers:
             platform = publisher.platform_name
             width = getattr(getattr(limits, platform, None), "resize_width_px", None)
-            if not width:
-                variants[platform] = tmp_path
-                continue
-            out_path = f"{base}.{platform}{suffix}"
             try:
-                await asyncio.to_thread(ensure_max_width, tmp_path, width, out_path)
-                os.chmod(out_path, 0o600)  # noqa: ASYNC240 — fast local FS call
-                variants[platform] = out_path
+                # render_clean_variant removes its own partial output when the save fails.
+                out_path = await asyncio.to_thread(
+                    render_clean_variant, tmp_path, f"{base}.{platform}{suffix}", width or None
+                )
             except Exception:
-                # A failed variant must not sink the publish — fall back to the
-                # source path (pre-#83 behavior minus the concurrent rewrite).
                 log_json(
                     self.logger,
                     logging.WARNING,
                     "publish_variant_render_failed",
                     platform=platform,
                 )
-                variants[platform] = tmp_path
+                continue
+            try:
+                os.chmod(out_path, 0o600)  # noqa: ASYNC240 — fast local FS call
+            except OSError:
+                # Tightening permissions is best effort: the rendered variant is still used.
+                log_json(
+                    self.logger,
+                    logging.WARNING,
+                    "publish_variant_chmod_failed",
+                    platform=platform,
+                )
+            variants[platform] = out_path
         return variants
 
     async def _read_sidecar_text(self, filename: str) -> str:

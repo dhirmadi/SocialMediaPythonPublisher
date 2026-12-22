@@ -1385,10 +1385,10 @@
         imgEl.alt = altText || "Image";
         imgEl.classList.remove("hidden");
       }
-      currentFullUrl = fullUrl;
-      // Show Full Size button when image is loaded
+      currentFullUrl = fullUrl || null;
+      // Show Full Size button only when the response carries an original link
       if (btnFullSize) {
-        btnFullSize.classList.remove("hidden");
+        btnFullSize.classList.toggle("hidden", !currentFullUrl);
       }
     }
 

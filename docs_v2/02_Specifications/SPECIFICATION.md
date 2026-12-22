@@ -123,6 +123,8 @@ Runtime-checkable `Protocol`; `DropboxStorage` and `ManagedStorage` both satisfy
 - `is_enabled() -> bool`
 - `async publish(image_path: str, caption: str, context: dict | None = None) -> PublishResult`
 
+The orchestrator hands each publisher its own copy of the image, re-encoded without embedded metadata (EXIF orientation applied, ICC profile kept, narrowed to the platform's `resize_width_px` when wider); a platform whose copy cannot be rendered is not called and is reported failed with `variant render failed`.
+
 Implemented: `TelegramPublisher`, `EmailPublisher`. The Instagram publisher was removed in PUB-089. **Planned, not yet
 implemented**: Bluesky (`PUB-027`, AT Protocol, NSFW self-labeling) and Mastodon/Fediverse
 (`PUB-030`, sensitive-media flag + content warnings) — both `Status: Not Started` in the
@@ -274,8 +276,8 @@ see §12):
 | POST | `/api/admin/logout` | Clear the admin session cookie (deprecated alias of `/api/auth/logout`) |
 | GET | `/auth/login`, `/auth/callback`, `/auth/logout` | Auth0 OIDC login flow (PUB-020) |
 | GET | `/api/images/list` | Paginated/sortable/filterable image list (PUB-032, PUB-033) |
-| GET | `/api/images/random` | Random image + metadata (`thumbnail_url` included) |
-| GET | `/api/images/{filename}` | Image details |
+| GET | `/api/images/random` | Random image + metadata (`thumbnail_url` included). `temp_url`, the link to the stored original, is set for admin sessions and `null` for other viewers, and the UI shows the Full Size button only when it is set |
+| GET | `/api/images/{filename}` | Image details (`thumbnail_url` included). As with `/api/images/random`, `temp_url` is set for admin sessions and `null` for other viewers; with `WEB_REQUIRE_HEADER_AUTH_WITH_COOKIE` on, an admin session also needs valid header auth, the same rule `require_admin` applies |
 | GET | `/api/images/{filename}/thumbnail` | Fast JPEG/PNG thumbnail (PUB-018) |
 | POST | `/api/images/{filename}/analyze` | Run AI analysis + caption generation |
 | POST | `/api/images/{filename}/publish` | Publish to enabled platforms. Body: `{"captions": {platform: text}}` (#147; must cover every enabled platform, else 400 — enforced in `WebImageService.publish_image`, so every caller gets it, not only this route) or legacy `{"caption": text}` for all platforms. `analyze` returns `platform_captions` + `platform_limits`; image details return `caption_generated` + `platform_limits`. After a publish, both serve the sidecar's `caption_submitted` (what the operator actually sent) in preference to the AI's `caption_generated` |

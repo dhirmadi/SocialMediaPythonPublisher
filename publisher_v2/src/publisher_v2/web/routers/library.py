@@ -79,6 +79,7 @@ def _verify_image_bytes(data: bytes | bytearray | memoryview) -> str:
     # nothing imported that module yet in this process.
     import publisher_v2.utils.images  # noqa: F401
 
+    pixel_limit_detail = "Image exceeds the allowed pixel count"
     try:
         # #136: read the buffer in place — no BytesIO copy of the upload.
         with Image.open(reader_over(data)) as img:
@@ -90,13 +91,22 @@ def _verify_image_bytes(data: bytes | bytearray | memoryview) -> str:
     except Image.DecompressionBombError:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail="Image exceeds the allowed pixel count",
+            detail=pixel_limit_detail,
         ) from None
     except (UnidentifiedImageError, OSError, ValueError):
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail="Uploaded file is not a recognized image",
         ) from None
+
+    # Between MAX_IMAGE_PIXELS and twice that Pillow only warns; refuse that band
+    # with an explicit check instead of a (process-wide, thread-unsafe) warning filter.
+    max_pixels = Image.MAX_IMAGE_PIXELS
+    if max_pixels is not None and width * height > max_pixels:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=pixel_limit_detail,
+        )
 
     if width > _MAX_IMAGE_DIMENSION_PX or height > _MAX_IMAGE_DIMENSION_PX:
         raise HTTPException(

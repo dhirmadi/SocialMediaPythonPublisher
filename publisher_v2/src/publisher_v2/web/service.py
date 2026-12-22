@@ -64,7 +64,11 @@ from publisher_v2.services.ai import (  # noqa: E402
 )
 from publisher_v2.services.catalog_hooks import CatalogHooks  # noqa: E402
 from publisher_v2.services.flow_pick import PickOutcome, pick_order  # noqa: E402
-from publisher_v2.services.managed_storage import ManagedStorage, is_fingerprint  # noqa: E402
+from publisher_v2.services.managed_storage import (  # noqa: E402
+    THUMBNAIL_RENDER_VERSION,
+    ManagedStorage,
+    is_fingerprint,
+)
 from publisher_v2.services.publishers import build_publishers  # noqa: E402
 from publisher_v2.services.publishers.base import Publisher  # noqa: E402
 from publisher_v2.services.publishers.unavailable import (  # noqa: E402
@@ -687,8 +691,9 @@ class WebImageService:
         thumbnail_url = f"/api/images/{urllib.parse.quote(filename, safe='')}/thumbnail"
         etag = self._image_etags.get(filename) if isinstance(self.storage, ManagedStorage) else None
         if is_fingerprint(etag):
-            # PUB-092 AC3: the preview URL names the photo version it shows.
-            thumbnail_url = f"{thumbnail_url}?v={etag}"
+            # PUB-092 AC3: the preview URL names the photo version it shows, plus the
+            # render version so a browser does not reuse an earlier render.
+            thumbnail_url = f"{thumbnail_url}?v={etag}.{THUMBNAIL_RENDER_VERSION}"
 
         return ImageResponse(
             filename=filename,
@@ -874,11 +879,15 @@ class WebImageService:
         return await self.storage.get_thumbnail(folder, filename, size=thumb_size), ""
 
     async def trusted_thumbnail_version(self, filename: str, v: str | None) -> str | None:
-        """Return ``v`` when it is this tenant's current fingerprint for ``filename``, else None (PUB-092).
+        """Return the fingerprint ``v`` names when it is this tenant's current one for ``filename``, else None.
 
-        The single trust decision: managed storage only, ``v`` must be a valid fingerprint
-        and equal the ETag in the (possibly refreshed) cached listing.
+        The single trust decision (PUB-092): managed storage only, ``v`` must be a valid
+        fingerprint, optionally followed by ``.`` and the current thumbnail render version,
+        and the fingerprint must equal the ETag in the (possibly refreshed) cached listing.
+        The bare fingerprint is returned.
         """
+        if v is not None:
+            v = v.removesuffix(f".{THUMBNAIL_RENDER_VERSION}")
         if not isinstance(self.storage, ManagedStorage) or not is_fingerprint(v):
             return None
         await self._get_cached_images()

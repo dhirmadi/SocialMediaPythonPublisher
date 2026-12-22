@@ -126,7 +126,7 @@ returned `200` for a cookie alone. A request with no or an invalid admin cookie 
 cookie is unchanged. `/docs`, `/redoc` and `/openapi.json` are not served at all (`404`).
 
 - `GET /` → HTML UI (with i18n text injection from static config)
-- `GET /api/images/random` → ImageResponse (random image with metadata, includes `thumbnail_url`)
+- `GET /api/images/random` → ImageResponse (random image with metadata, includes `thumbnail_url`; `temp_url`, the link to the stored original, is set for admin sessions and `null` otherwise)
 - `GET /api/images/{filename}/thumbnail` → JPEG thumbnail bytes (fast preview, Feature 018)
 - `POST /api/images/{filename}/analyze` → AnalysisResponse (run AI analysis). #147: `platform_captions` carries one caption per enabled platform and is the field to read. The legacy scalar `caption` is now **the email caption when email is enabled** (it was the first platform's), so a machine client that reads `caption` for Telegram gets a text trimmed to email's 240-character limit — read `platform_captions["telegram"]` instead. After a publish, both fields serve what that run submitted (`caption_submitted` in the sidecar) in preference to the AI's `caption_generated`.
 - `POST /api/images/{filename}/publish` → PublishResponse (publish to platforms); `409` when a publish for the same image is already running in this process, or (no `DATABASE_URL`) when the image is already in the posted set (#139); `400` when `captions` does not cover exactly the enabled platforms (#147 — enforced in `WebImageService.publish_image`, not only in the route, so every caller gets the same refusal)
@@ -183,7 +183,7 @@ Migration CLI (PUB-031, standalone tool):
 2) Storage returns tmp link or bytes.
 3) Vision analysis extracts description, tags, mood, safety.
 4) Caption generator produces platform‑aware copy from templates.
-5) Publishers run in parallel; collect results.
+5) Publishers run in parallel on per-platform copies re-encoded without embedded metadata (oriented, ICC profile kept, capped at `resize_width_px`); a platform whose copy fails to render is skipped and recorded failed. Collect results.
 6) If any success and not debug → archive; cleanup temp; update posted state with SHA256 and, when available, Dropbox `content_hash`; log metrics.
 
 ### Feature Toggle Integration (v2.5+)

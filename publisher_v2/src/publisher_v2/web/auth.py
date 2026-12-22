@@ -420,6 +420,19 @@ def _tenant_admin_available(request: Request) -> bool | None:
     return getattr(cfg, "auth0", None) is not None
 
 
+def _strict_header_auth_satisfied(request: Request) -> bool:
+    """False only in strict mode (``WEB_REQUIRE_HEADER_AUTH_WITH_COOKIE``) without valid header auth."""
+    if not (is_auth_enabled() and _require_header_auth_with_cookie()):
+        return True
+    auth_header = (request.headers.get("authorization") or "").strip()
+    return bool(auth_header and (_verify_bearer(auth_header) or _verify_basic(auth_header)))
+
+
+def is_admin_session(request: Request) -> bool:
+    """``require_admin``'s session rule without raising: a valid admin cookie, plus header auth in strict mode."""
+    return is_admin_request(request) and _strict_header_auth_satisfied(request)
+
+
 def require_admin(request: Request) -> None:
     """Enforce admin mode for web-triggered mutating actions.
 
@@ -450,10 +463,8 @@ def require_admin(request: Request) -> None:
     # configured — ``require_auth``'s copy of this check is implicitly guarded
     # by "no Authorization header was presented at all", and dropping that guard
     # would 401 every valid header + valid cookie request.
-    if is_auth_enabled() and _require_header_auth_with_cookie():
-        auth_header = (request.headers.get("authorization") or "").strip()
-        if not (auth_header and (_verify_bearer(auth_header) or _verify_basic(auth_header))):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Header authentication required in addition to the admin cookie",
-            )
+    if not _strict_header_auth_satisfied(request):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Header authentication required in addition to the admin cookie",
+        )
