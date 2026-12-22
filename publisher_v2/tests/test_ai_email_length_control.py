@@ -426,7 +426,7 @@ class TestCondenseHardening:
         gen._rate_limiter = ai._rate_limiter
 
         await gen.generate(_analysis(), _email_spec())
-        assert ai._rate_limiter.acquires == 1, "condense pass should acquire one rate-limiter slot"
+        assert ai._rate_limiter.acquires == 2, "the caption call and the condense pass take one slot each"
 
     @pytest.mark.asyncio
     async def test_condense_prompt_uses_fixed_system_prompt(self, fake_openai) -> None:

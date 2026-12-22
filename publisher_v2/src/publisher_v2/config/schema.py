@@ -172,7 +172,7 @@ class OpenAIConfig(BaseModel):
     )
     vision_fallback_enabled: bool = Field(
         default=True,
-        description="Escalate to higher quality vision call when the cheap path fails.",
+        description="Run one more vision pass when the model's reply is unusable. Request errors never trigger it.",
     )
     vision_fallback_max_dimension: int = Field(
         default=2048,

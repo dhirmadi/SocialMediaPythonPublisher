@@ -73,6 +73,18 @@ class VisionReplyError(AIServiceError):
         self.usage = usage
 
 
+class CaptionReplyError(AIServiceError):
+    """The model answered, but no platform got a usable caption.
+
+    The message never quotes model output; ``usage`` holds the tokens the reply cost.
+    """
+
+    def __init__(self, message: str, *, usage: AIUsage | None = None) -> None:
+        """Store the ``usage`` of the call(s) that produced the reply."""
+        super().__init__(message)
+        self.usage = usage
+
+
 class PublishingError(SocialMediaPublisherError):
     """Error publishing to platform."""
 

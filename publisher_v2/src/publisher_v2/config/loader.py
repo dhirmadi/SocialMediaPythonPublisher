@@ -555,7 +555,10 @@ def load_application_config(config_file_path: str | None = None, env_path: str |
         sd_caption_role_prompt = openai_settings.get("sd_caption_role_prompt")
         vision_max_dimension = int(openai_settings["vision_max_dimension"])
         vision_detail = openai_settings["vision_detail"]
-        vision_fallback_enabled = bool(openai_settings["vision_fallback_enabled"])
+        # Validated by the config model: bool("false") would be True.
+        # An explicit null or empty string keeps meaning off.
+        raw_fallback = openai_settings["vision_fallback_enabled"]
+        vision_fallback_enabled = False if raw_fallback in (None, "") else raw_fallback
         vision_fallback_max_dimension = int(openai_settings["vision_fallback_max_dimension"])
         vision_fallback_detail = openai_settings["vision_fallback_detail"]
 

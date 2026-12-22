@@ -456,7 +456,7 @@ def _install_scripted(analyzer: VisionAnalyzerOpenAI, script: list[Any]) -> Fake
 
 
 class TestFallback:
-    async def test_ac07_fallback_called_with_higher_settings_on_aiservice_error(
+    async def test_ac07_fallback_called_with_higher_settings_on_unusable_reply(
         self, patch_httpx_download, patch_retry_wait
     ) -> None:
         downloads = patch_httpx_download(_make_jpeg(4000, 6000))
@@ -467,22 +467,16 @@ class TestFallback:
             vision_fallback_max_dimension=2048,
             vision_fallback_detail="high",
         )
-        # primary 3 retries fail, fallback 1st succeeds
-        # Use a retryable error type so the 3 primary retries actually fire
-        # under the post-hardening retry predicate (only transient errors retry).
-        import httpx as _httpx
-
-        primary_err = _httpx.ConnectError("primary failed")
+        unusable = _vision_resp("", usage_total=50)
         good = _vision_resp(VALID_VISION_JSON, usage_total=200, resp_id="fallback-resp")
         completions = _install_scripted(
             analyzer,
-            [primary_err, primary_err, primary_err, good],
+            [unusable, good],
         )
 
         analysis, usage = await analyzer.analyze("https://signed.example.com/image.jpg")
         assert isinstance(analysis, ImageAnalysis)
-        # 3 primary attempts + 1 fallback attempt = 4 OpenAI calls total
-        assert len(completions.calls) == 4
+        assert len(completions.calls) == 2
         # Fallback used detail='high' on the last call (and primary used detail='low')
         last_call = completions.calls[-1]
         image_part = next(p for p in last_call["messages"][1]["content"] if p["type"] == "image_url")
@@ -498,11 +492,9 @@ class TestFallback:
     ) -> None:
         patch_httpx_download(_make_jpeg(2000, 2000))
         analyzer = _build_analyzer()
-        import httpx as _httpx
-
-        primary_err = _httpx.ConnectError("simulated primary fail")
+        unusable = _vision_resp("", usage_total=50)
         good = _vision_resp(VALID_VISION_JSON)
-        _install_scripted(analyzer, [primary_err, primary_err, primary_err, good])
+        _install_scripted(analyzer, [unusable, good])
 
         caplog.set_level(logging.WARNING, logger="publisher_v2.ai.vision")
         await analyzer.analyze("https://x.example.com/p.jpg")
@@ -531,12 +523,11 @@ class TestFallback:
     ) -> None:
         patch_httpx_download(_make_jpeg(2000, 2000))
         analyzer = _build_analyzer(vision_fallback_enabled=True)
-        err = RuntimeError("boom")
-        # 3 primary + 3 fallback = 6 errors
-        _install_scripted(analyzer, [err] * 6)
+        completions = _install_scripted(analyzer, [_vision_resp("")] * 2)
 
         with pytest.raises(AIServiceError):
             await analyzer.analyze("https://x.example.com/p.jpg")
+        assert len(completions.calls) == 2
 
     async def test_ac10_fallback_adds_at_most_one_additional_call_chain(
         self, patch_httpx_download, patch_retry_wait
@@ -544,36 +535,26 @@ class TestFallback:
         patch_httpx_download(_make_jpeg(2000, 2000))
         analyzer = _build_analyzer()
         # Fallback succeeds on first attempt of its chain
-        # Use a retryable error type so the 3 primary retries actually fire
-        # under the post-hardening retry predicate (only transient errors retry).
-        import httpx as _httpx
-
-        primary_err = _httpx.ConnectError("primary failed")
+        unusable = _vision_resp("", usage_total=50)
         good = _vision_resp(VALID_VISION_JSON)
-        completions = _install_scripted(analyzer, [primary_err, primary_err, primary_err, good])
+        completions = _install_scripted(analyzer, [unusable, good])
 
         await analyzer.analyze("https://x.example.com/p.jpg")
-        # At most 3 primary + 3 fallback = 6 calls upper bound; this scenario expects exactly 4
-        assert len(completions.calls) == 4
+        assert len(completions.calls) == 2
 
     async def test_ac11_returns_combined_usage(self, patch_httpx_download, patch_retry_wait) -> None:
         patch_httpx_download(_make_jpeg(2000, 2000))
         analyzer = _build_analyzer()
-        # Use a retryable error type so the 3 primary retries actually fire
-        # under the post-hardening retry predicate (only transient errors retry).
-        import httpx as _httpx
-
-        primary_err = _httpx.ConnectError("primary failed")
+        unusable = _vision_resp("", usage_total=50)
         good = _vision_resp(VALID_VISION_JSON, usage_total=300, resp_id="fb-resp")
-        _install_scripted(analyzer, [primary_err, primary_err, primary_err, good])
+        _install_scripted(analyzer, [unusable, good])
 
         analysis, usage = await analyzer.analyze("https://x.example.com/p.jpg")
         assert isinstance(analysis, ImageAnalysis)
-        # When fallback fires, the combined usage should reflect both calls.
-        # Primary usage may be zero (errors had no usage); fallback should contribute 300.
+        # The unusable primary reply was paid for as well.
         assert usage is not None
         assert isinstance(usage, AIUsage)
-        assert usage.total_tokens >= 300
+        assert usage.total_tokens == 350
 
 
 class TestBytesInputNeverFetches:

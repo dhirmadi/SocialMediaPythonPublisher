@@ -1236,7 +1236,9 @@
         // in `caption`), so the test is "same text as the scalar", not "came
         // from the scalar" — otherwise the spread shape publishes N identical
         // copies and rewrites the sidecar with them.
-        const text = byPlatform[platform] || legacyCaption || "";
+        // A platform missing from a per-platform set has no valid caption: leave it
+        // empty for the operator instead of filling in another platform's text.
+        const text = byPlatform[platform] || (Object.keys(byPlatform).length ? "" : legacyCaption) || "";
         const fromLegacy = !!legacyCaption && text === legacyCaption;
         originalCaptions[platform] = text;
 

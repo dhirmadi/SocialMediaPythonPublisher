@@ -1190,6 +1190,8 @@ class WebImageService:
                 error=describe_error(exc),
                 correlation_id=correlation_id,
             )
+            if self._usage_meter and isinstance(exc, AIServiceError) and exc.usage:
+                await self._usage_meter.emit(exc.usage)
             # Best-effort fallback to legacy caption-only behaviour, still
             # bounded by whatever remains of the AI-stage deadline (#84).
             try:
@@ -1199,6 +1201,10 @@ class WebImageService:
                 )
             except TimeoutError as timeout_exc:
                 raise AIServiceError("ai stage timeout") from timeout_exc
+            except AIServiceError as fallback_exc:
+                if self._usage_meter and fallback_exc.usage:
+                    await self._usage_meter.emit(fallback_exc.usage)
+                raise
             if self._usage_meter and fallback_usages:
                 await self._usage_meter.emit_all(fallback_usages)
 

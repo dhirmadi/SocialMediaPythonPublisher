@@ -124,3 +124,30 @@ async def test_analyze_refused_meters_failed_vision_usage(client: httpx.AsyncCli
     metered = [c.kwargs["quantity"] for c in orchestrator_client.post_usage.call_args_list]
     assert sum(metered) == 500, metered
     assert res.status_code == 500, res.text
+
+
+async def test_analyze_meters_a_caption_reply_that_does_not_parse(
+    client: httpx.AsyncClient, real_app: RealAppEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tokens of an unusable multi-platform reply and of the fallback call both reach the meter."""
+    from caption_pipeline_fakes import FakeCompletion, default_vision_payload, fake_usage
+
+    from publisher_v2.config.static_loader import get_static_config
+    from publisher_v2.web.app import get_service
+
+    monkeypatch.setattr(get_static_config().service_limits.ai, "caption_candidates", 1)
+    meter = UsageMeter(client=AsyncMock(), tenant_id="default")
+    get_service()._usage_meter = meter
+    caption_totals = iter([70, 30])
+
+    def _answer(kwargs: dict[str, Any]) -> FakeCompletion:
+        if is_vision_call(kwargs):
+            return FakeCompletion(default_vision_payload(1, kwargs))
+        return FakeCompletion("Plain words, not JSON.", usage=fake_usage(total=next(caption_totals)))
+
+    real_app.openai.script = [_answer]
+    res = await client.post("/api/images/img.jpg/analyze", params={"force_refresh": "true"})
+    await meter.aclose()
+
+    assert res.status_code == 200, res.text
+    assert sum(c.kwargs["quantity"] for c in meter._client.post_usage.call_args_list) == 100
