@@ -189,7 +189,9 @@ async def test_publish_with_every_caption_supplied_continues_without_analysis(
         assert [caption for _path, caption in publisher.publish_calls] == [
             format_caption(name, expected[name], smart_hashtags=smart)
         ], name
-        assert publisher.contexts == [None], f"{name} got alt text or tags from an unusable analysis"
+        assert publisher.contexts == [{"image_filename": FILENAME}], (
+            f"{name} got alt text or tags from an unusable analysis"
+        )
     assert rig.openai.caption_calls == []
 
     warnings = [

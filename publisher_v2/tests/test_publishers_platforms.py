@@ -372,3 +372,47 @@ async def test_prefixed_subject_never_exceeds_email_limit(
         subject = str(make_header(decode_header(email.message_from_string(raw)["Subject"])))
         assert subject.startswith(prefix), subject
         assert len(subject) <= limit, f"{subject_mode}/{caption_target}: subject is {len(subject)} > {limit}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("original", "sent_suffix", "expected"),
+    [
+        ("lingerie-1369.jpg", ".jpg", "lingerie-1369.jpg"),
+        ("IMG_0042.PNG", ".png", "IMG_0042.PNG"),
+        ("café photo.jpg", ".jpg", "café photo.jpg"),
+        # The sent copy was converted to JPEG: the extension must match the bytes.
+        ("holiday.webp", ".jpg", "holiday.jpg"),
+        ("sub/dir/photo.jpg", ".jpg", "photo.jpg"),
+        ("bad\r\nX-Injected: 1.jpg", ".jpg", "bad X-Injected: 1.jpg"),
+        (None, ".jpg", "tmpabc.email.jpg"),
+    ],
+    ids=["plain", "extension_case", "non_ascii", "converted", "path", "line_break", "no_original"],
+)
+async def test_email_attachment_keeps_original_filename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, original: str | None, sent_suffix: str, expected: str
+) -> None:
+    """Both messages name the attachment after the stored image, not the temporary copy."""
+    smtp = _DummySMTP()
+    monkeypatch.setattr("publisher_v2.services.publishers.email.smtplib.SMTP", lambda *args, **kwargs: smtp)
+
+    image_path = tmp_path / f"tmpabc.email{sent_suffix}"
+    with Image.new("RGB", (10, 10), color="red") as img:
+        img.save(image_path)
+
+    config = EmailConfig(
+        sender="sender@example.com",
+        recipient="upload@example.com",
+        password="pwd",  # noqa: S106 — test value
+        smtp_server="smtp.example.com",
+        confirmation_to_sender=True,
+    )
+    context = {"image_filename": original} if original else None
+    result = await EmailPublisher(config=config, enabled=True).publish(str(image_path), "Hello", context=context)
+
+    assert result.success is True, result.error
+    assert len(smtp.sent_messages) == 2
+    for _, _, raw in smtp.sent_messages:
+        msg = email.message_from_string(raw)
+        assert [part.get_filename() for part in msg.walk() if part.get_filename()] == [expected]
+        assert msg["X-Injected"] is None
