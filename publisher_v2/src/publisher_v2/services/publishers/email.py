@@ -6,7 +6,9 @@ confirmation copy — with the analysis tags appended — to the admin addresses
 
 import asyncio
 import logging
+import os
 import smtplib
+import ssl
 from email.header import Header
 from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
@@ -17,9 +19,12 @@ from publisher_v2.config.static_loader import get_static_config
 from publisher_v2.core.models import PublishResult
 from publisher_v2.services.publishers.base import Publisher
 from publisher_v2.utils.captions import normalize_tags, platform_caption_limit, smart_truncate
-from publisher_v2.utils.logging import log_publisher_publish, now_monotonic
+from publisher_v2.utils.logging import describe_error, log_publisher_publish, now_monotonic
 
 logger = logging.getLogger("publisher_v2.publishers.email")
+
+_IMPLICIT_TLS_PORT = 465
+_TLS_REQUIRED_ERROR = "SMTP requires TLS: enable use_tls or use port 465"
 
 
 def _dedupe_email_recipients(emails: list[str]) -> list[str]:
@@ -36,6 +41,33 @@ def _dedupe_email_recipients(emails: list[str]) -> list[str]:
         seen.add(key)
         out.append(e)
     return out
+
+
+def _attachment_name(image_path: str, original: str | None) -> str:
+    """Name the attachment after the stored image instead of the temporary copy.
+
+    When the copy was converted to another format, the original stem gets the
+    copy's extension, so the name always matches the attached bytes.
+    """
+    sent_name = os.path.basename(image_path)
+    # A header cannot hold a line break; storage keys may contain a path.
+    name = " ".join(os.path.basename(original or "").splitlines())
+    if not name:
+        return sent_name
+    stem, ext = os.path.splitext(name)
+    sent_ext = os.path.splitext(sent_name)[1]
+    return name if ext.lower() == sent_ext.lower() else f"{stem}{sent_ext}"
+
+
+def _open_smtp(config: EmailConfig, timeout: float, context: ssl.SSLContext) -> smtplib.SMTP:
+    """Open the SMTP connection: implicit TLS on port 465, plain socket otherwise.
+
+    On any other port the caller upgrades the connection with STARTTLS using
+    the same ``context`` before logging in.
+    """
+    if config.smtp_port == _IMPLICIT_TLS_PORT:
+        return smtplib.SMTP_SSL(config.smtp_server, config.smtp_port, timeout=timeout, context=context)
+    return smtplib.SMTP(config.smtp_server, config.smtp_port, timeout=timeout)
 
 
 class EmailPublisher(Publisher):
@@ -83,8 +115,14 @@ class EmailPublisher(Publisher):
         ``success=False`` and a sanitized message that cannot leak the password.
         Line breaks in the caption are folded into spaces before it is used as a
         subject header. ``context["analysis_tags"]``, when present, is
-        normalized into the tag line of the confirmation copy. The blocking SMTP
+        normalized into the tag line of the confirmation copy. The attachment is
+        named after ``context["image_filename"]`` when present. The blocking SMTP
         conversation runs in a worker thread.
+
+        The connection is always encrypted and the server certificate and host
+        name are verified: port 465 uses implicit TLS, any other port uses
+        STARTTLS before login. ``use_tls=False`` on a port other than 465 is
+        refused before any connection is opened.
         """
         config = self._config
         if not self._enabled or not config:
@@ -95,6 +133,12 @@ class EmailPublisher(Publisher):
             return PublishResult(success=False, platform=self.platform_name, error="Password not configured")
 
         start = now_monotonic()
+        if config.smtp_port != _IMPLICIT_TLS_PORT and not config.use_tls:
+            log_publisher_publish(logger, self.platform_name, start, success=False, error=_TLS_REQUIRED_ERROR)
+            return PublishResult(success=False, platform=self.platform_name, error=_TLS_REQUIRED_ERROR)
+
+        attachment_name = _attachment_name(image_path, (context or {}).get("image_filename"))
+
         try:
 
             def _build_message(to_addrs: str | list[str], subject: str, body: str) -> MIMEMultipart:
@@ -114,7 +158,7 @@ class EmailPublisher(Publisher):
                 msg.attach(MIMEText(body, "plain", "utf-8"))
                 with open(image_path, "rb") as f:
                     img = MIMEImage(f.read())
-                    img.add_header("Content-Disposition", "attachment", filename=image_path.split("/")[-1])
+                    img.add_header("Content-Disposition", "attachment", filename=attachment_name)
                     msg.attach(img)
                 return msg
 
@@ -122,11 +166,13 @@ class EmailPublisher(Publisher):
                 # Use the context manager so QUIT always runs and the
                 # connection is closed even when sendmail raises mid-batch.
                 # #97 stage 3: timeout from static config (was hard-coded 30);
-                # STARTTLS and login user honor the wired email_server fields.
+                # the login user honors the wired email_server fields.
                 timeout = get_static_config().service_limits.smtp.timeout_seconds or 30
-                with smtplib.SMTP(config.smtp_server, config.smtp_port, timeout=timeout) as server:
-                    if config.use_tls:
-                        server.starttls()
+                # The default context verifies the server certificate and host name.
+                tls_context = ssl.create_default_context()
+                with _open_smtp(config, timeout, tls_context) as server:
+                    if config.smtp_port != _IMPLICIT_TLS_PORT:
+                        server.starttls(context=tls_context)
                     server.login(config.smtp_username or config.sender, password)
 
                     prefix_map = {
@@ -173,5 +219,5 @@ class EmailPublisher(Publisher):
             from publisher_v2.services.publishers._sanitize import sanitize_publisher_error
 
             safe = sanitize_publisher_error(exc)
-            log_publisher_publish(logger, self.platform_name, start, success=False, error=safe)
+            log_publisher_publish(logger, self.platform_name, start, success=False, error=describe_error(exc))
             return PublishResult(success=False, platform=self.platform_name, error=safe)

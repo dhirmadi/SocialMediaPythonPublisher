@@ -112,8 +112,11 @@ DRAFT_TABLE = "pv2_caption_draft"
 
 
 def test_migration_006_creates_caption_draft_table(db_path: Path) -> None:
-    """PUB-100 AC1: 006 creates pv2_caption_draft with its lookup index; downgrade 005 drops it."""
-    _alembic(db_path, "upgrade", "head")
+    """PUB-100 AC1: 006 creates pv2_caption_draft with its lookup index; downgrade 005 drops it.
+
+    PUB-131 moved head to 007, so this pins 006 explicitly.
+    """
+    _alembic(db_path, "upgrade", "006")
 
     assert _version(db_path) == "006"
     assert _table_exists(db_path, DRAFT_TABLE)
@@ -154,3 +157,106 @@ def test_migration_006_creates_caption_draft_table(db_path: Path) -> None:
 
     assert _version(db_path) == "005"
     assert not _table_exists(db_path, DRAFT_TABLE)
+
+
+CATALOG_TABLE = "pv2_image_catalog"
+
+
+def test_migration_007_creates_and_drops_image_catalog_table(db_path: Path) -> None:
+    """PUB-131 AC16: 007 creates pv2_image_catalog (unique path key, SHA-256 index); downgrade 006 drops it."""
+    _alembic(db_path, "upgrade", "007")
+
+    assert _version(db_path) == "007"
+    assert _table_exists(db_path, CATALOG_TABLE)
+    assert _table_exists(db_path, DRAFT_TABLE), "007 leaves the earlier tables alone"
+    with sqlite3.connect(db_path) as conn:
+        info = {row[1]: row for row in conn.execute(f"PRAGMA table_info({CATALOG_TABLE})")}
+        unique_indexes: list[list[str]] = []
+        all_indexes: list[list[str]] = []
+        for index_row in conn.execute(f"PRAGMA index_list({CATALOG_TABLE})"):
+            index_name, is_unique = index_row[1], index_row[2]
+            cols = [xinfo[2] for xinfo in conn.execute(f"PRAGMA index_info('{index_name}')")]
+            all_indexes.append(cols)
+            if is_unique:
+                unique_indexes.append(cols)
+
+    expected_columns = {
+        "id",
+        "tenant",
+        "folder",
+        "filename",
+        "sha256",
+        "size",
+        "etag",
+        "analysis",
+        "location",
+        "restraint",
+        "tie_type",
+        "rope_material",
+        "pose_family",
+        "framing",
+        "colour_mode",
+        "light_key",
+        "intensity",
+        "face_visible",
+        "width",
+        "height",
+        "orientation",
+        "dhash",
+        "captured_at",
+        "model_version",
+        "prompt_version",
+        "schema_version",
+        "status",
+        "error_category",
+        "attempts",
+        "sidecar_written",
+        "created_at",
+        "updated_at",
+    }
+    assert expected_columns <= set(info), f"missing columns: {sorted(expected_columns - set(info))}"
+    assert info["id"][5] == 1, "id must be the primary key"
+    not_null = {name for name, row in info.items() if row[3] == 1}
+    assert {"tenant", "folder", "filename", "status", "attempts", "sidecar_written"} <= not_null
+    assert ["tenant", "folder", "filename"] in unique_indexes, f"no unique (tenant, folder, filename): {unique_indexes}"
+    assert any("sha256" in cols for cols in all_indexes), f"sha256 is not indexed: {all_indexes}"
+
+    _alembic(db_path, "downgrade", "006")
+
+    assert _version(db_path) == "006"
+    assert not _table_exists(db_path, CATALOG_TABLE)
+    assert _table_exists(db_path, DRAFT_TABLE)
+
+
+def test_migration_008_adds_and_drops_last_published_at(db_path: Path) -> None:
+    """PUB-133 AC1: 008 adds a nullable ``last_published_at`` to the catalog; its downgrade removes it."""
+    import re
+
+    def _columns() -> dict[str, tuple[object, ...]]:
+        with sqlite3.connect(db_path) as conn:
+            return {row[1]: row for row in conn.execute(f"PRAGMA table_info({CATALOG_TABLE})")}
+
+    _alembic(db_path, "upgrade", "007")
+    assert _version(db_path) == "007"
+    assert "last_published_at" not in _columns()
+
+    _alembic(db_path, "upgrade", "008")
+
+    assert _version(db_path) == "008"
+    columns = _columns()
+    assert "last_published_at" in columns
+    assert columns["last_published_at"][3] == 0, "nullable"
+    assert (
+        "datetime" in str(columns["last_published_at"][2]).lower()
+        or "timestamp" in str(columns["last_published_at"][2]).lower()
+    )
+    assert {"tenant", "folder", "filename", "sha256", "etag", "analysis"} <= set(columns), "008 keeps the table"
+
+    history = _alembic(db_path, "history").stdout
+    assert re.search(r"006\s*->\s*007", history) and re.search(r"007\s*->\s*008", history), history
+
+    _alembic(db_path, "downgrade", "007")
+
+    assert _version(db_path) == "007"
+    assert "last_published_at" not in _columns()
+    assert _table_exists(db_path, CATALOG_TABLE), "the downgrade drops only the column"

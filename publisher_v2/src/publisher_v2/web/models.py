@@ -5,9 +5,9 @@ fields are additive-only: new optional fields are fine, renames and removals
 break deployed browsers. Nothing here may carry secret material.
 """
 
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StringConstraints
 
 
 class ImageListResponse(BaseModel):
@@ -20,14 +20,15 @@ class ImageListResponse(BaseModel):
 class ImageResponse(BaseModel):
     """One image and everything the UI needs to render it without a second call.
 
-    ``temp_url`` is a short-lived storage link, not a permanent address.
+    ``temp_url`` is a short-lived storage link to the original, not a permanent
+    address. It is set for admin sessions only and ``None`` otherwise.
     ``has_sidecar`` says whether analysis metadata already exists; when it does,
     ``caption``/``sd_caption``/``caption_generated`` are populated from the
     sidecar so the grid can show captions without re-running the AI.
     """
 
     filename: str
-    temp_url: str
+    temp_url: str | None
     thumbnail_url: str | None = None
     sha256: str | None = None
     caption: str | None = None
@@ -66,6 +67,10 @@ class AnalysisResponse(BaseModel):
     cached: bool = False
 
 
+_PlatformName = Annotated[str, StringConstraints(max_length=32)]
+_CaptionText = Annotated[str, StringConstraints(max_length=4096)]
+
+
 class PublishRequest(BaseModel):
     """Body of a publish request: which platforms, and with what caption text.
 
@@ -74,11 +79,11 @@ class PublishRequest(BaseModel):
     ``caption`` field is the legacy form applied to all of them.
     """
 
-    platforms: list[str] | None = None
+    platforms: list[_PlatformName] | None = Field(default=None, max_length=10)
     # Legacy: one caption for every platform.
-    caption: str | None = None
+    caption: _CaptionText | None = None
     # #147: per-platform captions (platform name -> text); wins over ``caption``.
-    captions: dict[str, str] | None = None
+    captions: dict[_PlatformName, _CaptionText] | None = Field(default=None, max_length=10)
 
 
 class PublishResponse(BaseModel):
@@ -143,4 +148,5 @@ class VoiceProfileResponse(BaseModel):
 class VoiceProfileUpdateRequest(BaseModel):
     """PUB-029: request body for POST /api/config/voice-profile."""
 
-    voice_profile: list[str]
+    # The entry-count rule lives in ContentConfig and answers 400; this bounds each entry.
+    voice_profile: list[Annotated[str, StringConstraints(max_length=2200)]]

@@ -14,6 +14,10 @@ Adds defense-in-depth headers to every response:
   CSP frame-ancestors.
 - ``X-Content-Type-Options: nosniff``: prevents MIME sniffing on responses.
 - ``Referrer-Policy: same-origin``: don't leak full URLs to third parties.
+- ``Permissions-Policy``: camera, microphone, geolocation, payment and USB
+  access are turned off for the page.
+- ``Cache-Control: no-store`` on ``/api/`` responses that set no
+  ``Cache-Control`` of their own (the thumbnail route sets its own).
 """
 
 from __future__ import annotations
@@ -155,6 +159,7 @@ def _storage_origins(request: Request) -> list[str]:
 
 
 _HSTS_VALUE = "max-age=31536000; includeSubDomains"
+_PERMISSIONS_POLICY_VALUE = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -194,6 +199,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "same-origin")
+        response.headers.setdefault("Permissions-Policy", _PERMISSIONS_POLICY_VALUE)
+        if request.url.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
         if get_runtime_settings(request).secure_cookies:
             response.headers.setdefault("Strict-Transport-Security", _HSTS_VALUE)
         return response

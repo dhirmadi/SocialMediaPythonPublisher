@@ -3,7 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from caption_pipeline_fakes import make_app_config
+from caption_pipeline_fakes import FAKE_IMAGE_BYTES, make_app_config
 
 from publisher_v2.core.models import ImageAnalysis, PublishResult
 from publisher_v2.core.workflow import WorkflowOrchestrator
@@ -99,7 +99,7 @@ async def test_metadata_selection_no_images(monkeypatch: pytest.MonkeyPatch) -> 
 async def test_metadata_selection_fast_path_duplicates(monkeypatch: pytest.MonkeyPatch) -> None:
     storage = _MetadataStorage()
     storage.images_with_hashes = [("one.jpg", "dbhash1")]
-    storage.download_map["one.jpg"] = b"blob"
+    storage.download_map["one.jpg"] = FAKE_IMAGE_BYTES
 
     monkeypatch.setattr("publisher_v2.core.workflow.load_posted_hashes", lambda: {"h1"})
     monkeypatch.setattr("publisher_v2.core.workflow.load_posted_content_hashes", lambda: {"dbhash1"})
@@ -114,7 +114,7 @@ async def test_metadata_selection_fast_path_duplicates(monkeypatch: pytest.Monke
 async def test_metadata_selection_specific_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     storage = _MetadataStorage()
     storage.images_with_hashes = [("one.jpg", "dbhash1")]
-    storage.download_map["one.jpg"] = b"blob"
+    storage.download_map["one.jpg"] = FAKE_IMAGE_BYTES
 
     orchestrator = _make_orchestrator(storage)
     result = await orchestrator.execute(select_filename="missing.jpg")
@@ -126,7 +126,7 @@ async def test_metadata_selection_specific_missing(monkeypatch: pytest.MonkeyPat
 async def test_metadata_sidecar_error_path(monkeypatch: pytest.MonkeyPatch) -> None:
     storage = _MetadataStorage()
     storage.images_with_hashes = [("one.jpg", "dbhash1")]
-    storage.download_map["one.jpg"] = b"blob"
+    storage.download_map["one.jpg"] = FAKE_IMAGE_BYTES
     storage.sidecar_raise = True
 
     save_hashes: list[str] = []

@@ -309,3 +309,40 @@ async def test_a_bad_caption_dict_is_400_even_for_a_missing_file(client: httpx.A
 # #147: the server spreads a legacy edit across platforms, so "came from the scalar" no longer
 # identifies it; the UI compares the text instead. That is pinned in the browser by
 # tests/e2e/test_admin_flows.py::test_publish_sends_the_legacy_shape_until_a_caption_is_edited.
+
+
+async def test_analyze_then_publish_with_every_caption_calls_vision_once(
+    real_app_env: Callable[..., RealAppEnv], admin_asgi_client: Callable[..., httpx.AsyncClient]
+) -> None:
+    """PUB-081 AC12: Analyze pays for vision and saves the analysis in the sidecar; a Publish that
+    follows with every platform's caption reuses it instead of calling vision a second time.
+
+    Web Analyze writes ``tags`` into the sidecar only with extended metadata on, so it is enabled here.
+    """
+    from caption_pipeline_fakes import is_vision_call
+
+    env = real_app_env(
+        publishers=[TELEGRAM_PUBLISHER, FETLIFE_PUBLISHER],
+        captions={"telegram": TELEGRAM_CAPTION, "email": EMAIL_CAPTION},
+        text_caption=EMAIL_CAPTION,
+        env={"CAPTIONFILE_SETTINGS": json.dumps({"extended_metadata_enabled": True})},
+    )
+    client = admin_asgi_client()
+
+    analyzed = await client.post("/api/images/img.jpg/analyze")
+    assert analyzed.status_code == 200, analyzed.text
+    vision_after_analyze = [c for c in env.openai.calls if is_vision_call(c)]
+    assert len(vision_after_analyze) == 1, f"setup: Analyze made {len(vision_after_analyze)} vision calls"
+    sidecar = env.dropbox_files[f"{IMAGE_FOLDER}/img.txt"].decode()
+    assert "# tags:" in sidecar, f"setup: Analyze wrote no tags into the sidecar: {sidecar}"
+
+    tg = "Operator's telegram line, knots and patience."
+    em = "Operator's own FetLife line."
+    published = await client.post("/api/images/img.jpg/publish", json={"captions": {"telegram": tg, "email": em}})
+    assert published.status_code == 200, published.text
+    assert published.json()["any_success"] is True, published.json()
+    assert env.sent == [format_caption("telegram", tg)]
+    assert env.subjects == [format_caption("email", em)]
+
+    vision_calls = [c for c in env.openai.calls if is_vision_call(c)]
+    assert len(vision_calls) == 1, f"vision ran {len(vision_calls)} times across Analyze and Publish"

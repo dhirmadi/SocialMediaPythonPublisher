@@ -107,8 +107,8 @@ def test_load_config_default_models(valid_env_vars, monkeypatch):
     monkeypatch.setenv("OPENAI_SETTINGS", "{}")
 
     config = load_application_config()
-    assert config.openai.vision_model == "gpt-4o"
-    assert config.openai.caption_model == "gpt-4o-mini"
+    assert config.openai.vision_model == "gpt-6-luna"
+    assert config.openai.caption_model == "gpt-6-luna"
 
 
 def test_load_config_with_email_publisher(valid_env_vars, monkeypatch):

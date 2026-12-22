@@ -41,7 +41,9 @@ def is_db_available() -> bool:
     return bool(os.environ.get("DATABASE_URL", "").strip())
 
 
-def init_db(settings: RuntimeSettings) -> async_sessionmaker[AsyncSession] | None:
+def init_db(
+    settings: RuntimeSettings, *, pool_size: int = 3, max_overflow: int = 5
+) -> async_sessionmaker[AsyncSession] | None:
     """Create the async engine and session factory.
 
     Call once at process startup. Returns None when no DATABASE_URL is set.
@@ -49,7 +51,8 @@ def init_db(settings: RuntimeSettings) -> async_sessionmaker[AsyncSession] | Non
     ``settings`` supplies the asyncpg connect/command budgets (PUB-047 #186)
     and is required: every call site already holds the process-wide snapshot
     (#143), and a :func:`load_runtime_settings` fallback here would re-parse
-    the environment behind their backs.
+    the environment behind their backs. ``pool_size``/``max_overflow`` default to the web
+    app's 3 + 5; the catalog commands ask for fewer (PUB-131).
     """
     global _engine, _session_factory  # noqa: PLW0603
 
@@ -62,8 +65,8 @@ def init_db(settings: RuntimeSettings) -> async_sessionmaker[AsyncSession] | Non
     _engine = create_async_engine(
         url,
         echo=False,
-        pool_size=3,
-        max_overflow=5,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
         pool_pre_ping=True,
         # PUB-047 #186: asyncpg-level bounds so no DB call can hang forever.
         connect_args={
@@ -72,7 +75,7 @@ def init_db(settings: RuntimeSettings) -> async_sessionmaker[AsyncSession] | Non
         },
     )
     _session_factory = async_sessionmaker(bind=_engine, expire_on_commit=False, class_=AsyncSession)
-    logger.info("Caption history DB initialised (pool_size=3, max_overflow=5)")
+    logger.info("Caption history DB initialised (pool_size=%d, max_overflow=%d)", pool_size, max_overflow)
     return _session_factory
 
 
@@ -120,3 +123,21 @@ async def check_connectivity() -> bool:
     except Exception:
         _health_cache = (False, now)
         return False
+
+
+async def has_other_tenant_rows(session_factory: async_sessionmaker[AsyncSession], tenant: str) -> bool:
+    """Return True when any ``pv2_*`` table with a tenant column holds a row for a tenant other than ``tenant``.
+
+    Read-only: one ``SELECT ... LIMIT 1`` per table, no writes.
+    """
+    from sqlalchemy import select
+
+    from publisher_v2.db.models import Base
+
+    tables = [t for t in Base.metadata.sorted_tables if t.name.startswith("pv2_") and "tenant" in t.c]
+    async with session_factory() as session:
+        for table in tables:
+            row = await session.execute(select(table.c.tenant).where(table.c.tenant != tenant).limit(1))
+            if row.first() is not None:
+                return True
+    return False

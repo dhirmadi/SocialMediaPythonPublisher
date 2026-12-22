@@ -6,6 +6,7 @@ import re
 from unittest.mock import patch
 
 import pytest
+from admin_identity import ADMIN_EMAIL
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
@@ -63,9 +64,11 @@ class TestPostLogout:
     def test_post_api_auth_logout_clears_admin(self, monkeypatch: pytest.MonkeyPatch, client: TestClient) -> None:
         monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
         monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+        monkeypatch.setenv("AUTH0_CLIENT_SECRET", "cs")
+        monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
         from publisher_v2.web.auth import mint_admin_cookie_value
 
-        client.cookies.set("pv2_admin", mint_admin_cookie_value(host="testserver"))
+        client.cookies.set("pv2_admin", mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL))
         res = client.post("/api/auth/logout", headers={"X-Requested-With": "XMLHttpRequest"})
         assert res.status_code == 200
         assert res.json()["admin"] is False
@@ -99,9 +102,11 @@ class TestCookieRevocation:
     def test_logout_revokes_the_presented_cookie(self, monkeypatch: pytest.MonkeyPatch, client: TestClient) -> None:
         monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
         monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+        monkeypatch.setenv("AUTH0_CLIENT_SECRET", "cs")
+        monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
         from publisher_v2.web.auth import mint_admin_cookie_value
 
-        cookie = mint_admin_cookie_value(host="testserver")
+        cookie = mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL)
         client.cookies.set("pv2_admin", cookie)
         assert client.get("/api/admin/status").json()["admin"] is True
 
@@ -118,8 +123,12 @@ class TestCookieRevocation:
         from publisher_v2.web.auth import ADMIN_COOKIE_NAME, is_admin_request, mint_admin_cookie_value
 
         monkeypatch.setenv("WEB_SESSION_SECRET", "test-secret")
+        monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
+        monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+        monkeypatch.setenv("AUTH0_CLIENT_SECRET", "cs")
+        monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
         monkeypatch.setenv("WEB_ADMIN_COOKIE_EPOCH", "1")
-        cookie = mint_admin_cookie_value(host="testserver")
+        cookie = mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL)
 
         def _req(value: str) -> StarletteRequest:
             return StarletteRequest(
@@ -243,13 +252,15 @@ class TestHeaderAuthWithCookie:
     def _cookie(self) -> str:
         from publisher_v2.web.auth import mint_admin_cookie_value
 
-        return mint_admin_cookie_value(host="testserver")
+        return mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL)
 
     def test_default_cookie_alone_passes(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("WEB_SESSION_SECRET", "test-secret")
         monkeypatch.setenv("WEB_AUTH_TOKEN", "token-1")
         monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
         monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+        monkeypatch.setenv("AUTH0_CLIENT_SECRET", "cs")
+        monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
         monkeypatch.delenv("WEB_REQUIRE_HEADER_AUTH_WITH_COOKIE", raising=False)
         client = self._app()
         client.cookies.set("pv2_admin", self._cookie())
@@ -260,6 +271,8 @@ class TestHeaderAuthWithCookie:
         monkeypatch.setenv("WEB_AUTH_TOKEN", "token-1")
         monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
         monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+        monkeypatch.setenv("AUTH0_CLIENT_SECRET", "cs")
+        monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
         monkeypatch.setenv("WEB_REQUIRE_HEADER_AUTH_WITH_COOKIE", "1")
         client = self._app()
         client.cookies.set("pv2_admin", self._cookie())
@@ -270,6 +283,8 @@ class TestHeaderAuthWithCookie:
         monkeypatch.setenv("WEB_AUTH_TOKEN", "token-1")
         monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
         monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+        monkeypatch.setenv("AUTH0_CLIENT_SECRET", "cs")
+        monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
         monkeypatch.setenv("WEB_REQUIRE_HEADER_AUTH_WITH_COOKIE", "1")
         client = self._app()
         client.cookies.set("pv2_admin", self._cookie())

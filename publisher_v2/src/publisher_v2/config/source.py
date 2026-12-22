@@ -8,10 +8,12 @@ caching both and serving stale runtime config when the orchestrator is unreachab
 
 import logging
 import os
+import time
 import uuid
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Protocol, cast
+from urllib.parse import urlsplit
 
 from publisher_v2.config.credential_cache import CredentialCache, SingleFlight
 from publisher_v2.config.credentials import (
@@ -54,13 +56,17 @@ from publisher_v2.core.exceptions import (
     TenantNotFoundError,
     UnsupportedSchemaError,
 )
-from publisher_v2.utils.logging import log_json
+from publisher_v2.utils.logging import current_correlation_id, describe_error, log_json
 
 # Negative cache for hosts the orchestrator does not know (404) or that are not bound to
 # publisher_v2. Incident 2026-09-27: a bot scan of custom domains without a tenant turned every
 # request into an orchestrator lookup and exhausted its DB connections (TooManyConnectionsError).
 NEGATIVE_CACHE_TTL_SECONDS = 60
 NEGATIVE_CACHE_MAX_SIZE = 1024
+
+# How long past its freshness expiry a cached runtime config may still be served while the
+# orchestrator is unavailable. Past this age the host is not served until the orchestrator answers.
+STALE_MAX_AGE_SECONDS = 3600
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,6 +253,28 @@ class EnvConfigSource:
         raise ConfigurationError("EnvConfigSource does not support credentials_ref resolution")
 
 
+_LOCAL_HTTP_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _check_orchestrator_base_url(base_url: str) -> None:
+    """Require https, allowing plain http only on localhost, 127.0.0.1 or ::1.
+
+    Raises:
+        ConfigurationError: If the URL uses another scheme, has no host, or cannot be parsed.
+    """
+    try:
+        parts = urlsplit(base_url)
+        host = parts.hostname
+    except ValueError:
+        raise ConfigurationError("ORCHESTRATOR_BASE_URL is not a valid URL") from None
+    scheme = parts.scheme.lower()
+    if host and (scheme == "https" or (scheme == "http" and host in _LOCAL_HTTP_HOSTS)):
+        return
+    raise ConfigurationError(
+        "ORCHESTRATOR_BASE_URL must use https (plain http is accepted only for localhost, 127.0.0.1 or ::1)"
+    )
+
+
 class OrchestratorConfigSource:
     """Orchestrator-backed config source (multi-tenant).
 
@@ -267,6 +295,8 @@ class OrchestratorConfigSource:
             raise ConfigurationError("ORCHESTRATOR_BASE_URL must be set for orchestrator config source")
         if not self.token:
             raise ConfigurationError("ORCHESTRATOR_SERVICE_TOKEN must be set when ORCHESTRATOR_BASE_URL is set")
+
+        _check_orchestrator_base_url(self.base_url)
 
         max_runtime = int(os.environ.get("RUNTIME_CONFIG_CACHE_MAX_SIZE") or "1000")
         self._runtime_cache: RuntimeConfigCache[str, RuntimeConfig] = RuntimeConfigCache(max_size=max_runtime)
@@ -303,14 +333,17 @@ class OrchestratorConfigSource:
     async def get_config(self, host: str) -> RuntimeConfig:
         """Fetch (or serve from cache) the runtime config for ``host``.
 
-        A fresh cache entry is returned directly; on a fetch failure a stale entry is served
-        instead, so a brief orchestrator outage does not take the data plane down. Model
-        lifecycle warnings are emitted only on a fresh fetch.
+        A fresh cache entry is returned directly. While the orchestrator is unavailable, an
+        expired entry is served for at most ``STALE_MAX_AGE_SECONDS`` past its expiry (each serve
+        logs ``runtime_config_stale_served``), so a brief outage does not take the data plane down.
+        A host the orchestrator reports as unknown or not bound loses its cached entry, and other
+        fetch failures are never answered from the cache. Model lifecycle warnings are emitted
+        only on a fresh fetch.
 
         Raises:
             TenantNotFoundError: Host is malformed, unknown, or not bound to publisher_v2.
             UnsupportedSchemaError: Orchestrator answered with runtime schema older than v2.
-            OrchestratorUnavailableError: Fetch failed and no cached config is available.
+            OrchestratorUnavailableError: Fetch failed and no cached config may be served.
         """
         if not validate_host(host):
             raise TenantNotFoundError("Invalid host shape")
@@ -325,7 +358,7 @@ class OrchestratorConfigSource:
         if negative_fresh:
             raise TenantNotFoundError("Host is not a known publisher_v2 tenant")
 
-        request_id = str(uuid.uuid4())
+        request_id = current_correlation_id() or str(uuid.uuid4())
         try:
             payload = await self._client.get_runtime_by_host(h, request_id=request_id)
             runtime = OrchestratorRuntimeResponse.model_validate(payload)
@@ -358,26 +391,45 @@ class OrchestratorConfigSource:
             self._runtime_cache.set(h, rc, ttl_seconds=runtime.ttl_seconds)
             return rc
         except TenantNotFoundError:
-            # Unknown (404) or unbound host: remember it briefly; transient errors are never cached.
+            # Unknown (404) or unbound host: drop any cached config so it is never served again, and
+            # remember the host briefly; transient errors are never cached.
+            self._runtime_cache.delete(h)
             self._negative_cache.set(h, True, ttl_seconds=NEGATIVE_CACHE_TTL_SECONDS)
             raise
         except UnsupportedSchemaError:
             # Permanent misconfiguration — surface as-is rather than masking it
-            # as transient unavailability. Deliberately narrow: other
-            # ConfigurationErrors keep the pre-#97 stale-serving behavior.
+            # as transient unavailability.
             raise
         except OrchestratorUnavailableError:
-            # Serve stale when available
-            if cached and not fresh:
-                self._runtime_cache.mark_stale_served()
-                return cached
+            # Serve the cached config for a bounded time past its freshness expiry.
+            stale = self._stale_within_limit(h, cached, fresh)
+            if stale is not None:
+                return stale
             raise
         except Exception as exc:
-            # Serve stale on unexpected parse issues only if we have cached
-            if cached and not fresh:
-                self._runtime_cache.mark_stale_served()
-                return cached
-            raise OrchestratorUnavailableError(f"Failed to load runtime config: {exc}") from exc
+            # Parse, validation and configuration failures are never answered from the cache.
+            log_json(_source_logger, logging.ERROR, "runtime_config_load_failed", host=h, error=describe_error(exc))
+            raise OrchestratorUnavailableError("Failed to load runtime config") from exc
+
+    def _stale_within_limit(self, host: str, cached: RuntimeConfig | None, fresh: bool) -> RuntimeConfig | None:
+        """Return the cached config when it is at most ``STALE_MAX_AGE_SECONDS`` past expiry, else None."""
+        if cached is None or fresh:
+            return None
+        expires_at = self._runtime_cache.expires_at(host)
+        if expires_at is None:
+            return None
+        age = time.time() - expires_at
+        if age > STALE_MAX_AGE_SECONDS:
+            return None
+        self._runtime_cache.mark_stale_served()
+        log_json(
+            _source_logger,
+            logging.WARNING,
+            "runtime_config_stale_served",
+            host=host,
+            stale_age_seconds=int(age),
+        )
+        return cached
 
     async def get_credentials(self, host: str, credentials_ref: str, *, tenant: str) -> dict[str, Any]:
         """Resolve an opaque credential ref for the AUTHORITATIVE tenant (#89).
@@ -393,7 +445,7 @@ class OrchestratorConfigSource:
         tenant = tenant.strip()
 
         async def _resolve() -> CredentialPayload:
-            request_id = str(uuid.uuid4())
+            request_id = current_correlation_id() or str(uuid.uuid4())
             data = await self._client.resolve_credentials(tenant, credentials_ref, request_id=request_id)
             provider = str(data.get("provider") or "")
             if provider == "dropbox":
@@ -442,7 +494,7 @@ class OrchestratorConfigSource:
         it proves connectivity and authentication without depending on a real tenant.
         """
         host = self.check_connectivity_host()
-        request_id = str(uuid.uuid4())
+        request_id = current_correlation_id() or str(uuid.uuid4())
         try:
             await self._client.get_runtime_by_host(host, request_id=request_id)
         except TenantNotFoundError:

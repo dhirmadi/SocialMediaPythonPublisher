@@ -22,7 +22,7 @@ from publisher_v2.utils.captions import (
     build_metadata_phase1,
     build_metadata_phase2,
 )
-from publisher_v2.utils.logging import elapsed_ms, log_json, now_monotonic
+from publisher_v2.utils.logging import describe_error, elapsed_ms, log_json, now_monotonic
 
 logger = logging.getLogger("publisher_v2.services.sidecar")
 
@@ -42,6 +42,8 @@ async def generate_and_upload_sidecar(
     platform_captions: dict[str, str] | None = None,
     caption_angles: dict[str, str] | None = None,
     sd_caption_version: str | None = None,
+    folder: str | None = None,
+    if_absent: bool = False,
 ) -> float:
     """Generate and upload a caption sidecar file.
 
@@ -52,6 +54,9 @@ async def generate_and_upload_sidecar(
     those captions was written under; metadata only, never shown as a caption.
     ``sd_caption_version`` (PUB-051): the version recorded for a kept SD prompt;
     None means "v1.0" when there is an SD prompt and nothing otherwise.
+    ``folder`` (PUB-131): the image's own folder; defaults to the root image folder.
+    ``if_absent`` (PUB-131): write only when no sidecar exists (a conditional write); an
+    existing sidecar makes the write raise instead of being overwritten.
 
     Returns:
         float: Duration of the operation in milliseconds.
@@ -62,7 +67,8 @@ async def generate_and_upload_sidecar(
         created_iso = datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
         # 1. Get file metadata from Dropbox for ID/Rev linkage
-        file_meta = await storage.get_file_metadata(config.storage_paths.image_folder, filename)
+        image_folder = folder if folder is not None else config.storage_paths.image_folder
+        file_meta = await storage.get_file_metadata(image_folder, filename)
 
         # 2. Build metadata
         phase1 = build_metadata_phase1(
@@ -104,7 +110,10 @@ async def generate_and_upload_sidecar(
         # 4. Upload
         log_json(logger, logging.INFO, f"{log_prefix}_start", image=filename, correlation_id=correlation_id)
 
-        await storage.write_sidecar_text(config.storage_paths.image_folder, filename, content)
+        if if_absent:
+            await storage.write_sidecar_text(image_folder, filename, content, if_absent=True)
+        else:
+            await storage.write_sidecar_text(image_folder, filename, content)
 
         duration = elapsed_ms(start_time)
 
@@ -120,12 +129,15 @@ async def generate_and_upload_sidecar(
 
     except Exception as exc:
         duration = elapsed_ms(start_time)
+        # An if_absent write that meets an existing sidecar (412) is the expected conflict, not a fault.
+        expected_conflict = if_absent and "status=412" in describe_error(exc)
         log_json(
             logger,
-            logging.ERROR,
+            logging.INFO if expected_conflict else logging.ERROR,
             f"{log_prefix}_error",
             image=filename,
-            error=str(exc),
+            # PUB-131 AC9: class, HTTP status and code only; storage messages can name the endpoint.
+            error=describe_error(exc),
             correlation_id=correlation_id,
             sidecar_write_ms=duration,
         )
@@ -221,6 +233,7 @@ async def update_sidecar_with_caption(
     correlation_id: str | None = None,
     published_platform_captions: dict[str, str] | None = None,
     edit_check_captions: dict[str, str] | None = None,
+    existing_sidecar_text: str | None = None,
 ) -> SidecarCaptionUpdate:
     """Update an existing sidecar with the published caption.
 
@@ -232,6 +245,9 @@ async def update_sidecar_with_caption(
     PUB-098: ``caption_edited=None`` derives the flag from the sidecar read here:
     False only when every platform in ``edit_check_captions`` equals its
     ``caption_generated`` entry (see ``unedited_platforms``), True otherwise.
+
+    PUB-081: ``existing_sidecar_text`` is the sidecar the caller already read ("" when there
+    was none); when given, this skips its own download. None downloads as before.
 
     Returns:
         SidecarCaptionUpdate: the duration in milliseconds and the view of the
@@ -248,14 +264,17 @@ async def update_sidecar_with_caption(
             correlation_id=correlation_id,
         )
 
-        existing_data = await storage.download_sidecar_if_exists(folder, filename)
+        if existing_sidecar_text is None:
+            existing_data = await storage.download_sidecar_if_exists(folder, filename)
+            text = existing_data.decode("utf-8", errors="replace") if existing_data else ""
+        else:
+            text = existing_sidecar_text
 
         sd_caption: str | None = None
         meta: dict[str, Any] = {}
         prior_view: dict[str, Any] | None = None
 
-        if existing_data:
-            text = existing_data.decode("utf-8", errors="replace")
+        if text:
             prior_view = rehydrate_sidecar_view(text, source=filename)
             sd_caption = prior_view.get("sd_caption")
             parsed_meta = prior_view.get("metadata")
@@ -304,7 +323,7 @@ async def update_sidecar_with_caption(
             logging.ERROR,
             "sidecar_caption_update_error",
             image=filename,
-            error=str(exc),
+            error=describe_error(exc),
             correlation_id=correlation_id,
             sidecar_caption_update_ms=duration,
         )

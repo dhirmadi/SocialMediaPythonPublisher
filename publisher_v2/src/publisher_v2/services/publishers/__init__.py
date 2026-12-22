@@ -7,6 +7,9 @@ from publisher_v2.config.schema import ApplicationConfig
 from publisher_v2.services.publishers.base import Publisher
 from publisher_v2.services.publishers.email import EmailPublisher
 from publisher_v2.services.publishers.telegram import TelegramPublisher
+from publisher_v2.services.publishers.unavailable import UnavailablePublisher
+
+__all__ = ["Publisher", "UnavailablePublisher", "build_publishers"]
 
 
 def build_publishers(config: ApplicationConfig) -> list[Publisher]:

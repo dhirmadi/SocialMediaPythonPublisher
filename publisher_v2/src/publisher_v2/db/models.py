@@ -7,8 +7,9 @@ tables in the shared Postgres instance.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Index, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -79,6 +80,67 @@ class CaptionDraft(Base):
         return (
             f"<CaptionDraft(id={self.id}, tenant={self.tenant!r}, platform={self.platform!r}, "
             f"outcome={self.outcome!r}, len={len(self.draft_text)})>"
+        )
+
+
+class ImageCatalog(Base):
+    """One catalogued image per tenant and path (PUB-131).
+
+    ``folder`` is the storage key prefix without leading or trailing slashes. ``status`` is
+    ``ok``, ``empty_reply``, ``refused`` or ``failed``; ``attempts`` counts runs that did not
+    end ``ok``. ``dhash`` is the 64-bit difference hash as 16 hex characters.
+    """
+
+    __tablename__ = "pv2_image_catalog"
+
+    # BigInteger in Postgres; INTEGER in SQLite so the PK autoincrements in tests.
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    tenant: Mapped[str] = mapped_column(String(128), nullable=False)
+    folder: Mapped[str] = mapped_column(String(512), nullable=False)
+    filename: Mapped[str] = mapped_column(String(512), nullable=False)
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    etag: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    analysis: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    location: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    restraint: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    tie_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    rope_material: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    pose_family: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    framing: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    colour_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    light_key: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    intensity: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    face_visible: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    orientation: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    dhash: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
+    model_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    schema_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    error_category: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sidecar_written: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # PUB-133: when this image's bytes were last published (any platform succeeded).
+    last_published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("tenant", "folder", "filename", name="uq_pv2_image_catalog_path"),
+        Index("ix_pv2_image_catalog_sha256", "tenant", "sha256"),
+    )
+
+    def __repr__(self) -> str:
+        """Return a debug representation keyed on tenant, path and status (never the analysis)."""
+        return (
+            f"<ImageCatalog(tenant={self.tenant!r}, folder={self.folder!r}, "
+            f"filename={self.filename!r}, status={self.status!r})>"
         )
 
 

@@ -56,7 +56,7 @@ on, and silent clamping of an over-limit `max_length`.
   (`config/loader.py:415`); orchestrated mode forces `instagram_enabled=False`
   (`config/source.py:559`). PLT_12 AC9 is closed as "kept, env-only". A runtime `instagram` key, or
   any key outside `telegram`/`email`/`generic`, is ignored.
-  **Superseded by [PUB-089](PUB-089_remove-instagram-unblock-pillow.md):** the Instagram publisher
+  **Superseded by [PUB-089](archive/PUB-089_remove-instagram-unblock-pillow.md):** the Instagram publisher
   and the `instagram` entry in `ai_prompts.yaml` are removed. A runtime `instagram` key is still
   ignored, as any key outside `telegram`/`email`/`generic` is.
 - **Invalid block fails soft.** A malformed `platform_captions` is dropped with one WARNING and the
@@ -149,4 +149,4 @@ on, and silent clamping of an over-limit `max_length`.
 - Orchestrator `docs/02_Architecture/runtime-config-schema-reference.md` §5.9 and
   `publisher-v2-service-api.md` — the contract
 - PUB-046 (archive) — short-limit path; PUB-051 (archive) — current YAML styles; #138 — no static examples
-- [PUB-089](PUB-089_remove-instagram-unblock-pillow.md) — removed Instagram; supersedes the "`instagram` stays" decision
+- [PUB-089](archive/PUB-089_remove-instagram-unblock-pillow.md) — removed Instagram; supersedes the "`instagram` stays" decision

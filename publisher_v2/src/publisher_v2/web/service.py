@@ -31,8 +31,9 @@ from pydantic import ValidationError
 # Called at module import time to avoid test interference.
 load_dotenv()
 
-from publisher_v2.config.credentials import OpenAICredentials, SMTPCredentials, TelegramCredentials  # noqa: E402
+from publisher_v2.config.credentials import SMTPCredentials, TelegramCredentials  # noqa: E402
 from publisher_v2.config.loader import load_application_config  # noqa: E402
+from publisher_v2.config.openai_resolver import resolve_openai_config  # noqa: E402
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings  # noqa: E402
 from publisher_v2.config.schema import ApplicationConfig  # noqa: E402
 from publisher_v2.config.source import ConfigSource, RuntimeConfig  # noqa: E402
@@ -50,18 +51,31 @@ from publisher_v2.core.workflow import ALREADY_PUBLISHED_ERROR, WorkflowOrchestr
 from publisher_v2.db import get_session_factory  # noqa: E402
 from publisher_v2.db.caption_draft_store import CaptionDraftStore  # noqa: E402
 from publisher_v2.db.caption_store import CaptionStore  # noqa: E402
+from publisher_v2.db.image_catalog_store import FlowRow, ImageCatalogStore  # noqa: E402
 from publisher_v2.db.publish_store import PublishStore  # noqa: E402
 from publisher_v2.services.ai import (  # noqa: E402
     AIService,
     CaptionGeneratorOpenAI,
     NullAIService,
     VisionAnalyzerOpenAI,
+    VisionResult,
     add_learned_voice_examples,
     sample_voice_examples,
 )
-from publisher_v2.services.managed_storage import ManagedStorage, is_fingerprint  # noqa: E402
+from publisher_v2.services.catalog_hooks import CatalogHooks  # noqa: E402
+from publisher_v2.services.flow_pick import PickOutcome, pick_order  # noqa: E402
+from publisher_v2.services.managed_storage import (  # noqa: E402
+    THUMBNAIL_RENDER_VERSION,
+    ManagedStorage,
+    is_fingerprint,
+)
 from publisher_v2.services.publishers import build_publishers  # noqa: E402
 from publisher_v2.services.publishers.base import Publisher  # noqa: E402
+from publisher_v2.services.publishers.unavailable import (  # noqa: E402
+    REASON_NOT_CONFIGURED,
+    REASON_UNAVAILABLE,
+    UnavailablePublisher,
+)
 from publisher_v2.services.sidecar_parser import rehydrate_sidecar_view  # noqa: E402
 from publisher_v2.services.storage_factory import create_storage  # noqa: E402
 from publisher_v2.services.storage_ops_meter import StorageOpsMeter  # noqa: E402
@@ -72,7 +86,7 @@ from publisher_v2.services.storage_protocol import (  # noqa: E402
 )
 from publisher_v2.services.usage_meter import UsageMeter  # noqa: E402
 from publisher_v2.utils.captions import angle_history_depth  # noqa: E402
-from publisher_v2.utils.logging import log_json  # noqa: E402
+from publisher_v2.utils.logging import describe_error, log_json  # noqa: E402
 from publisher_v2.web.models import AnalysisResponse, CurationResponse, ImageResponse, PublishResponse  # noqa: E402
 
 
@@ -204,6 +218,10 @@ class WebImageService:
     and avoids duplicating business logic wherever possible.
     """
 
+    # Class default so services built without __init__ (test doubles) read "no catalog".
+    catalog_hooks: CatalogHooks | None = None
+    image_catalog_store: ImageCatalogStore | None = None
+
     # PUB-100: class default so a service built without __init__ (tests, partial wiring)
     # treats drafts as a no-op, like having no database.
     _caption_draft_store: CaptionDraftStore | None = None
@@ -292,6 +310,15 @@ class WebImageService:
 
         self._tenant = runtime.tenant if runtime is not None else "default"
 
+        # PUB-131 phase 2: catalog hooks need a database and managed (R2) storage.
+        # The store is kept for PUB-133, which reads and marks rows through it; hooks wrap their own.
+        self.image_catalog_store: ImageCatalogStore | None = ImageCatalogStore(sf) if sf is not None else None
+        self.catalog_hooks: CatalogHooks | None = None
+        if sf is not None and isinstance(storage, ManagedStorage):
+            self.catalog_hooks = CatalogHooks(
+                ImageCatalogStore(sf), self._tenant, cfg.storage_paths, cfg.openai.vision_model, storage=storage
+            )
+
         # Keep legacy behavior for standalone mode: orchestrator is ready immediately.
         # In orchestrator mode we build it lazily to allow late-binding publishers/AI.
         if runtime is None:
@@ -310,6 +337,8 @@ class WebImageService:
                 publish_store=self._publish_store,
                 settings=self._settings,
                 caption_draft_store=self._caption_draft_store,
+                catalog_hooks=self.catalog_hooks,
+                image_catalog_store=self.image_catalog_store,
             )
         else:
             self.orchestrator = None
@@ -319,6 +348,10 @@ class WebImageService:
         self._image_cache_expiry: float | None = None
         # PUB-092: filename -> ETag from the same listing (managed storage only).
         self._image_etags: dict[str, str] = {}
+        # PUB-133: flow snapshot cached with the listing TTL; ``_flow_rng`` is a test seam (None: fresh Random).
+        self._flow_rows: list[FlowRow] | None = None
+        self._flow_rows_expiry: float | None = None
+        self._flow_rng: random.Random | None = None
         limits = get_static_config().service_limits
         # #97 stage 2: env override parsed centrally; None -> static-config default.
         env_ttl = self._settings.web_image_cache_ttl_seconds
@@ -433,9 +466,8 @@ class WebImageService:
             return None
 
         try:
-            data = await self._config_source.get_credentials(self._runtime.host, ref, tenant=self._runtime.tenant)
-            creds = OpenAICredentials.model_validate(data)
-            new_openai = self.config.openai.model_copy(update={"api_key": creds.api_key})
+            # PUB-131 D1: the resolver the catalog command shares.
+            new_openai = await resolve_openai_config(self._config_source, self._runtime)
             self.config = self.config.model_copy(update={"openai": new_openai})
             analyzer = VisionAnalyzerOpenAI(new_openai)
             generator = CaptionGeneratorOpenAI(new_openai)
@@ -452,75 +484,104 @@ class WebImageService:
                 logging.ERROR,
                 "ai_credential_unexpected_error",
                 host=self._runtime.host,
-                error=str(exc),
+                error=describe_error(exc),
             )
             self._start_ai_backoff()
             return None
 
-    async def _ensure_email_publisher(self) -> None:
+    async def _ensure_email_publisher(self) -> str | None:
+        """Resolve the SMTP password if needed; return a failure reason, or None.
+
+        Never changes ``config.platforms.email_enabled``: a platform that cannot
+        be prepared is reported as failed by ``_ensure_publishers`` instead.
+        """
         if not self._is_orchestrated() or self._runtime is None or self._config_source is None:
-            return
+            return None
         if not self.config.platforms.email_enabled or not self.config.email:
-            return
+            return None
         if getattr(self.config.email, "password", None):
-            return
+            return None
         ref = self._cred_ref("smtp")
         if not ref:
-            self.config.platforms.email_enabled = False
-            return
+            return REASON_NOT_CONFIGURED
         try:
             data = await self._config_source.get_credentials(self._runtime.host, ref, tenant=self._runtime.tenant)
             creds = SMTPCredentials.model_validate(data)
             new_email = self.config.email.model_copy(update={"password": creds.password})
             self.config = self.config.model_copy(update={"email": new_email})
+            return None
         except (CredentialResolutionError, OrchestratorUnavailableError):
             log_json(self.logger, logging.WARNING, "email_credential_resolution_failed", host=self._runtime.host)
-            self.config.platforms.email_enabled = False
+            return REASON_UNAVAILABLE
         except (ValidationError, json.JSONDecodeError, TenantNotFoundError, TypeError) as exc:
             log_json(
                 self.logger,
                 logging.ERROR,
                 "email_credential_unexpected_error",
                 host=self._runtime.host,
-                error=str(exc),
+                error=describe_error(exc),
             )
-            self.config.platforms.email_enabled = False
+            return REASON_UNAVAILABLE
 
-    async def _ensure_telegram_publisher(self) -> None:
+    async def _ensure_telegram_publisher(self) -> str | None:
+        """Resolve the Telegram bot token if needed; return a failure reason, or None.
+
+        Never changes ``config.platforms.telegram_enabled``: a platform that cannot
+        be prepared is reported as failed by ``_ensure_publishers`` instead.
+        """
         if not self._is_orchestrated() or self._runtime is None or self._config_source is None:
-            return
+            return None
         if not self.config.platforms.telegram_enabled or not self.config.telegram:
-            return
+            return None
         if getattr(self.config.telegram, "bot_token", None):
-            return
+            return None
         ref = self._cred_ref("telegram")
         if not ref:
-            self.config.platforms.telegram_enabled = False
-            return
+            return REASON_NOT_CONFIGURED
         try:
             data = await self._config_source.get_credentials(self._runtime.host, ref, tenant=self._runtime.tenant)
             creds = TelegramCredentials.model_validate(data)
             new_tg = self.config.telegram.model_copy(update={"bot_token": creds.bot_token})
             self.config = self.config.model_copy(update={"telegram": new_tg})
+            return None
         except (CredentialResolutionError, OrchestratorUnavailableError):
             log_json(self.logger, logging.WARNING, "telegram_credential_resolution_failed", host=self._runtime.host)
-            self.config.platforms.telegram_enabled = False
+            return REASON_UNAVAILABLE
         except (ValidationError, json.JSONDecodeError, TenantNotFoundError, TypeError) as exc:
             log_json(
                 self.logger,
                 logging.ERROR,
                 "telegram_credential_unexpected_error",
                 host=self._runtime.host,
-                error=str(exc),
+                error=describe_error(exc),
             )
-            self.config.platforms.telegram_enabled = False
+            return REASON_UNAVAILABLE
 
     async def _ensure_publishers(self) -> None:
-        """In orchestrator mode, resolve optional publisher secrets lazily before publishing."""
-        await self._ensure_email_publisher()
-        await self._ensure_telegram_publisher()
+        """In orchestrator mode, resolve optional publisher credentials lazily before publishing.
 
-        self.publishers = build_publishers(self.config)
+        Every platform enabled in config ends up in the list, either as a ready
+        publisher or as an ``UnavailablePublisher`` that reports a failed result,
+        so the run never archives without it. The list is built locally and
+        assigned once, since the service is shared by overlapping requests.
+        """
+        reasons = {
+            "email": await self._ensure_email_publisher(),
+            "telegram": await self._ensure_telegram_publisher(),
+        }
+        publishers = build_publishers(self.config)
+        if self._is_orchestrated():
+            enabled_in_config = {
+                "email": self.config.platforms.email_enabled,
+                "telegram": self.config.platforms.telegram_enabled,
+            }
+            publishers = [
+                UnavailablePublisher(p.platform_name, reasons.get(p.platform_name) or REASON_UNAVAILABLE)
+                if enabled_in_config.get(p.platform_name) and not p.is_enabled()
+                else p
+                for p in publishers
+            ]
+        self.publishers = publishers
 
     async def _ensure_orchestrator(self) -> WorkflowOrchestrator:
         if self.orchestrator is not None:
@@ -546,6 +607,8 @@ class WebImageService:
             publish_store=self._publish_store,
             settings=self._settings,
             caption_draft_store=self._caption_draft_store,
+            catalog_hooks=self.catalog_hooks,
+            image_catalog_store=self.image_catalog_store,
         )
         return self.orchestrator
 
@@ -559,6 +622,8 @@ class WebImageService:
         self._image_cache = None
         self._image_cache_expiry = None
         self._image_etags = {}
+        self._flow_rows = None
+        self._flow_rows_expiry = None
 
     async def _get_cached_images(self) -> list[str]:
         """Return a cached list of images when within TTL, otherwise refresh from Dropbox.
@@ -626,8 +691,9 @@ class WebImageService:
         thumbnail_url = f"/api/images/{urllib.parse.quote(filename, safe='')}/thumbnail"
         etag = self._image_etags.get(filename) if isinstance(self.storage, ManagedStorage) else None
         if is_fingerprint(etag):
-            # PUB-092 AC3: the preview URL names the photo version it shows.
-            thumbnail_url = f"{thumbnail_url}?v={etag}"
+            # PUB-092 AC3: the preview URL names the photo version it shows, plus the
+            # render version so a browser does not reuse an earlier render.
+            thumbnail_url = f"{thumbnail_url}?v={etag}.{THUMBNAIL_RENDER_VERSION}"
 
         return ImageResponse(
             filename=filename,
@@ -656,18 +722,64 @@ class WebImageService:
             raise FileNotFoundError("No images found")
 
         # Exclude recently-shown images for shuffle-without-replacement behavior
-        candidates = [img for img in images if img not in self._recently_shown]
+        ranked: list[str] | None = None
+        if self.config.features.publish_enabled:
+            # PUB-133: publish mode shows the best fit for the flow first; curate mode stays random.
+            ranked = (await self._flow_pick(images)).order
+        candidates = [img for img in (ranked or images) if img not in self._recently_shown]
         if not candidates:
             # Full cycle complete — reset and use all images
             self._recently_shown.clear()
-            candidates = list(images)
+            candidates = list(ranked or images)
 
-        selected = random.choice(candidates)  # nosec B311 — picks an image to show, not a token
+        # nosec B311 — picks an image to show, not a token
+        selected = candidates[0] if ranked is not None else random.choice(candidates)  # nosec B311
         self._recently_shown.append(selected)
 
         folder = self.config.storage_paths.image_folder
         temp_link = await self.storage.get_temporary_link(folder, selected)
         return await self._build_image_response(selected, temp_link)
+
+    async def _flow_snapshot(self) -> list[FlowRow]:
+        """The catalog's flow rows, cached for the listing TTL and cleared with the listing."""
+        now = time.monotonic()
+        if self._flow_rows is not None and self._flow_rows_expiry is not None and now < self._flow_rows_expiry:
+            return self._flow_rows
+        store = self.image_catalog_store
+        if store is None:
+            return []
+        rows = await store.flow_snapshot(self._tenant)
+        self._flow_rows = rows
+        self._flow_rows_expiry = now + self._image_cache_ttl_seconds
+        return rows
+
+    async def _flow_pick(self, images: list[str]) -> PickOutcome:
+        """PUB-133: ranked order of the listing for the flow, or random with the fallback reason; logs one line."""
+        candidates = [(name, self._image_etags.get(name, "")) for name in images]
+        rows: list[FlowRow] | None = None
+        fallback: str | None = None
+        error: str | None = None
+        if self._settings.flow_pick_disabled:
+            fallback = "disabled"
+        elif self.image_catalog_store is None:
+            fallback = "no_database"
+        elif not isinstance(self.storage, ManagedStorage):
+            fallback = "storage_not_managed"
+        else:
+            try:
+                rows = await self._flow_snapshot()
+            except Exception as exc:
+                fallback, error = "catalog_read_error", type(exc).__name__
+        outcome = pick_order(
+            candidates,
+            rows,
+            self.config.storage_paths.image_folder,
+            self._flow_rng or random.Random(),  # nosec B311 - image ordering, not security
+            fallback=fallback,
+            error=error,
+        )
+        log_json(self.logger, logging.INFO, "flow_pick", **outcome.log_fields)
+        return outcome
 
     _IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png")
 
@@ -767,11 +879,15 @@ class WebImageService:
         return await self.storage.get_thumbnail(folder, filename, size=thumb_size), ""
 
     async def trusted_thumbnail_version(self, filename: str, v: str | None) -> str | None:
-        """Return ``v`` when it is this tenant's current fingerprint for ``filename``, else None (PUB-092).
+        """Return the fingerprint ``v`` names when it is this tenant's current one for ``filename``, else None.
 
-        The single trust decision: managed storage only, ``v`` must be a valid fingerprint
-        and equal the ETag in the (possibly refreshed) cached listing.
+        The single trust decision (PUB-092): managed storage only, ``v`` must be a valid
+        fingerprint, optionally followed by ``.`` and the current thumbnail render version,
+        and the fingerprint must equal the ETag in the (possibly refreshed) cached listing.
+        The bare fingerprint is returned.
         """
+        if v is not None:
+            v = v.removesuffix(f".{THUMBNAIL_RENDER_VERSION}")
         if not isinstance(self.storage, ManagedStorage) or not is_fingerprint(v):
             return None
         await self._get_cached_images()
@@ -957,13 +1073,33 @@ class WebImageService:
         analysis_source: str | bytes = temp_link
         if self.config.openai.vision_max_dimension > 0:
             analysis_source = await self.storage.download_image(self.config.storage_paths.image_folder, filename)
+        # PUB-131 AC12: with catalog hooks (and no debug) ask for the labels as well; the
+        # analysis itself is the same, and the labels never reach the caption stage.
+        detailed = (
+            getattr(ai.analyzer, "analyze_detailed", None)
+            if self.catalog_hooks is not None and not self.config.content.debug
+            else None
+        )
+        vision_result: VisionResult | None = None
         try:
-            analysis, vision_usage = await asyncio.wait_for(
-                ai.analyzer.analyze(analysis_source),
-                timeout=max(0.05, ai_stage_deadline - time.monotonic()),
-            )
+            if detailed is not None:
+                detailed_result: VisionResult = await asyncio.wait_for(
+                    detailed(analysis_source), timeout=max(0.05, ai_stage_deadline - time.monotonic())
+                )
+                vision_result = detailed_result
+                analysis, vision_usage = detailed_result.analysis, detailed_result.usage
+            else:
+                analysis, vision_usage = await asyncio.wait_for(
+                    ai.analyzer.analyze(analysis_source),
+                    timeout=max(0.05, ai_stage_deadline - time.monotonic()),
+                )
         except TimeoutError as exc:
             raise AIServiceError("ai stage timeout") from exc
+        except AIServiceError as exc:
+            # PUB-132: a failed vision call still cost tokens; meter them, then fail as before.
+            if self._usage_meter and exc.usage:
+                await self._usage_meter.emit(exc.usage)
+            raise
         if self._usage_meter and vision_usage:
             await self._usage_meter.emit(vision_usage)
 
@@ -1051,9 +1187,11 @@ class WebImageService:
                 logging.ERROR,
                 "web_sd_caption_error",
                 image=filename,
-                error=str(exc),
+                error=describe_error(exc),
                 correlation_id=correlation_id,
             )
+            if self._usage_meter and isinstance(exc, AIServiceError) and exc.usage:
+                await self._usage_meter.emit(exc.usage)
             # Best-effort fallback to legacy caption-only behaviour, still
             # bounded by whatever remains of the AI-stage deadline (#84).
             try:
@@ -1063,6 +1201,10 @@ class WebImageService:
                 )
             except TimeoutError as timeout_exc:
                 raise AIServiceError("ai stage timeout") from timeout_exc
+            except AIServiceError as fallback_exc:
+                if self._usage_meter and fallback_exc.usage:
+                    await self._usage_meter.emit(fallback_exc.usage)
+                raise
             if self._usage_meter and fallback_usages:
                 await self._usage_meter.emit_all(fallback_usages)
 
@@ -1129,6 +1271,14 @@ class WebImageService:
                 sidecar_written = True
             except Exception:  # noqa: S110 — error already logged in helper  # nosec B110
                 pass
+
+        if vision_result is not None and self.catalog_hooks is not None:
+            await self.catalog_hooks.record_analysis(
+                filename,
+                vision_result,
+                data=analysis_source if isinstance(analysis_source, bytes) else None,
+                sidecar_written=sidecar_written,
+            )
 
         return AnalysisResponse(
             filename=filename,

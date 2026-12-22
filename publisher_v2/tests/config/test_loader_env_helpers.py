@@ -8,6 +8,7 @@ OpenAI/metadata settings.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from unittest import mock
@@ -26,6 +27,7 @@ from publisher_v2.config.loader import (
     _validate_path_no_traversal,
     log_config_source,
 )
+from publisher_v2.config.schema import OpenAIConfig
 from publisher_v2.core.exceptions import ConfigurationError
 
 # =============================================================================
@@ -224,8 +226,8 @@ class TestLoadOpenAISettingsFromEnv:
         """Parses OPENAI_SETTINGS with empty object, using defaults."""
         with mock.patch.dict(os.environ, {"OPENAI_SETTINGS": "{}"}, clear=True):
             result = _load_openai_settings_from_env()
-            assert result["vision_model"] == "gpt-4o"
-            assert result["caption_model"] == "gpt-4o-mini"
+            assert result["vision_model"] == OpenAIConfig.model_fields["vision_model"].default
+            assert result["caption_model"] == OpenAIConfig.model_fields["caption_model"].default
             assert result["sd_caption_enabled"] is True
 
     def test_parses_full_config(self):
@@ -448,7 +450,10 @@ class TestLoadPublishersFromEnv:
             telegram, email, platforms = _load_publishers_from_env(entries, None)
             assert telegram is None
             assert email is None
-            assert "Unknown publisher type 'unknown_platform'" in caplog.text
+            [record] = [r for r in caplog.records if r.levelname == "WARNING"]
+            assert record.getMessage().startswith("{"), caplog.text
+            payload = json.loads(record.getMessage())
+            assert (payload["message"], payload["type"]) == ("publisher_type_unknown", "unknown_platform")
 
     def test_empty_publishers_list(self):
         """Empty PUBLISHERS list results in all publishers disabled."""

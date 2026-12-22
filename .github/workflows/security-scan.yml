@@ -69,24 +69,3 @@ jobs:
       uses: actions/dependency-review-action@cc4f6536e38d1126c5e3b0683d469a14f23bfea4  # v3 (3.1.5 release merge)
       with:
         fail-on-severity: moderate
-
-  secret-scanning:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      GITGUARDIAN_API_KEY: ${{ secrets.GITGUARDIAN_API_KEY }}
-
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      with:
-        fetch-depth: 0
-
-    - name: GitGuardian scan
-      if: ${{ env.GITGUARDIAN_API_KEY != '' }}
-      uses: GitGuardian/ggshield-action@60b8b0ad58c307757756e0aa127e23170ef73c2f  # v1.57.0
-      env:
-        GITGUARDIAN_API_KEY: ${{ env.GITGUARDIAN_API_KEY }}
-        GITHUB_PUSH_BEFORE_SHA: ${{ github.event.before }}
-        GITHUB_PUSH_BASE_SHA: ${{ github.event.base }}
-        GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}

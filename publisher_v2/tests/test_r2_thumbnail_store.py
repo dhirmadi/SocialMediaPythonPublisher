@@ -50,7 +50,7 @@ def _md5(body: bytes) -> str:
 
 def _store_key(etag: str, size: str = "w256h256") -> str:
     """The spec'd store key (AC5/AC6), spelled out rather than taken from the code under test."""
-    return f"Photos/_thumbs/{size}/{etag}.jpg"
+    return f"Photos/_thumbs/{size}/{etag}.{managed_storage.THUMBNAIL_RENDER_VERSION}.jpg"
 
 
 def _client_error(code: str, status: int, operation: str) -> ClientError:

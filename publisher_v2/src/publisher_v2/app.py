@@ -2,20 +2,20 @@
 
 import argparse
 import asyncio
-import dataclasses
 import logging
+import sys
 from datetime import UTC, datetime
 
 from publisher_v2.config.loader import load_application_config
 from publisher_v2.config.runtime_settings import load_runtime_settings
 from publisher_v2.core.exceptions import StorageError
-from publisher_v2.core.workflow import WorkflowOrchestrator
+from publisher_v2.core.workflow import NO_VALID_CAPTION, WorkflowOrchestrator
 from publisher_v2.services.ai import AIService, CaptionGeneratorOpenAI, VisionAnalyzerOpenAI
 from publisher_v2.services.publishers import build_publishers
 from publisher_v2.services.storage_factory import create_storage
 from publisher_v2.utils import preview as preview_utils
 from publisher_v2.utils.captions import build_metadata_phase1, build_metadata_phase2, format_caption, normalize_tags
-from publisher_v2.utils.logging import log_json, setup_logging
+from publisher_v2.utils.logging import describe_error, log_json, setup_logging
 
 
 def parse_args() -> argparse.Namespace:
@@ -45,6 +45,15 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Preview mode: show what will be published without taking any actions (human-readable output)",
     )
+    parser.add_argument(
+        "--tenant",
+        required=False,
+        default=None,
+        help=(
+            "Tenant whose caption history and publish records this run reads and writes (default: 'default'). "
+            "Required when the database holds rows for other tenants."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -57,7 +66,9 @@ async def main_async() -> int:
 
     Returns:
         0 on success, 1 when the workflow failed or storage raised a
-        ``StorageError`` (#88: reported as one line, not a traceback).
+        ``StorageError`` (#88: reported as one line, not a traceback), 2 when
+        the database holds other tenants' rows and no (or a blank) ``--tenant``
+        was given, or when that check cannot query the database.
     """
     args = parse_args()
 
@@ -75,6 +86,45 @@ async def main_async() -> int:
     cfg = load_application_config(args.config, args.env)
     if args.debug:
         cfg.content.debug = True
+
+    # A blank or whitespace-only --tenant counts as not given.
+    requested_tenant = (args.tenant or "").strip() or None
+    tenant = requested_tenant or "default"
+
+    # Optional: caption history DB for anti-repetition
+    caption_store = None
+    publish_store = None
+    caption_draft_store = None
+    image_catalog_store = None
+    from publisher_v2.db import has_other_tenant_rows, init_db, is_db_available
+    from publisher_v2.db.caption_draft_store import CaptionDraftStore
+    from publisher_v2.db.caption_store import CaptionStore
+    from publisher_v2.db.image_catalog_store import ImageCatalogStore
+    from publisher_v2.db.publish_store import PublishStore
+
+    if is_db_available():
+        sf = init_db(settings)
+        # A database shared with other tenants needs an explicit tenant; checked before any side effect.
+        if sf is not None and requested_tenant is None:
+            try:
+                shared = await has_other_tenant_rows(sf, tenant)
+            except Exception as exc:
+                log_json(logger, logging.ERROR, "cli_tenant_check_failed", error=describe_error(exc))
+                print("Error: the database could not be checked for other tenants.", file=sys.stderr)
+                return 2
+        else:
+            shared = False
+        if shared:
+            message = "The database holds rows for other tenants; pass --tenant to choose the tenant for this run."
+            log_json(logger, logging.ERROR, "cli_tenant_required", option="--tenant")
+            print(f"Error: {message}", file=sys.stderr)
+            return 2
+        if sf is not None:
+            caption_store = CaptionStore(sf, settings=settings)
+            publish_store = PublishStore(sf, lease_ttl_seconds=settings.publish_lease_ttl_seconds)
+            caption_draft_store = CaptionDraftStore(sf, settings=settings)
+            image_catalog_store = ImageCatalogStore(sf)
+            log_json(logger, logging.INFO, "caption_history_db_enabled")
 
     storage = create_storage(cfg, settings=settings)
     analyzer = VisionAnalyzerOpenAI(cfg.openai)
@@ -102,23 +152,6 @@ async def main_async() -> int:
         print(f"  Feature - Analyze & Caption: {'ON' if cfg.features.analyze_caption_enabled else 'OFF'}")
         print(f"  Feature - Publish: {'ON' if cfg.features.publish_enabled else 'OFF'}")
 
-    # Optional: caption history DB for anti-repetition
-    caption_store = None
-    publish_store = None
-    caption_draft_store = None
-    from publisher_v2.db import init_db, is_db_available
-    from publisher_v2.db.caption_draft_store import CaptionDraftStore
-    from publisher_v2.db.caption_store import CaptionStore
-    from publisher_v2.db.publish_store import PublishStore
-
-    if is_db_available():
-        sf = init_db(settings)
-        if sf is not None:
-            caption_store = CaptionStore(sf, settings=settings)
-            publish_store = PublishStore(sf, lease_ttl_seconds=settings.publish_lease_ttl_seconds)
-            caption_draft_store = CaptionDraftStore(sf, settings=settings)
-            log_json(logger, logging.INFO, "caption_history_db_enabled")
-
     orchestrator = WorkflowOrchestrator(
         cfg,
         storage,
@@ -127,6 +160,8 @@ async def main_async() -> int:
         caption_store=caption_store,
         publish_store=publish_store,
         caption_draft_store=caption_draft_store,
+        image_catalog_store=image_catalog_store,
+        tenant=tenant,
         settings=settings,
     )
 
@@ -138,7 +173,7 @@ async def main_async() -> int:
     except StorageError as exc:
         # #88: storage failures (e.g. expired refresh token) exit with a
         # one-line message instead of an unhandled traceback.
-        log_json(logger, logging.ERROR, "storage_error", error=str(exc))
+        log_json(logger, logging.ERROR, "storage_error", error=describe_error(exc))
         if args.preview:
             preview_utils.print_error(str(exc))
         return 1
@@ -160,6 +195,9 @@ async def main_async() -> int:
             dropbox_url=result.source_url or "unknown",
             is_new=True,
         )
+        pick_reason = getattr(result, "pick_reason", None)
+        if isinstance(pick_reason, str) and pick_reason:
+            preview_utils.print_pick_reason(pick_reason)
 
         # Show vision analysis (always call to show disabled state)
         preview_utils.print_vision_analysis(
@@ -216,6 +254,9 @@ async def main_async() -> int:
             if pub.is_enabled():
                 # Use AI-generated per-platform caption if available, else fall back to generic
                 raw_caption = result.platform_captions.get(pub.platform_name, result.caption)
+                outcome = result.publish_results.get(pub.platform_name)
+                if outcome is not None and outcome.error == NO_VALID_CAPTION:
+                    raw_caption = ""  # nothing would be sent; do not show another platform's text
                 platform_captions[pub.platform_name] = format_caption(
                     pub.platform_name,
                     raw_caption,
@@ -281,7 +322,7 @@ async def main_async() -> int:
         image=result.image_name,
         archived=result.archived,
         correlation_id=result.correlation_id,
-        results={k: dataclasses.asdict(v) for k, v in result.publish_results.items()},
+        results={k: {"success": v.success, "post_id": v.post_id} for k, v in result.publish_results.items()},
     )
     return 0 if result.success else 1
 

@@ -11,8 +11,6 @@ import asyncio
 import json
 import logging
 import os
-import re
-import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -33,11 +31,12 @@ from publisher_v2.core.exceptions import (
     OrchestratorUnavailableError,
     PublishInProgressError,
 )
-from publisher_v2.utils.logging import elapsed_ms, log_json, now_monotonic, setup_logging
+from publisher_v2.utils.logging import describe_error, elapsed_ms, log_json, now_monotonic, setup_logging
 from publisher_v2.web.auth import (
     clear_admin_cookie,
     is_admin_configured,
     is_admin_request,
+    is_admin_session,
     require_admin,
     require_auth,
     revoke_admin_request,
@@ -45,7 +44,9 @@ from publisher_v2.web.auth import (
 from publisher_v2.web.dependencies import get_request_service, get_service
 from publisher_v2.web.io_executor import install_io_executor
 from publisher_v2.web.middleware import tenant_middleware
+from publisher_v2.web.middleware_body_limit import BodyLimitMiddleware
 from publisher_v2.web.middleware_csrf import CSRFMiddleware
+from publisher_v2.web.middleware_request_log import RequestLogMiddleware, _get_correlation_id
 from publisher_v2.web.middleware_security import SecurityHeadersMiddleware
 from publisher_v2.web.models import (
     AdminStatusResponse,
@@ -62,6 +63,7 @@ from publisher_v2.web.models import (
 from publisher_v2.web.rate_limit import SlidingWindowLimiter, remote_ip
 from publisher_v2.web.routers import auth as auth_router
 from publisher_v2.web.routers import library as library_router
+from publisher_v2.web.routing import GuardedRoute, admin_then_auth, auth_then_admin, check_before_body
 from publisher_v2.web.service import WebImageService
 from publisher_v2.web.settings import get_runtime_settings
 
@@ -150,6 +152,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # and only then drop the process settings (#143).
     from publisher_v2.db import dispose_engine
 
+    # PUB-131: cancel pending or running catalog syncs before the engine they use goes away.
+    sync_scheduler = getattr(app.state, "catalog_sync", None)
+    if sync_scheduler is not None:
+        try:
+            await sync_scheduler.aclose()
+        except Exception:
+            _logger.warning("catalog_sync_close_failed", exc_info=True)
+        # A closed scheduler ignores requests: drop it so a second lifespan of this app builds a fresh one.
+        app.state.catalog_sync = None
+
     try:
         await dispose_engine()
     except Exception:
@@ -207,21 +219,10 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None,
 )
+# Routes declared on the app run their marked credential checks before the body is read.
+app.router.route_class = GuardedRoute
 
 logger = logging.getLogger("publisher_v2.web")
-
-
-# #144: fullmatch, not match — "$" also matches just before a trailing newline,
-# so "abc\n" passed and the newline reached the correlation id and every log line.
-_REQUEST_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,128}")
-
-
-def _get_correlation_id(request: Request) -> str:
-    """Echo X-Request-ID only when it is short and log/header-safe (#87 SEC-12)."""
-    header = request.headers.get("X-Request-ID")
-    if header and _REQUEST_ID_RE.fullmatch(header):
-        return header
-    return str(uuid.uuid4())
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,12 +234,11 @@ class RequestTelemetry:
 async def get_request_telemetry(request: Request) -> RequestTelemetry:
     """Derive a per-request correlation_id and capture a monotonic start time.
 
-    The correlation_id is based on X-Request-ID when present, or a new UUID4.
+    The correlation_id is the one ``RequestLogMiddleware`` gave the request; without that
+    middleware it is based on X-Request-ID when present, or a new UUID4.
     """
-    correlation_id = _get_correlation_id(request)
+    correlation_id = getattr(request.state, "correlation_id", None) or _get_correlation_id(request)
     start_time = now_monotonic()
-    # Expose on request.state so deeper layers can opt-in if needed.
-    request.state.correlation_id = correlation_id
     return RequestTelemetry(correlation_id=correlation_id, start_time=start_time)
 
 
@@ -266,10 +266,9 @@ def raise_for_service_error(
 ) -> NoReturn:
     """Map service-layer exceptions to HTTP responses, with error telemetry.
 
-    The exception text is kept server-side (logged with correlation_id) and is
-    NOT included in the response body, since exception strings can carry
-    secrets (SMTP auth strings, Telegram URLs with bot tokens, stack frames).
-    The correlation_id is returned so an operator can match an error to logs.
+    An unmapped exception is logged as ``describe_error(exc)`` (class, HTTP status
+    and error code) with its ``error_type``, traceback and correlation_id, and answers 500
+    with only the correlation_id, so an operator can match the error to the log.
     """
     # Route by typed exception first — these don't leak sensitive context.
     if isinstance(exc, FileNotFoundError):
@@ -295,9 +294,10 @@ def raise_for_service_error(
         logger,
         logging.ERROR,
         f"{event_name}_error",
-        error=msg,
+        error=describe_error(exc),
         error_type=type(exc).__name__,
         correlation_id=telemetry.correlation_id,
+        exc_info=exc,
         **{f"{event_name}_ms": ms},
     )
     raise HTTPException(
@@ -331,12 +331,17 @@ app.middleware("http")(tenant_middleware)
 secure_cookies = load_runtime_settings().secure_cookies
 app.add_middleware(SessionMiddleware, secret_key=session_secret, https_only=secure_cookies)
 
-# Defense-in-depth headers + CSRF protection. Order matters: SecurityHeaders is
-# outermost so even error responses receive headers; CSRF runs after session
+# Defense-in-depth headers + CSRF protection. Order matters: SecurityHeaders wraps
+# the rest so even error responses receive headers; CSRF runs after session
 # middleware so it can read cookies if needed.
 
 app.add_middleware(CSRFMiddleware)
+# Body cap: inside SecurityHeaders so a 413 carries the headers, outside CSRF and
+# tenant resolution so an oversize body is refused before either runs.
+app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
+# Last, so it is outermost: requests refused by any layer above get an ID and a log line too.
+app.add_middleware(RequestLogMiddleware)
 
 app.include_router(auth_router.router)
 app.include_router(library_router.router)
@@ -471,7 +476,7 @@ def verify_view_permissions(
 
     # Otherwise, strict admin check
     is_conf = is_admin_configured()
-    logger.debug(f"verify_view_permissions: is_admin_configured={is_conf}")
+    log_json(logger, logging.DEBUG, "view_permission_check", is_admin_configured=is_conf)
     if not is_conf:
         # Admin required but not available -> Service Unavailable
         # Log telemetry if available
@@ -520,6 +525,13 @@ async def api_list_images(
     return ImageListResponse(**data)
 
 
+def _with_original_link_for_admin(img: ImageResponse, request: Request) -> ImageResponse:
+    """Keep ``temp_url`` (the original link) for admin sessions; other viewers get the thumbnail only."""
+    if is_admin_session(request):
+        return img
+    return img.model_copy(update={"temp_url": None})
+
+
 @app.get(
     "/api/images/random",
     response_model=ImageResponse,
@@ -535,7 +547,7 @@ async def api_get_random_image(
     try:
         img = await service.get_random_image()
         await endpoint_telemetry("web_random_image", response, telemetry, filename=img.filename)
-        return img
+        return _with_original_link_for_admin(img, request)
     except Exception as exc:
         raise_for_service_error(exc, "web_random_image", response, telemetry)
 
@@ -556,7 +568,7 @@ async def api_get_image_details(
     try:
         result = await service.get_image_details(filename)
         await endpoint_telemetry("web_get_image", response, telemetry, filename=filename)
-        return result
+        return _with_original_link_for_admin(result, request)
     except Exception as exc:
         raise_for_service_error(exc, "web_get_image", response, telemetry)
 
@@ -603,6 +615,7 @@ async def api_analyze_image(
         409: {"model": ErrorResponse},
     },
 )
+@check_before_body(auth_then_admin)
 async def api_publish_image(
     filename: str,
     request: Request,
@@ -793,7 +806,7 @@ async def api_get_thumbnail(
 
     Thumbnails are generated server-side by Dropbox and cached by
     the browser. This provides fast loading for previews while
-    full-size images remain accessible via temp_url.
+    full-size images remain accessible to admin sessions via temp_url.
 
     Size options:
     - w256h256: Small icon (256×256)
@@ -923,6 +936,7 @@ async def api_get_voice_profile(
 
 
 @app.post("/api/config/voice-profile", response_model=VoiceProfileResponse)
+@check_before_body(admin_then_auth)
 async def api_set_voice_profile(
     request: Request,
     body: VoiceProfileUpdateRequest,

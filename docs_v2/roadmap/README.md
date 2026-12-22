@@ -98,22 +98,23 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-076 | Ops | [The `uv` Updater Cannot Resolve — `instagrapi` Pins `pydantic` Exactly](archive/PUB-076_uv-resolution-instagrapi-pydantic.md) | P1 | S | PUB-066 | Superseded by PUB-079 |
 | PUB-077 | Ops | [Fit the DB Connection Pool into the Shared 20-Connection Postgres](PUB-077_db-pool-budget.md) | P1 | S | PUB-047 | Proposal |
 | PUB-078 | Ops | [CI Security-Gate Cleanup Batch](PUB-078_ci-security-gate-cleanup-batch.md) | P2 | S | PUB-055 | Proposal |
-| PUB-079 | Ops | [Dependabot Correctness and Scope Batch](PUB-079_dependabot-correctness-and-scope-batch.md) | P1 | M | PUB-055, PUB-066 | Proposal |
+| PUB-079 | Ops | [Dependabot Scope: Exclude the Archived Tree and Decide the `pip` Entry](archive/PUB-079_dependabot-correctness-and-scope-batch.md) | P1 | S | PUB-055, PUB-066 | Done |
 | PUB-080 | AI | [Re-baseline the Caption Eval From Live Output](archive/PUB-080_caption-eval-live-baseline.md) | P1 | S | PUB-049, PUB-051 | Done |
-| PUB-081 | AI | [Publish Reuses the Sidecar Analysis When Every Caption Is Supplied](PUB-081_publish-reuses-analysis-with-overrides.md) | P2 | S | PUB-051 | Proposal |
+| PUB-081 | AI | [Publish Reuses the Sidecar Analysis When Every Caption Is Supplied](archive/PUB-081_publish-reuses-analysis-with-overrides.md) | P2 | S | PUB-051 (Done) | Done |
 | PUB-082 | AI | [Consume the Orchestrator's Per-Instance Caption Overrides](PUB-082_runtime-platform-captions.md) | P1 | M | PUB-046, PUB-051 | Proposal |
 | PUB-083 | Web UI | [Close the Tenant Factory Shutdown Race](PUB-083_tenant-factory-shutdown-race.md) | P2 | S | — (before PUB-053 #197) | Proposal |
 | PUB-084 | Foundation | [DRY Review Standalone Batch](archive/PUB-084_dry-review-standalone-batch.md) | P2 | L | — (waves 1-2 before PUB-054, PUB-056) | Done |
 | PUB-085 | Foundation | [Gitleaks CI Honesty and Admin-UI Behaviour Coverage](archive/PUB-085_gitleaks-ci-honesty-and-ui-e2e-coverage.md) | P2 | M | PUB-084 | Done |
 | PUB-086 | Foundation | [Release Leases Claimed Before a Cancellation](archive/PUB-086_release-leases-claimed-before-cancel.md) | P1 | S | — (related PUB-054) | Done |
-| PUB-087 | Config | [Verify the Database Server's TLS Certificate](PUB-087_db-tls-certificate-verification.md) | P1 | S | — (paired with orchestrator SEC_08) | Not Started |
-| PUB-088 | Ops | [Clear the Unblocked Dependency Advisories](PUB-088_unblocked-dependency-advisories.md) | P1 | S | — | In Progress |
-| PUB-089 | Publishing | [Remove the Descoped Instagram Publisher and Upgrade Pillow to 13](PUB-089_remove-instagram-unblock-pillow.md) | P1 | L | PUB-088 | In Progress |
-| PUB-090 | Testing | [Fix the Auto-Hide Race in the Enqueue e2e Test](PUB-090_e2e-auto-hide-race.md) | P1 | XS | — | In Progress |
+| PUB-087 | Config | [Verify the Database Server's TLS Certificate](archive/PUB-087_db-tls-certificate-verification.md) | P1 | S | — (paired with orchestrator SEC_08) | Done |
+| PUB-088 | Ops | [Clear the Unblocked Dependency Advisories](archive/PUB-088_unblocked-dependency-advisories.md) | P1 | S | — | Done |
+| PUB-089 | Publishing | [Remove the Descoped Instagram Publisher and Upgrade Pillow to 13](archive/PUB-089_remove-instagram-unblock-pillow.md) | P1 | L | PUB-088 | Done |
+| PUB-090 | Testing | [Fix the Auto-Hide Race in the Enqueue e2e Test](archive/PUB-090_e2e-auto-hide-race.md) | P1 | XS | — | Done |
 | PUB-091 | Ops | [Bound Thumbnail Rendering Memory](archive/PUB-091_bounded-thumbnail-rendering.md) | P1 | S | — | Done |
 | PUB-092 | Ops | [Store Thumbnails in R2 by Photo Fingerprint](archive/PUB-092_r2-thumbnail-store.md) | P1 | L | PUB-091 | Done |
 | PUB-093 | Ops | [Size the Web Worker Thread Pool for Storage I/O](archive/PUB-093_io-thread-pool-sizing.md) | P2 | S | PUB-092 | Done |
 | PUB-094 | AI | [Break the Caption Closing Formula](archive/PUB-094_caption-closing-mix.md) | P1 | S | PUB-049 (Done), PUB-051 (Done) | Done |
+| PUB-095 | AI | [Request Shape for Reasoning Models (gpt-6-luna)](archive/PUB-095_reasoning-model-requests.md) | P0 | S | — (orchestrator side: platform-orchestrator #270) | Done |
 | PUB-096 | AI | [Let the Caption Prompt Carry the Whole Photo and the Whole Persona](archive/PUB-096_caption-prompt-limits.md) | P1 | S | PUB-051 (Done), PUB-094 (Done) | Done |
 | PUB-097 | Ops | [Skip the Orchestrator Lookup for Unrouted Paths](archive/PUB-097_skip-tenant-lookup-unrouted.md) | P2 | XS | — | Done |
 | PUB-098 | AI | [Record a Caption as Edited Only When the Operator Changed It](archive/PUB-098_caption-edited-flag.md) | P2 | S | PUB-051 (Done) | Done |
@@ -124,6 +125,22 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-103 | AI | [An LLM Judge Calibrated Against the Owner's Scores](archive/PUB-103_caption-judge.md) | P1 | M | PUB-102 (Done) | Done |
 | PUB-104 | AI | [The Vision Analysis Sees the Model, Not Only the Rope](archive/PUB-104_vision-sees-the-model.md) | P1 | S | PUB-099 (Done), PUB-103 (Done) | Done |
 | PUB-105 | AI | [Write Several Caption Drafts and Keep One That Breaks No Rule](archive/PUB-105_best-of-n-captions.md) | P1 | M | PUB-103 (Done), PUB-104 (Done) | Done |
+| PUB-129 | AI | [Replace the Retiring Default OpenAI Models](archive/PUB-129_retiring-default-models.md) | P1 | S | PUB-095 (Done) | Done |
+| PUB-130 | Publishing | [Cap the Image Size Sent by Email](archive/PUB-130_email-image-size-cap.md) | P2 | XS | — | Done |
+| PUB-132 | AI | [Reject an Unusable Vision Reply Instead of Treating It as an Empty Analysis](archive/PUB-132_vision-unusable-reply.md) | P2 | S | — | Done |
+| PUB-134 | AI | [Point the Nightly Caption Eval at What Production Writes](archive/PUB-134_nightly-eval-production-model.md) | P1 | M | PUB-129, PUB-089 (Done), PUB-080 (Done) | Done |
+| PUB-135 | Observability | [Log the Exception Class, Never Its Text](archive/PUB-135_exception-text-in-logs.md) | P2 | S | — | Done |
+| PUB-113 | Observability | [Secrets Never Reach the Logs](archive/PUB-113_secrets-never-reach-logs.md) | P1 | L | PUB-135 (Done) | Done |
+| PUB-108 | Publishing | [A Credential Failure Must Not Silently Drop a Platform](archive/PUB-108_credential-failure-must-not-drop-platform.md) | P0 | S | — | Done |
+| PUB-112 | Publishing | [Verify the SMTP Server's Certificate](archive/PUB-112_smtp-tls-verification.md) | P1 | S | — | Done |
+| PUB-115 | Web UI | [Web Request Hardening: Authenticate Before Parsing, Bound Every Body](archive/PUB-115_web-request-hardening.md) | P1 | S | — | Done |
+| PUB-111 | Publishing | [Strip Location and Device Metadata From Everything That Leaves the System](archive/PUB-111_strip-image-metadata.md) | P1 | S | — | Done |
+| PUB-114 | Foundation | [Revocation Takes Effect Within a Stated Bound](archive/PUB-114_revocation-takes-effect.md) | P1 | M | — | Done |
+| PUB-116 | AI | [Validate AI Output and AI Settings Before They Are Used](archive/PUB-116_ai-output-and-config-validation.md) | P2 | S | — | Done |
+| PUB-123 | Observability | [JSON Log Lines and One ID per Request](archive/PUB-123_json-log-lines.md) | P2 | M | PUB-113, PUB-135 (Done) | Done |
+| **Image Catalog** ||||||
+| PUB-131 | AI | [Image Catalog With a Batch Backfill](PUB-131_image-catalog-batch-backfill.md) | P1 | L | PUB-132 (Done) | Phase 1 shipped (v72, 2,424 rows); phase 2 (hooks, sync after upload) implemented; phase 3 (batch) parked |
+| PUB-133 | Workflow | [Flow-Aware Image Pick](archive/PUB-133_flow-aware-image-pick.md) | P2 | M | PUB-131 phase 1 (Done) | Done |
 | **New Platforms** ||||||
 | PUB-027 | Publishing | [Bluesky Publisher](PUB-027_bluesky-publisher.md) | P1 | S | PUB-059 | Not Started |
 | PUB-030 | Publishing | [Mastodon / Fediverse Publisher](PUB-030_mastodon-fediverse-publisher.md) | P1 | S | PUB-059 | Not Started |
@@ -138,7 +155,7 @@ fixes active production/correctness risk and pays down the debt that gates the n
 features ship last because PUB-027/030 are blocked on stabilization work landing (PUB-059) while
 PUB-052/081/082 have no blockers left and can run in parallel with stabilization.
 
-Items already `Done` (PUB-055, PUB-065, PUB-066, PUB-061) are excluded — they are shipped and archived.
+Items already `Done` (PUB-055, PUB-065, PUB-066, PUB-061, PUB-079) are excluded — they are shipped and archived.
 
 ### 1. Security (do first)
 
@@ -146,19 +163,18 @@ Simplified from an earlier 12-row list on 2026-09-27: eight small, independent C
 had zero dependency on each other (only on already-`Done` items), so they're grouped below into
 **parallel lanes** by which files they touch, and the eight originals were merged into two tracked
 specs — [PUB-078](PUB-078_ci-security-gate-cleanup-batch.md) and
-[PUB-079](PUB-079_dependabot-correctness-and-scope-batch.md) — superseding
+[PUB-079](archive/PUB-079_dependabot-correctness-and-scope-batch.md) — superseding
 PUB-067/068/069/072/073/075/076 (see each file's `Superseded` note; no scope was added or removed).
 
-**Lanes 1-4 have zero file overlap and can run fully concurrently, starting now** (PUB-083 in lane 2
-must land before PUB-053 in lane 3). Lane 5 (PUB-078) shares `test_ci_security_gates.py` with
-Lane 4 (PUB-079), but is deferred — pick it up after stabilization or when convenient.
+**Lanes 1-3 have zero file overlap and can run fully concurrently, starting now** (PUB-083 in lane 2
+must land before PUB-053 in lane 3). Lane 4 (PUB-079) shipped on 2026-12-22. Lane 5 (PUB-078) is
+deferred — pick it up after stabilization or when convenient.
 
 | Lane | ID | Item | Priority | Effort | Why here |
 |------|----|------|----------|--------|----------|
 | 1 (solo) | [PUB-063](PUB-063_head-object-fail-open.md) | `head_object` fail-open write guards | P1 | S | Active data-loss risk today: a transient 403/503 reads as "object absent" and an upload/move guard overwrites or destroys an existing image. Cheapest, highest-urgency fix in the whole roadmap. |
 | 2 (solo, small) | [PUB-083](PUB-083_tenant-factory-shutdown-race.md) | Close the tenant factory shutdown race | P2 | S | Small, self-contained prerequisite for PUB-053's #197 factory-lock work. Gives #197/#201 an invariant to keep. |
 | 3 (solo, internally parallel) | [PUB-053](PUB-053_shared-dyno-isolation.md) | Shared-dyno isolation (host lookups, thumbnails, rate limits, executors, keys) | P1 | L | The largest security batch: cross-tenant amplification, decode bombs, shared rate-limit buckets, hung Instagram threads starving storage, per-purpose key derivation. Already decomposed into 6 sub-issues (#196-#203) that are themselves parallelizable across engineers/agents. Closes #168-#170 too. Requires PUB-083 first. |
-| 4 (batch, shares a file with lane 5) | [PUB-079](PUB-079_dependabot-correctness-and-scope-batch.md) | Dependabot correctness and scope (manifest check, requirements-guard gaps, live-tree scoping, `uv`/`pydantic` resolution) | P1 | M | Four fixes surfaced by the same PUB-066 live run, all editing `.github/dependabot.yml` and/or `test_ci_security_gates.py` — one spec instead of four. Directly unblocks `pydantic` security patches and kills PR-queue noise that could hide a real advisory. |
 | 5 (deferred) | [PUB-078](PUB-078_ci-security-gate-cleanup-batch.md) | CI security-gate cleanup (SHA-pin `code-quality.yml`, bandit's alembic gap, pip-audit version drift) | P2 | S | Defense-in-depth, not urgent. Three XS/S fixes finishing what PUB-055 started. No incident or active risk; pick up after stabilization or when convenient. |
 
 > **Removed from this table:** PUB-074 (folded into PUB-079), PUB-070 (absorbed by PUB-060), PUB-071 (deferred — no advisory, P3, blocks nothing).
@@ -183,7 +199,7 @@ Lane 4 (PUB-079), but is deferred — pick it up after stabilization or when con
 |-------|----|------|----------|--------|-------------------------------|
 | 1 | [PUB-052](PUB-052_caption-candidate-selection.md) | Caption candidate selection and model trial | P1 | S | No blockers left (PUB-049, PUB-051 both Done) — ready today, and depends on PUB-064 above being true for its own Success Metrics to mean anything. |
 | 2 | [PUB-082](PUB-082_runtime-platform-captions.md) | Consume orchestrator per-instance caption overrides | P1 | M | No blockers left (PUB-046, PUB-051 both Done, orchestrator AI_03/PLT_12 shipped). Owner-confirmed need; the orchestrator already sends the data, publisher drops it on the floor. |
-| 3 | [PUB-081](PUB-081_publish-reuses-analysis-with-overrides.md) | Publish reuses sidecar analysis when every caption supplied | P2 | S | Saves one vision call per web publish. Depends on PUB-051 (Done). No blockers. |
+| 3 | [PUB-081](archive/PUB-081_publish-reuses-analysis-with-overrides.md) | Publish reuses sidecar analysis when every caption supplied | P2 | S | ✅ Done — shipped 2026-12-21 (#407, v78). Saves one vision call per web publish where every caption is supplied. |
 | 4 | [PUB-027](PUB-027_bluesky-publisher.md) | Bluesky publisher | P1 | S | Blocked on PUB-059 (typed captions make this a cheap add instead of an eight-file change). Queue immediately behind PUB-052. |
 | 5 | [PUB-030](PUB-030_mastodon-fediverse-publisher.md) | Mastodon / Fediverse publisher | P1 | S | Same blocker as PUB-027; sibling item, same effort. |
 

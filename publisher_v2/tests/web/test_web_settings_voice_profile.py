@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from admin_identity import ADMIN_EMAIL
 from fastapi.testclient import TestClient
 
 from publisher_v2.config.schema import FeaturesConfig
@@ -17,7 +18,7 @@ def _features() -> FeaturesConfig:
 
 
 def _admin(client: TestClient) -> TestClient:
-    client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver"))
+    client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL))
     # Browser callers send X-Requested-With via the installed fetch wrapper;
     # CSRF middleware requires it for state-changing requests.
     client.headers.update({"X-Requested-With": "XMLHttpRequest"})
@@ -126,6 +127,7 @@ class TestVoiceProfilePost:
         # #137: Auth0 is the only admin login; web_admin_pw no longer exists.
         monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
         monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+        monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
         monkeypatch.setenv("AUTH0_CLIENT_SECRET", "cs")
         monkeypatch.setenv("WEB_SESSION_SECRET", "test-secret")
         monkeypatch.setenv("WEB_SECURE_COOKIES", "false")

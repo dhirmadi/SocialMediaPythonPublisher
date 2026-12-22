@@ -1,10 +1,12 @@
 """Pydantic models for the validated application configuration tree."""
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class DropboxConfig(BaseModel):
     """Dropbox storage credentials and the folder layout used for curation."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     app_key: str = Field(..., description="Dropbox application key")
     app_secret: str = Field(..., description="Dropbox application secret")
@@ -32,6 +34,8 @@ class DropboxConfig(BaseModel):
 class StoragePathConfig(BaseModel):
     """Provider-agnostic storage paths. Works for both Dropbox and managed storage."""
 
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     image_folder: str = Field(..., description="Root path for images")
     archive_folder: str = Field(default="archive", description="Archive path")
     folder_keep: str | None = Field(default="keep", description="Keep subfolder")
@@ -49,6 +53,8 @@ class StoragePathConfig(BaseModel):
 class ManagedStorageConfig(BaseModel):
     """S3-compatible managed storage configuration (Cloudflare R2, AWS S3, MinIO)."""
 
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     access_key_id: str = Field(..., description="S3 access key ID")
     secret_access_key: str = Field(..., description="S3 secret access key")
     endpoint_url: str = Field(..., description="S3-compatible endpoint URL")
@@ -58,6 +64,8 @@ class ManagedStorageConfig(BaseModel):
 
 class ModelLifecycle(BaseModel):
     """Advisory lifecycle metadata for an OpenAI model (PUB-040)."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     warning: str
     shutdown_date: str
@@ -74,6 +82,11 @@ class ModelLifecycle(BaseModel):
         return v
 
 
+# Built-in default models (PUB-129): the only place they are written; the env loader reads them.
+DEFAULT_VISION_MODEL = "gpt-6-luna"
+DEFAULT_CAPTION_MODEL = "gpt-6-luna"
+
+
 class OpenAIConfig(BaseModel):
     """OpenAI credentials, per-task models, prompts and the vision cost knobs.
 
@@ -82,17 +95,19 @@ class OpenAIConfig(BaseModel):
     back to the plain prompts/model when unset.
     """
 
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     # In orchestrator mode, api_key may be resolved lazily; loader still requires it.
     api_key: str | None = Field(default=None, description="OpenAI API key")
 
     # Separate models for optimal quality/cost balance
     vision_model: str = Field(
-        default="gpt-4o",
-        description="OpenAI model for image vision analysis (gpt-4o recommended for best quality)",
+        default=DEFAULT_VISION_MODEL,
+        description="OpenAI model for image vision analysis",
     )
     caption_model: str = Field(
-        default="gpt-4o-mini",
-        description="OpenAI model for caption generation (gpt-4o-mini is cost-effective)",
+        default=DEFAULT_CAPTION_MODEL,
+        description="OpenAI model for caption generation",
     )
     # Stable-Diffusion style caption sidecar feature flags and options
     sd_caption_enabled: bool = Field(
@@ -157,7 +172,7 @@ class OpenAIConfig(BaseModel):
     )
     vision_fallback_enabled: bool = Field(
         default=True,
-        description="Escalate to higher quality vision call when the cheap path fails.",
+        description="Run one more vision pass when the model's reply is unusable. Request errors never trigger it.",
     )
     vision_fallback_max_dimension: int = Field(
         default=2048,
@@ -211,12 +226,16 @@ class OpenAIConfig(BaseModel):
 class PlatformsConfig(BaseModel):
     """Which publishers are enabled; all default to off."""
 
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     telegram_enabled: bool = False
     email_enabled: bool = False
 
 
 class TelegramConfig(BaseModel):
     """Telegram bot credentials and the target channel/chat."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     # In orchestrator mode, bot_token may be resolved lazily; env-loader still requires it.
     bot_token: str | None = Field(default=None, description="Telegram bot token")
@@ -225,6 +244,8 @@ class TelegramConfig(BaseModel):
 
 class EmailConfig(BaseModel):
     """SMTP settings for the email publisher, including the FetLife subject rules."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     sender: str = Field(..., description="Sender email address")
     recipient: str = Field(..., description="Recipient email address")
@@ -282,6 +303,8 @@ class EmailConfig(BaseModel):
 class ContentConfig(BaseModel):
     """Tenant content settings: hashtags, archiving, debug and the voice profile."""
 
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     hashtag_string: str = Field(default="", description="Hashtags to append")
     archive: bool = Field(default=True, description="Archive after posting")
     debug: bool = Field(default=False, description="Debug mode")
@@ -311,6 +334,8 @@ class CaptionFileConfig(BaseModel):
     Phase 1 identity/version metadata is always included when sd_caption exists.
     """
 
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     extended_metadata_enabled: bool = Field(
         default=False,
         description="Enable Phase 2 extended contextual metadata (pose, lighting, materials, art_style, tags, moderation)",
@@ -327,6 +352,8 @@ class FeaturesConfig(BaseModel):
     Fields left unset stay out of ``model_fields_set``, which is how
     ``ApplicationConfig`` tells a derived default from an operator-set value.
     """
+
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     analyze_caption_enabled: bool = Field(
         default=True,
@@ -374,6 +401,8 @@ class WebConfig(BaseModel):
     allows typed access and future INI-based overrides.
     """
 
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     enabled: bool = Field(
         default=False,
         description="Enable the web interface",
@@ -414,6 +443,8 @@ class Auth0Config(BaseModel):
     Loaded primarily from AUTH0_* environment variables.
     """
 
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     domain: str = Field(..., description="Auth0 domain (e.g. tenant.auth0.com)")
     client_id: str = Field(..., description="Auth0 Client ID")
     client_secret: str = Field(..., description="Auth0 Client Secret")
@@ -443,6 +474,8 @@ class ApplicationConfig(BaseModel):
 
     Exactly one storage provider (``dropbox`` or ``managed``) must be set.
     """
+
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     dropbox: DropboxConfig | None = None
     managed: ManagedStorageConfig | None = None

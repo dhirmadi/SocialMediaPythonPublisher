@@ -25,6 +25,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from caption_pipeline_fakes import (
+    FAKE_IMAGE_BYTES,
     FakeOpenAI,
     ScriptedPublisher,
     SidecarStorage,
@@ -127,7 +128,7 @@ def _web_service(
         sidecars[filename] = text
 
     service.storage.list_images = AsyncMock(return_value=[FILENAME])  # type: ignore[method-assign]
-    service.storage.download_image = AsyncMock(return_value=b"image-bytes")  # type: ignore[method-assign]
+    service.storage.download_image = AsyncMock(return_value=FAKE_IMAGE_BYTES)  # type: ignore[method-assign]
     service.storage.get_temporary_link = AsyncMock(return_value="http://temp")  # type: ignore[method-assign]
     service.storage.download_sidecar_if_exists = AsyncMock(side_effect=_download_sidecar)  # type: ignore[method-assign]
     service.storage.write_sidecar_text = AsyncMock(side_effect=_write_sidecar)  # type: ignore[method-assign]

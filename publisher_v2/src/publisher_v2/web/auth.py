@@ -28,6 +28,9 @@ import secrets
 from fastapi import HTTPException, Request, Response, status
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
+from publisher_v2.config.web_env import load_web_and_auth0_from_env
+from publisher_v2.core.exceptions import ConfigurationError
+
 logger = logging.getLogger("publisher_v2.web.auth")
 
 
@@ -362,11 +365,33 @@ def clear_admin_cookie(response: Response) -> None:
     response.delete_cookie(key=ADMIN_COOKIE_NAME, path="/")
 
 
+def _current_admin_emails(request: Request) -> set[str]:
+    """Lower-cased Auth0 admin allowlist in force for this request, resolved as the callback does.
+
+    Orchestrator mode: the tenant's runtime config (``request.state.config.auth0``). Standalone
+    mode: the Auth0 config built from the environment. Empty when no Auth0 config resolves.
+    """
+    cfg = getattr(request.state, "config", None)
+    if cfg is not None:
+        auth0 = getattr(cfg, "auth0", None)
+    else:
+        try:
+            _web, auth0 = load_web_and_auth0_from_env()
+        except ConfigurationError:
+            return set()
+    if auth0 is None:
+        return set()
+    return {e.lower() for e in auth0.admin_emails_list}
+
+
 def is_admin_request(request: Request) -> bool:
     """Return True when the request carries a valid admin cookie for this tenant.
 
-    Verifies the signed cookie AND its tenant/host binding (SEC-1). Returns
-    False on missing, tampered, expired, legacy, or cross-tenant cookies.
+    Verifies the signed cookie AND its tenant/host binding (SEC-1), and that the
+    cookie's ``email`` is on the Auth0 admin allowlist currently in force for the
+    request (compared ignoring letter case). Returns False on missing, tampered,
+    expired, legacy, or cross-tenant cookies, on cookies without an email, and
+    on emails no longer on the allowlist.
     """
     payload = _load_admin_cookie(request.cookies.get(ADMIN_COOKIE_NAME))
     if payload is None:
@@ -374,7 +399,12 @@ def is_admin_request(request: Request) -> bool:
     tenant, host = request_binding(request)
     if payload.get("tenant") != tenant:
         return False
-    return payload.get("host") == host
+    if payload.get("host") != host:
+        return False
+    email = payload.get("email")
+    if not isinstance(email, str) or not email.strip():
+        return False
+    return email.strip().lower() in _current_admin_emails(request)
 
 
 def _tenant_admin_available(request: Request) -> bool | None:
@@ -388,6 +418,19 @@ def _tenant_admin_available(request: Request) -> bool | None:
     if cfg is None:
         return None
     return getattr(cfg, "auth0", None) is not None
+
+
+def _strict_header_auth_satisfied(request: Request) -> bool:
+    """False only in strict mode (``WEB_REQUIRE_HEADER_AUTH_WITH_COOKIE``) without valid header auth."""
+    if not (is_auth_enabled() and _require_header_auth_with_cookie()):
+        return True
+    auth_header = (request.headers.get("authorization") or "").strip()
+    return bool(auth_header and (_verify_bearer(auth_header) or _verify_basic(auth_header)))
+
+
+def is_admin_session(request: Request) -> bool:
+    """``require_admin``'s session rule without raising: a valid admin cookie, plus header auth in strict mode."""
+    return is_admin_request(request) and _strict_header_auth_satisfied(request)
 
 
 def require_admin(request: Request) -> None:
@@ -420,10 +463,8 @@ def require_admin(request: Request) -> None:
     # configured — ``require_auth``'s copy of this check is implicitly guarded
     # by "no Authorization header was presented at all", and dropping that guard
     # would 401 every valid header + valid cookie request.
-    if is_auth_enabled() and _require_header_auth_with_cookie():
-        auth_header = (request.headers.get("authorization") or "").strip()
-        if not (auth_header and (_verify_bearer(auth_header) or _verify_basic(auth_header))):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Header authentication required in addition to the admin cookie",
-            )
+    if not _strict_header_auth_satisfied(request):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Header authentication required in addition to the admin cookie",
+        )

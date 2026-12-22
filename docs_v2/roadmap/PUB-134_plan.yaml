@@ -1,0 +1,86 @@
+version: 1
+roadmap_id: PUB-134
+phase: A
+summary: >-
+  Phase A of PUB-134. The nightly caption eval captions only history platforms that have their own
+  entry in the static caption registry (telegram fallback), records the models the service was built
+  with in snapshot.json and report.md, and its failure line names the direct cause's class, HTTP
+  status and OpenAI error code under strict allow-list rules without ever printing an upstream
+  message. The nightly workflow uploads its report on every run that was not cancelled. No model is
+  named anywhere; build_service and its call stay as they are. Phase B (live baseline runs, fixture
+  data) is out of scope.
+repo_constraints:
+  allowed_paths:
+    - scripts/caption_eval.py
+    - .github/workflows/caption-eval-nightly.yml
+    - publisher_v2/tests/test_caption_eval_nightly_models.py   # new
+    - publisher_v2/tests/test_caption_eval_script.py           # the two handoff adaptations only
+    - docs_v2/07_AI/AI_PROMPTS_AND_MODELS.md                   # section 6
+    - docs_v2/roadmap/PUB-134_plan.yaml
+    - docs_v2/roadmap/PUB-134_summary.md
+    - docs_v2/roadmap/PUB-134_nightly-eval-production-model.md # status line only
+    - docs_v2/roadmap/README.md                                # PUB-134 status cell only
+  excluded_paths:
+    - publisher_v2/src/**
+    - publisher_v2/tests/fixtures/captions/**
+    - docs_v2/roadmap/PUB-134_handoff.md
+    - code_v1/**
+    - docs_v1/**
+  forbidden:
+    - naming any model in scripts/caption_eval.py or the workflow
+    - changing build_service or how run_nightly calls it
+    - live OpenAI calls, reading any API key, dispatching the workflow
+    - make check (pre-commit fixers rewrite unrelated files)
+acceptance_criteria: [AC4, AC5, AC6, AC7, AC8, AC9, AC10, AC11, AC12, AC13, AC14, AC15, AC16, AC17, AC18, AC23, AC25, AC26]
+pin_tests:
+  - test_score_snapshot_ignores_the_provenance_keys            # AC8
+  - test_nightly_workflow_passes_only_the_api_key_and_no_model # AC18
+tasks:
+  - id: T1
+    role: test-engineer
+    what: >-
+      Create publisher_v2/tests/test_caption_eval_nightly_models.py with the handoff's exact test names
+      (AC4-AC18); adapt the two listed tests in test_caption_eval_script.py to loop over the captioned
+      platforms; confirm red tests fail on assertions and pin tests pass.
+  - id: T2
+    role: developer
+    what: >-
+      scripts/caption_eval.py - one platform helper used by _generate_snapshot and render_prompts
+      (registry keys minus generic, intersected with history, sorted, telegram fallback).
+  - id: T3
+    role: developer
+    what: >-
+      scripts/caption_eval.py - provenance: caption_model / vision_model beside entries in snapshot.json
+      (null when absent), "Models: caption=X, vision/judge=Y" line in report.md (unknown when absent).
+  - id: T4
+    role: developer
+    what: >-
+      scripts/caption_eval.py - failure-detail helper used by _generation_failed (cause/status/code with
+      exact type checks, re.fullmatch, never raises, literal fallback, never stringifies an exception).
+  - id: T5
+    role: developer
+    what: >-
+      caption-eval-nightly.yml upload step - if: ${{ !cancelled() }} and renamed; docs (module
+      docstring --nightly paragraph, ZERO_BAR_EPSILON comment, AI_PROMPTS_AND_MODELS.md section 6).
+  - id: T6
+    role: code-reviewer + security-auditor
+    what: Full quality gates, spec/test-name traceability, no model names, redaction path audit.
+quality_gates:
+  format: uv run ruff format --check .
+  lint: uv run ruff check .
+  types: uv run mypy publisher_v2/src --ignore-missing-imports
+  tests: uv run pytest -v --tb=short   # random order (pytest-randomly), record the seed
+  coverage: ">=85% overall (scripts/ is outside the measured source tree)"
+phase_b:
+  done: 2026-12-18
+  how: by hand, from the procedure in the spec's Implementation Notes (not through /implement)
+  acceptance_criteria: [AC19, AC20, AC21, AC22, AC24, AC25, AC26]
+  baseline:
+    commit: 8d1ba34
+    runs: 20
+    models: {caption: gpt-6-luna, vision_and_judge: gpt-6-luna}
+    platforms: [email, telegram]
+  tests_added:
+    - test_every_baseline_run_records_the_baseline_models_and_live_platforms   # AC19
+    - test_history_fixtures_cover_only_live_platforms                          # AC20
+    - test_committed_bars_equal_the_derived_bars_except_the_fixed_closing_bar  # AC21, pin

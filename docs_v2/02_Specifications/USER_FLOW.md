@@ -45,7 +45,8 @@ Last Updated: September 19, 2026
 3. On successful authentication, Publisher checks the verified email against the `ADMIN_LOGIN_EMAILS` allowlist (ignoring whitespace).
 4. Match → redirected to `/` with the server-enforced `pv2_admin` session cookie (TTL clamped by `WEB_ADMIN_COOKIE_TTL_SECONDS`, default 3600s). No match → redirected to `/` with a "Permission Denied" message; no cookie is set.
 5. Session expiry requires re-authentication through the same flow.
-6. All auth events (`auth_login_start`, `auth_login_success`, `auth_login_denied`, `auth_logout`) are structured-logged for audit.
+6. Each request checks the cookie's email against the Auth0 admin allowlist currently in force, so an email removed from the allowlist loses admin access on its next request.
+7. All auth events (`auth_login_start`, `auth_login_success`, `auth_login_denied`, `auth_logout`) are structured-logged for audit.
 
 ### 2.2 Legacy Bearer/Basic Auth (CLI/script automation, unaffected by Auth0)
 - `WEB_AUTH_TOKEN` (Bearer) or `WEB_AUTH_USER`/`WEB_AUTH_PASS` (Basic) gate mutating API calls independent of the browser session — used by scripts/automation, not the interactive admin UI.
@@ -101,3 +102,4 @@ CLI flags:
 - `--select filename.jpg` (manual target instead of random/dedup selection)
 - `--dry-publish` (run the full pipeline but skip actual platform publish and archive)
 - `--preview` (side-effect-free preview; see §1.4)
+- `--tenant name` (tenant whose caption history and publish records the run reads and writes (default `default`; a blank value counts as not given). When the database holds rows for other tenants, the CLI requires it and otherwise exits with code 2 before doing any work; it also exits with code 2 when it cannot query the database for that check.)

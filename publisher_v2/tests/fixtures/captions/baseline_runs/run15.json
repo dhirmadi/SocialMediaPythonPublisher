@@ -1,0 +1,226 @@
+{
+  "caption_model": "gpt-6-luna",
+  "vision_model": "gpt-6-luna",
+  "entries": [
+    {
+      "analysis": "a01",
+      "captions": {
+        "email": "I feel the frayed hemp catch lightly against my palm while she kneels on the bare floor, rope crossing her shoulders. I leave that end untrimmed. Hard window light picks out each loose fiber.",
+        "telegram": "She kneels on bare boards, her eyes lowered while hard window light cuts across her shoulders. The rope end stays ragged by choice. My camera records the fibers, not the quiet breath she lets out when I lower it."
+      },
+      "angles": {
+        "email": "sensation",
+        "telegram": "moment"
+      }
+    },
+    {
+      "analysis": "a02",
+      "captions": {
+        "email": "His wrist rests near the edge of the frame, the cuff buckled snug beneath the warm lamp. I saw one hole worn wider than the rest. The camera missed how my thumb paused there.",
+        "telegram": "The brass catches the lamp while his wrist turns slightly inside the leather cuff. I feel the buckle’s cool edge against my thumb, then the warmth of his skin. One hole has stretched wider with use."
+      },
+      "angles": {
+        "email": "moment",
+        "telegram": "sensation"
+      }
+    },
+    {
+      "analysis": "a03",
+      "captions": {
+        "email": "Her silk robe slips from one shoulder as she watches me across the hotel room. I notice the coffee ring on the bedside table, left pale against the wood while dusk gathers behind the sheer curtains.",
+        "telegram": "She settles into the blue-hour light, robe loose at her shoulder, while I wait a moment to make the frame. I leave the coffee ring on the bedside table in view. It belongs to the quiet of this hotel evening."
+      },
+      "angles": {
+        "email": "detail",
+        "telegram": "craft"
+      }
+    },
+    {
+      "analysis": "a04",
+      "captions": {
+        "email": "He keeps his toes curled on the cold tile, eyes lowered. I left the frame empty so the hairline crack beneath his left heel could stay in view. The overcast light gives me nowhere to hide it.",
+        "telegram": "His toes curl against the cold tile while I wait beside the frame. Under his left heel, a hairline crack runs through the empty space. I nearly missed it in the flat light."
+      },
+      "angles": {
+        "email": "craft",
+        "telegram": "detail"
+      }
+    },
+    {
+      "analysis": "a05",
+      "captions": {
+        "email": "The candle warms one cheek while the far side of the room stays cool. I watch wax pool off-centre, its edge already hardening. Behind your turned back, the flame holds in the mirror.",
+        "telegram": "You can hear the candle give a small, steady crackle. I keep the room quiet enough for it. Wax settles off-centre and begins to harden while your turned back catches the candlelight in the mirror. I stay beside you, watching the reflection shift with each flicker."
+      },
+      "angles": {
+        "email": "atmosphere",
+        "telegram": "direct_address"
+      }
+    },
+    {
+      "analysis": "a06",
+      "captions": {
+        "email": "You asked what I notice while I tie. The plaster on my left index finger catches against the line; my forearms tense under the softbox, and I keep my attention on the single column knot.",
+        "telegram": "The room holds a low hush, with the softbox warming the skin on my arms. My hands work a single column knot; the plaster on my left index finger brushes the line as the tension settles."
+      },
+      "angles": {
+        "email": "direct_address",
+        "telegram": "atmosphere"
+      }
+    },
+    {
+      "analysis": "a07",
+      "captions": {
+        "email": "A bead of rain slips sideways across the window while the rest trails down. I watch it cross the blurred figure in her dark slip, then disappear into the grey afternoon light.",
+        "telegram": "The window keeps the rain in focus and the figure behind it out of reach. She stands in a dark slip, blurred by the glass. One droplet runs sideways, against the downward lines. In the room, I wait for the light to shift. It stays grey."
+      },
+      "angles": {
+        "email": "sensation",
+        "telegram": "moment"
+      }
+    },
+    {
+      "analysis": "a08",
+      "captions": {
+        "email": "My camera caught the glove peeling from his forearm, matte black against pale skin. It missed the talc smear on his inner wrist, a small white mark I noticed while the lights stayed fixed.",
+        "telegram": "The glove pulls at the forearm with a dry, close drag. I watch the matte black latex turn back over pale skin under the two lights. A talc smear stays on the inner wrist."
+      },
+      "angles": {
+        "email": "moment",
+        "telegram": "sensation"
+      }
+    },
+    {
+      "analysis": "a09",
+      "captions": {
+        "email": "Morning light catches the buckle, still fastened at the last hole. I leave the collar on the unmade bed after he has gone. That small, exact fastening stays with me longer than the rest.",
+        "telegram": "I kept the collar exactly where it fell on the unmade bed. Morning light found the buckle still fastened at the last hole. I wanted the picture to hold the quiet after he left, with no body there to explain it."
+      },
+      "angles": {
+        "email": "detail",
+        "telegram": "craft"
+      }
+    },
+    {
+      "analysis": "a10",
+      "captions": {
+        "email": "I leave the worn bald patch on the velvet arm in frame. It steadies the theatrical arch of his back, arms lifted overhead, while the gelled light holds its sharp color across the chaise.",
+        "telegram": "His eyes turn past the camera, arms held above his head. I notice the velvet worn smooth on the chaise arm, a small plain mark beneath the gelled light. In the room, he keeps the arch of his back."
+      },
+      "angles": {
+        "email": "craft",
+        "telegram": "detail"
+      }
+    },
+    {
+      "analysis": "a11",
+      "captions": {
+        "email": "I hear the stairwell echo around each pull, cool air on my knuckles. Your knee braces the step while I tighten the bootlaces. One lace hook bends slightly outward under my thumb.",
+        "telegram": "You brace your knee against the stair and pull the laces tight. The stairwell light bounces off the boot; the air stays cool. I catch the bent hook at the edge of my hand, then give the laces one firm pull."
+      },
+      "angles": {
+        "email": "atmosphere",
+        "telegram": "direct_address"
+      }
+    },
+    {
+      "analysis": "a12",
+      "captions": {
+        "email": "You can see the dust caught in the third stripe down, across his torso. I watch the hard midday light hold there while the room warms, and keep the frame close.",
+        "telegram": "His breathing stays slow beneath the hard bands of midday sun. The room is warm, but the air near the window holds a cooler edge. Dust shows in the third stripe down across his torso. I hear the blinds tap softly when the air shifts."
+      },
+      "angles": {
+        "email": "direct_address",
+        "telegram": "atmosphere"
+      }
+    },
+    {
+      "analysis": "a13",
+      "captions": {
+        "email": "His gaze settles near my camera while his hand rests on his nape. I notice the faint tan line just below his hairline, pale against the skin, under the soft north light.",
+        "telegram": "His eyes stay just beyond my lens. His relaxed fingers rest at the nape of his neck, where a faint tan line sits below the hairline. I see the softness in his mouth; the camera gets the stillness, not the quiet breath he lets out when I lower it."
+      },
+      "angles": {
+        "email": "sensation",
+        "telegram": "moment"
+      }
+    },
+    {
+      "analysis": "a14",
+      "captions": {
+        "email": "You hold still while I knot the loose thread at your thigh instead of cutting it. The ringflash catches the snag in the fishnet; the small repair stays outside the frame.",
+        "telegram": "Your thigh shifts against the fishnet, and I see the snag catch one loose thread. The ringflash puts a hard circle of light on the worn mesh. I knot it gently, feeling the fabric give beneath my fingers."
+      },
+      "angles": {
+        "email": "moment",
+        "telegram": "sensation"
+      }
+    },
+    {
+      "analysis": "a15",
+      "captions": {
+        "email": "He stands in the doorway, eyes on mine, while the corridor light catches his shoulder. I notice a folded receipt wedged under the door stop. It keeps the door open, though neither of us reaches for the other.",
+        "telegram": "I kept the doorway in the frame and left space between them. Two silhouettes, no touch. The folded receipt under the door stop holds the door against its own weight. Corridor light comes through behind them; I wait for the stillness to settle."
+      },
+      "angles": {
+        "email": "detail",
+        "telegram": "craft"
+      }
+    },
+    {
+      "analysis": "a16",
+      "captions": {
+        "email": "I wound the coil anticlockwise, though my hands usually turn it the other way. His harness is still half-finished; the spare rope rests on the floor while north-window light catches the loose end.",
+        "telegram": "His eyes follow the unfinished line across his chest. I notice one turn in the floor coil runs anticlockwise, a small change in the way I usually wind rope. North light reaches the loose end."
+      },
+      "angles": {
+        "email": "craft",
+        "telegram": "detail"
+      }
+    },
+    {
+      "analysis": "a17",
+      "captions": {
+        "email": "I hear the heater click while the room cools around us. One sequin clings to his cheekbone; his lipstick runs past the lip line. His eyes stay beyond me, just outside the bounced light.",
+        "telegram": "You can see the sequin caught on his cheekbone, the lipstick blurred past his mouth. His eyes turn away from my lens. The bounce flash catches the disarray; in the room, a chair scrapes across the floor."
+      },
+      "angles": {
+        "email": "atmosphere",
+        "telegram": "direct_address"
+      }
+    },
+    {
+      "analysis": "a18",
+      "captions": {
+        "email": "You keep your watch on, face turned toward your wrist, while your hands rest crossed behind your back. I notice the small choice. In the low light, its dial stays private, even here.",
+        "telegram": "A chair creaks under the shift of his weight. The room holds a little coolness; I hear his breath settle while his crossed wrists stay quiet behind him. His watch catches one dim edge of light, face turned inward. I leave the silence unfilled."
+      },
+      "angles": {
+        "email": "direct_address",
+        "telegram": "atmosphere"
+      }
+    },
+    {
+      "analysis": "a19",
+      "captions": {
+        "email": "His left hand clears a warm patch through the steam on the bathroom mirror. I watch the print sharpen under the fluorescent light, then feel the room cool against my wrist while the water runs.",
+        "telegram": "At the edge of the mirror, the fluorescent tube keeps buzzing. The camera catches the left-handed print cut through the steam, but misses the water running and the small pause while he studies the clear patch. The bathroom holds its privacy."
+      },
+      "angles": {
+        "email": "sensation",
+        "telegram": "moment"
+      }
+    },
+    {
+      "analysis": "a20",
+      "captions": {
+        "email": "I kept the frame on the hallway, but the camera missed the price sticker on one sole. One shoe stands upright; its partner lies on its side where the daylight meets the tungsten glow.",
+        "telegram": "The hallway floor feels cool through my socks. One shoe rests on its side, the other still upright, with the price sticker clinging to the sole. The light shifts from window-blue to amber near the wall."
+      },
+      "angles": {
+        "email": "moment",
+        "telegram": "sensation"
+      }
+    }
+  ]
+}

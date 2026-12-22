@@ -30,6 +30,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from admin_identity import ADMIN_ALLOWLIST_ENV, ADMIN_EMAIL
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
@@ -256,6 +257,8 @@ BASIC_ENV = {"WEB_AUTH_USER": BASIC_USER, "WEB_AUTH_PASS": BASIC_PASS}
 BASIC = {"Authorization": "Basic " + base64.b64encode(f"{BASIC_USER}:{BASIC_PASS}".encode()).decode()}
 WRONG_BEARER = {"Authorization": "Bearer not-the-matrix-token"}
 AUTH0 = {"AUTH0_DOMAIN": "test.auth0.com", "AUTH0_CLIENT_ID": "cid", "AUTH0_CLIENT_SECRET": "csecret"}
+# The admin cookie's email is on the allowlist wherever Auth0 is configured.
+AUTH0 |= ADMIN_ALLOWLIST_ENV
 TENANT_HOST = "tenant-a.shibari.photo"
 
 STRICT = "Header authentication required in addition to the admin cookie"
@@ -541,7 +544,7 @@ def matrix_client(
         app.dependency_overrides[get_request_service] = lambda: _StubService(storage)
         client = TestClient(app, base_url=f"http://{host}")
         if scenario.cookie:
-            client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host=host))
+            client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host=host, email=ADMIN_EMAIL))
         # Browser-shaped: the UI's fetch wrapper always sends this, and CSRF needs it on cookie requests.
         client.headers.update({"X-Requested-With": "XMLHttpRequest"})
         return client

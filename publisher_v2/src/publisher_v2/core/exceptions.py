@@ -8,6 +8,13 @@ publishing) and the leaf types carry the retry semantics: a
 ``OrchestratorUnavailableError`` may be.
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from publisher_v2.core.models import AIUsage
+
 
 class SocialMediaPublisherError(Exception):
     """Base exception for the application."""
@@ -42,7 +49,40 @@ class StorageAuthError(StorageError):
 
 
 class AIServiceError(SocialMediaPublisherError):
-    """AI analysis or caption generation failed."""
+    """AI analysis or caption generation failed.
+
+    ``usage`` carries the tokens the failed calls still cost (PUB-132), so a caller
+    can meter them; ``None`` when nothing was billed or nothing was recorded.
+    """
+
+    usage: AIUsage | None = None
+
+
+class VisionReplyError(AIServiceError):
+    """The vision model answered, but the reply holds no usable analysis (PUB-132, #388).
+
+    ``category`` is one of ``refusal``, ``content_filter``, ``length``, ``empty_reply``,
+    ``empty_description`` or ``json_decode_error``. The message names only the category:
+    model output never goes into it.
+    """
+
+    def __init__(self, message: str, *, category: str, usage: AIUsage | None = None) -> None:
+        """Store the reply ``category`` and the ``usage`` of the call(s) that produced it."""
+        super().__init__(message)
+        self.category = category
+        self.usage = usage
+
+
+class CaptionReplyError(AIServiceError):
+    """The model answered, but no platform got a usable caption.
+
+    The message never quotes model output; ``usage`` holds the tokens the reply cost.
+    """
+
+    def __init__(self, message: str, *, usage: AIUsage | None = None) -> None:
+        """Store the ``usage`` of the call(s) that produced the reply."""
+        super().__init__(message)
+        self.usage = usage
 
 
 class PublishingError(SocialMediaPublisherError):

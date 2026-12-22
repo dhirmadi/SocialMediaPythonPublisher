@@ -90,7 +90,11 @@ class RuntimeSettings(BaseModel):
     tenant_service_cache_max_size: int = 1000
     tenant_service_ttl_seconds: int = 600
     library_max_upload_mb: int = 20
+    catalog_sync_on_upload: bool = True
+    catalog_sync_debounce_seconds: int = 60
     library_scan_budget: int = 5000
+    # PUB-133: kill switch for the flow-aware image pick (FLOW_PICK_DISABLED).
+    flow_pick_disabled: bool = False
     # A tuple of pairs, not a dict: the snapshot is shared process-wide, and a
     # dict field stays writable through its items even under ``frozen=True``.
     # A MappingProxyType would also be immutable but is neither picklable,
@@ -216,6 +220,7 @@ def load_runtime_settings() -> RuntimeSettings:
     db_command_timeout = _float_env("DB_COMMAND_TIMEOUT_SECONDS", defaults.db_command_timeout_seconds)
     publish_claim_timeout = _float_env("PUBLISH_CLAIM_TIMEOUT_SECONDS", defaults.publish_claim_timeout_seconds)
 
+    debounce = _int_env("CATALOG_SYNC_DEBOUNCE_SECONDS", None)
     return RuntimeSettings(
         ai_rate_per_minute=rate,
         publish_timeout_seconds=publish_timeout,
@@ -230,7 +235,10 @@ def load_runtime_settings() -> RuntimeSettings:
         or defaults.tenant_service_cache_max_size,
         tenant_service_ttl_seconds=_int_env("TENANT_SERVICE_TTL_SECONDS", None) or defaults.tenant_service_ttl_seconds,
         library_max_upload_mb=_int_env("LIBRARY_MAX_UPLOAD_MB", None) or defaults.library_max_upload_mb,
+        catalog_sync_on_upload=_bool_env("CATALOG_SYNC_ON_UPLOAD", "true", ("1", "true", "yes", "on"), strip=True),
+        catalog_sync_debounce_seconds=max(0, defaults.catalog_sync_debounce_seconds if debounce is None else debounce),
         library_scan_budget=_int_env("LIBRARY_SCAN_BUDGET", None) or defaults.library_scan_budget,
+        flow_pick_disabled=_bool_env("FLOW_PICK_DISABLED", "", ("1", "true", "yes", "on"), strip=True),
         publish_timeout_overrides=tuple(overrides.items()),
         thumbnail_cache_ttl_seconds=defaults.thumbnail_cache_ttl_seconds if thumb_ttl is None else thumb_ttl,
         thumbnail_cache_max_bytes=defaults.thumbnail_cache_max_bytes if thumb_max is None else thumb_max,

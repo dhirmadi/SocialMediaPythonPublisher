@@ -29,6 +29,8 @@ External Services (Dropbox, OpenAI, Telegram, SMTP)
 - **ImageStorage (Protocol) + DropboxStorage / ManagedStorage**: List, download, temporary link, archive (S3-compatible via PUB-024)
 - **AIService**: Composes VisionAnalyzer + CaptionGenerator and applies style templates
 - **Publishers**: TelegramPublisher, EmailPublisher
+- **Image catalog** (PUB-131): `pv2_image_catalog`, one vision analysis, closed labels and image features per image, filled by `tools/catalog.py`; read through `ImageCatalogStore`. Phase 2 keeps it current from the web app and the workflow: `services/catalog_hooks.py` (`CatalogHooks`, best effort: a failed catalog write logs a warning and the action succeeds) upserts after a fresh Analyze or a publish that ran vision, moves the row on Keep, publish-archive and library move, and deletes it on Remove and delete; `services/catalog_sync.py` (`CatalogSyncScheduler`) starts a debounced background `run_catalog` sync in the web process after successful uploads (`web/catalog_sync.py`; per-tenant advisory lock, one queued follow-up). Folder names resolve through `config/library_folders.py`, shared with the library router and the CLI. See [Image Catalog Reference](../02_Specifications/IMAGE_CATALOG_REFERENCE.md).
+- **Flow-aware pick** (PUB-133): the daily image follows a flow (a few days in one location, intensity changing gradually) with no stored queue. `services/flow_pick.py` is a pure ranker: `rank(candidates, rows, image_folder, rng)` returns every candidate once, ordered by five tiers (target location, other real location, `other`/null, near-duplicate by dHash distance <= 6, uncatalogued) and a soft score (intensity jump, framing, same shoot). The flow is derived from history: `pv2_image_catalog.last_published_at` (migration 008), keyed by SHA-256 so it survives archive copies. `ImageCatalogStore.mark_published` records it after a publish where any platform succeeded (not preview, debug or dry-publish), before the archive step; a failure logs `flow_pick_history_write_failed` and never fails the publish. `flow_snapshot` is a column-projected read (no analysis JSON). `backfill-history` and the end of every catalog sync fill history from `pv2_publish_record` (idempotent, never moves a timestamp back). The workflow ranks on the managed-storage metadata path of `_select_image`; `select_filename` bypasses it. The web `get_random_image` ranks when `publish_enabled` is true (snapshot cached with the listing TTL, cleared by `invalidate_image_listing`); otherwise it stays random. Any missing prerequisite or read error falls back to random order with a reason (`disabled`, `no_database`, `storage_not_managed`, `catalog_read_error`, `catalog_empty`, `no_catalogued_candidates`). Kill switch: `FLOW_PICK_DISABLED`.
 
 ### Configuration (Three-Layer Model)
 - **Config Loader** (Pydantic): Loads and validates all three config layers
@@ -124,7 +126,7 @@ returned `200` for a cookie alone. A request with no or an invalid admin cookie 
 cookie is unchanged. `/docs`, `/redoc` and `/openapi.json` are not served at all (`404`).
 
 - `GET /` → HTML UI (with i18n text injection from static config)
-- `GET /api/images/random` → ImageResponse (random image with metadata, includes `thumbnail_url`)
+- `GET /api/images/random` → ImageResponse (random image with metadata, includes `thumbnail_url`; `temp_url`, the link to the stored original, is set for admin sessions and `null` otherwise)
 - `GET /api/images/{filename}/thumbnail` → JPEG thumbnail bytes (fast preview, Feature 018)
 - `POST /api/images/{filename}/analyze` → AnalysisResponse (run AI analysis). #147: `platform_captions` carries one caption per enabled platform and is the field to read. The legacy scalar `caption` is now **the email caption when email is enabled** (it was the first platform's), so a machine client that reads `caption` for Telegram gets a text trimmed to email's 240-character limit — read `platform_captions["telegram"]` instead. After a publish, both fields serve what that run submitted (`caption_submitted` in the sidecar) in preference to the AI's `caption_generated`.
 - `POST /api/images/{filename}/publish` → PublishResponse (publish to platforms); `409` when a publish for the same image is already running in this process, or (no `DATABASE_URL`) when the image is already in the posted set (#139); `400` when `captions` does not cover exactly the enabled platforms (#147 — enforced in `WebImageService.publish_image`, not only in the route, so every caller gets the same refusal)
@@ -181,7 +183,7 @@ Migration CLI (PUB-031, standalone tool):
 2) Storage returns tmp link or bytes.
 3) Vision analysis extracts description, tags, mood, safety.
 4) Caption generator produces platform‑aware copy from templates.
-5) Publishers run in parallel; collect results.
+5) Publishers run in parallel on per-platform copies re-encoded without embedded metadata (oriented, ICC profile kept, capped at `resize_width_px`); a platform whose copy fails to render is skipped and recorded failed. Collect results.
 6) If any success and not debug → archive; cleanup temp; update posted state with SHA256 and, when available, Dropbox `content_hash`; log metrics.
 
 ### Feature Toggle Integration (v2.5+)
@@ -196,7 +198,9 @@ Migration CLI (PUB-031, standalone tool):
 - Heroku: `WEB_TRUST_FORWARDED_FOR=true` is required (CSRF and the Auth0 callback read the scheme from `X-Forwarded-Proto`); `FORWARDED_ALLOW_IPS` is not used and the `Procfile` does not trust all proxies. See [CONFIGURATION §10.2](../05_Configuration/CONFIGURATION.md) (#129)
 
 ## 7. Observability
-- Structured logging with correlation IDs and redaction
+- Structured logging with correlation IDs and redaction: `utils/logging.py` writes one JSON object per line
+- Request ID: `web/middleware_request_log.py` (outermost) takes a safe `X-Request-ID` or makes a UUID, returns it as `X-Correlation-ID`, and every line, the workflow, worker threads and orchestrator calls carry it. The plain 500 of an unhandled error has no such header; its log lines do carry the ID. A CLI run makes its own; background tasks that outlive a request (catalog sync, usage and storage-ops meters) carry none
+- One `http_request` line per request (`method`, `route` template, `status`, `duration_ms`), except successful health checks; it replaces uvicorn's access line
 - Success/failure counters per platform
 - Timing for analysis, captioning, and publishing
 - Static config load warnings (missing/corrupt YAML files)
@@ -258,3 +262,4 @@ Migration CLI (PUB-031, standalone tool):
 - [Configuration Documentation](../05_Configuration/CONFIGURATION.md)
 - [Feature 012: Central Config & i18n](../08_Epics/004_deployment_ops_modernization/012_central_config_i18n_text/012_feature.md)
 - [System Design](./SYSTEM_DESIGN.md)
+- [Image Catalog Reference](../02_Specifications/IMAGE_CATALOG_REFERENCE.md)

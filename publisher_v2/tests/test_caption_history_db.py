@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from caption_pipeline_fakes import FAKE_IMAGE_BYTES
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from publisher_v2.db.caption_store import CaptionStore
@@ -322,7 +323,7 @@ class TestWorkflowCaptionHistory:
 
         storage = AsyncMock()
         storage.list_images.return_value = ["test.jpg"]
-        storage.download_image.return_value = b"fake"
+        storage.download_image.return_value = FAKE_IMAGE_BYTES
         storage.supports_content_hashing.return_value = False
         storage.get_temp_link.return_value = "http://example.com/test.jpg"
 

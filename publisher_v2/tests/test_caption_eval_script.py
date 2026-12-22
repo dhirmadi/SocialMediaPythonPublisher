@@ -34,6 +34,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -41,6 +42,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from pydantic import ValidationError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).parent / "fixtures" / "captions"
@@ -232,6 +234,48 @@ def test_offline_mode_exits_nonzero_and_names_metric_on_threshold_regression(
     assert "tells_lexicon_hit_rate" in output.out + output.err, "the offending metric must be named"
 
 
+def test_offline_exit_codes_separate_a_missed_bar_from_other_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exit 3 means a missed bar and nothing else; a crash exits 1, like any uncaught Python error."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    snapshot = tmp_path / "snapshot.json"
+    _write_snapshot(snapshot, {"telegram": "There is something about the rope.", "email": "A cold floor."})
+    _write_permissive_thresholds(tmp_path / "pass.json")
+    bars = json.loads((tmp_path / "pass.json").read_text())
+    missed = bars | {"tells_lexicon_hit_rate": {"direction": "max", "value": 0.0}}
+    (tmp_path / "missed.json").write_text(json.dumps(missed))
+    for name, source in (("ungated", bars), ("missed-and-ungated", missed)):
+        (tmp_path / f"{name}.json").write_text(json.dumps({k: v for k, v in source.items() if k != "distinct_1"}))
+
+    mod = _module()
+
+    def _exit_code(thresholds: str, snapshot_path: Path = snapshot) -> int:
+        argv = ["--offline", "--fixtures", str(FIXTURES), "--snapshot", str(snapshot_path)]
+        try:
+            return int(mod.main([*argv, "--thresholds", str(tmp_path / f"{thresholds}.json")]))
+        except Exception:  # noqa: BLE001 — what the interpreter does with an uncaught error
+            return 1
+
+    codes = {name: _exit_code(name) for name in ("pass", "ungated", "missed", "missed-and-ungated")}
+    codes["crash"] = _exit_code("pass", tmp_path / "absent.json")
+    with patch("publisher_v2.services.ai.CaptionGeneratorOpenAI._build_multi_prompt", side_effect=RuntimeError("no")):
+        codes["render failure"] = _exit_code("missed")
+
+    assert codes == {
+        "pass": 0,
+        "ungated": 1,
+        "missed": 3,
+        "missed-and-ungated": 3,
+        "crash": 1,
+        "render failure": 2,
+    }
+    documented = f"{mod.__doc__}\n{mod.run_offline.__doc__}"
+    assert re.search(r"(?:exit|return|code)[^.]*\b3\b|\b3\b[^.]*(?:bar|quality)", documented, re.IGNORECASE), (
+        "the script does not document exit code 3"
+    )
+
+
 def test_offline_mode_fails_when_a_threshold_bar_is_malformed_or_inverted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -302,17 +346,19 @@ def test_build_generator_reports_a_config_failure_without_echoing_the_key(
     place a leak survives unnoticed, because nobody reads a successful run's
     output but everybody pastes a traceback into an issue.
 
-    The first assertion below is deliberate: it proves the leak is real, so
-    this test cannot quietly become vacuous if the upstream error text changes.
+    The first assertions below are deliberate: they prove the load really fails
+    on ``api_key``, so this test cannot quietly become vacuous.
     """
     canary = "pub049-canary-key-do-not-echo-9f3c1d"
     monkeypatch.setenv("OPENAI_API_KEY", canary)  # no "sk-" prefix -> fails validation
 
     from publisher_v2.config.loader import load_application_config
 
-    with pytest.raises(Exception) as raw:  # noqa: B017 — the type is pydantic's, the payload is the point
+    with pytest.raises(ValidationError) as raw:
         load_application_config()
-    assert canary in str(raw.value), "upstream no longer quotes the key; this test would be vacuous"
+    # Config models hide their input in error text, so the precondition is the failing field, not the echo.
+    assert any("api_key" in err["loc"] for err in raw.value.errors(include_input=False)), raw.value
+    assert canary not in str(raw.value)
 
     mod = _module()
 
@@ -484,8 +530,8 @@ def test_generate_thresholds_derives_bar_from_snapshot_scores_with_margin(tmp_pa
     #     ``score > value``, so such a bar fails on ANY nonzero score at all.
     #     A "max" bar derived from 0.0 therefore gets an absolute floor of
     #     0.01. That floor is a NON-DEGENERACY guard, not a tolerance: the
-    #     snapshot pools 60 captions, so the smallest nonzero rate a "max"
-    #     metric can report is 1/60 = 0.0167, already above the floor. A
+    #     snapshot pools 40 captions, so the smallest nonzero rate a "max"
+    #     metric can report is 1/40 = 0.025, already above the floor. A
     #     re-run that trips a zero-scoring metric even once is still red, and
     #     that strictness is intended.
     #
@@ -807,7 +853,7 @@ def test_nightly_threads_angles_across_fixtures_like_sequential_publishes(
     for index in range(1, len(recorder.received)):
         received = recorder.received[index]["history_angles"]
         assert received, f"fixture {index}: no history_angles passed; every image gets the same angle"
-        for platform in fixture_history:
+        for platform in recorder.returned_angles[0]:
             expected = [recorder.returned_angles[i][platform] for i in range(index - 1, -1, -1)][:window]
             assert received.get(platform) == expected, (
                 f"fixture {index} {platform}: history_angles must be the previous fixtures' angles, "
@@ -832,8 +878,8 @@ def test_nightly_angle_window_is_at_least_the_pool_size(tmp_path: Path, monkeypa
     from publisher_v2.utils.captions import CONTENT_ANGLES
 
     depth = max(get_static_config().ai_prompts.caption_history.window_size, len(CONTENT_ANGLES))
-    mod, recorder, _out = _run_nightly_with_angle_recorder(tmp_path, monkeypatch)
-    platforms = sorted(mod.load_history(FIXTURES))
+    _mod, recorder, _out = _run_nightly_with_angle_recorder(tmp_path, monkeypatch)
+    platforms = sorted(recorder.returned_angles[0])
 
     assert len(recorder.received) == 20
     last = recorder.received[-1]["history_angles"] or {}

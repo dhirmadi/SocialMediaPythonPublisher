@@ -11,7 +11,7 @@ from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import RedirectResponse
 
-from publisher_v2.utils.logging import log_json
+from publisher_v2.utils.logging import describe_error, log_json, mask_email, mask_emails
 from publisher_v2.web.auth import request_binding, set_admin_cookie
 from publisher_v2.web.dependencies import get_request_service
 from publisher_v2.web.rate_limit import request_scheme
@@ -23,6 +23,13 @@ logger = logging.getLogger("publisher_v2.web.auth0")
 
 # OAuth instance is global but configured lazily
 oauth = OAuth()
+
+# Provider ``error`` values passed through to the page; any other value becomes ``callback_failed``.
+_PASSTHROUGH_CALLBACK_ERRORS = frozenset(
+    {"access_denied", "login_required", "consent_required", "interaction_required", "unauthorized"}
+)
+# The provider's ``error_description`` is logged up to this many characters.
+_MAX_CALLBACK_DESC_CHARS = 200
 
 
 def configure_oauth(config):
@@ -121,8 +128,11 @@ async def callback(request: Request, service: WebImageService = Depends(get_requ
         error = request.query_params.get("error")
         error_desc = request.query_params.get("error_description")
         if error:
-            log_json(logger, logging.WARNING, "auth_callback_error", error=error, desc=error_desc)
-            return RedirectResponse(url=f"/?auth_error={error}", status_code=status.HTTP_303_SEE_OTHER)
+            code = error if error in _PASSTHROUGH_CALLBACK_ERRORS else "callback_failed"
+            # Masked before the cut: an address cut short is no longer recognised.
+            desc = mask_emails(error_desc or "")[:_MAX_CALLBACK_DESC_CHARS]
+            log_json(logger, logging.WARNING, "auth_callback_error", error=code, desc=desc)
+            return RedirectResponse(url=f"/?auth_error={code}", status_code=status.HTTP_303_SEE_OTHER)
 
         redirect_uri = get_auth0_callback_url(request) or auth0_config.callback_url
         if not redirect_uri:
@@ -151,7 +161,7 @@ async def callback(request: Request, service: WebImageService = Depends(get_requ
         if email_verified is not True:
             # Refuse unverified emails — otherwise an attacker can sign up at
             # the IdP with a target email address and gain admin.
-            log_json(logger, logging.WARNING, "auth_callback_unverified_email", email=email)
+            log_json(logger, logging.WARNING, "auth_callback_unverified_email", email=mask_email(email))
             request.session.clear()
             return RedirectResponse(url="/?auth_error=email_unverified", status_code=status.HTTP_303_SEE_OTHER)
 
@@ -160,13 +170,13 @@ async def callback(request: Request, service: WebImageService = Depends(get_requ
         allowed_emails = [e.lower() for e in auth0_config.admin_emails_list]
 
         if email_lower not in allowed_emails:
-            log_json(logger, logging.WARNING, "auth_access_denied", email=email)
+            log_json(logger, logging.WARNING, "auth_access_denied", email=mask_email(email))
             # Clear any session state just in case
             request.session.clear()
             return RedirectResponse(url="/?auth_error=access_denied", status_code=status.HTTP_303_SEE_OTHER)
 
         # Success
-        log_json(logger, logging.INFO, "auth_login_success", email=email)
+        log_json(logger, logging.INFO, "auth_login_success", email=mask_email(email))
         response = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
         bind_tenant, bind_host = request_binding(request)
         set_admin_cookie(
@@ -181,7 +191,7 @@ async def callback(request: Request, service: WebImageService = Depends(get_requ
         return response
 
     except Exception as exc:
-        log_json(logger, logging.ERROR, "auth_callback_exception", error=str(exc))
+        log_json(logger, logging.ERROR, "auth_callback_exception", error=describe_error(exc), exc_info=exc)
         return RedirectResponse(url="/?auth_error=callback_failed", status_code=status.HTTP_303_SEE_OTHER)
 
 

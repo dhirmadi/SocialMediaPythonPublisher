@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from admin_identity import ADMIN_EMAIL
 from fastapi.testclient import TestClient
 
 from publisher_v2.web.app import app
@@ -12,6 +13,7 @@ def client(monkeypatch: pytest.MonkeyPatch, env_first_config: None) -> TestClien
     # #137: Auth0 is the only admin login; there is no password to set.
     monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
     monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+    monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
     monkeypatch.setenv("AUTH0_CLIENT_SECRET", "sec")
     # Disable secure cookies for test client (uses HTTP, not HTTPS)
     monkeypatch.setenv("WEB_SECURE_COOKIES", "false")
@@ -22,7 +24,7 @@ def client(monkeypatch: pytest.MonkeyPatch, env_first_config: None) -> TestClien
 
 def _become_admin(client: TestClient) -> None:
     """#137: Auth0 is the only login; stand in for its callback with an Auth0-mode cookie."""
-    client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver", mode="auth0"))
+    client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver", mode="auth0", email=ADMIN_EMAIL))
 
 
 def test_admin_status_and_cookie_flow(client: TestClient) -> None:

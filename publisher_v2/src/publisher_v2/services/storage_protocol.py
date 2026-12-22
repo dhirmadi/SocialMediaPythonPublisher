@@ -99,12 +99,14 @@ class StorageProtocol(Protocol):
         """
         ...
 
-    async def write_sidecar_text(self, folder: str, filename: str, text: str) -> None:
+    async def write_sidecar_text(self, folder: str, filename: str, text: str, *, if_absent: bool = False) -> None:
         """Write (overwriting) the UTF-8 .txt sidecar beside the image.
 
         The sidecar name is the image stem plus ``.txt`` — for ``image.jpg`` it
         writes ``image.txt`` — so the caller passes the *image* filename, not
-        the sidecar's. Raises ``StorageError`` on failure.
+        the sidecar's. ``if_absent`` (PUB-131): write only when no sidecar exists;
+        an existing one makes the write fail instead of being overwritten.
+        Raises ``StorageError`` on failure.
         """
         ...
 

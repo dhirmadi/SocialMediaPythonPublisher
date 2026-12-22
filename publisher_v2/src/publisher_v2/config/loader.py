@@ -23,6 +23,8 @@ from typing import Any
 from dotenv import load_dotenv
 
 from publisher_v2.config.schema import (
+    DEFAULT_CAPTION_MODEL,
+    DEFAULT_VISION_MODEL,
     ApplicationConfig,
     Auth0Config,
     CaptionFileConfig,
@@ -38,6 +40,7 @@ from publisher_v2.config.schema import (
     WebConfig,
 )
 from publisher_v2.core.exceptions import ConfigurationError
+from publisher_v2.utils.logging import log_json
 
 logger = logging.getLogger(__name__)
 
@@ -231,8 +234,8 @@ def _load_openai_settings_from_env() -> dict | None:
     if not isinstance(parsed, dict):
         raise ConfigurationError("OPENAI_SETTINGS must be a JSON object")
     return {
-        "vision_model": parsed.get("vision_model", "gpt-4o"),
-        "caption_model": parsed.get("caption_model", "gpt-4o-mini"),
+        "vision_model": parsed.get("vision_model", DEFAULT_VISION_MODEL),
+        "caption_model": parsed.get("caption_model", DEFAULT_CAPTION_MODEL),
         "system_prompt": parsed.get("system_prompt"),
         "role_prompt": parsed.get("role_prompt"),
         "sd_caption_enabled": parsed.get("sd_caption_enabled", True),
@@ -397,7 +400,7 @@ def _load_publishers_from_env(
             email_enabled = True
 
         else:
-            logger.warning(f"Unknown publisher type '{entry_type}' in PUBLISHERS - skipping")
+            log_json(logger, logging.WARNING, "publisher_type_unknown", type=entry_type)
 
     platforms = PlatformsConfig(
         telegram_enabled=telegram_enabled,
@@ -553,7 +556,10 @@ def load_application_config(config_file_path: str | None = None, env_path: str |
         sd_caption_role_prompt = openai_settings.get("sd_caption_role_prompt")
         vision_max_dimension = int(openai_settings["vision_max_dimension"])
         vision_detail = openai_settings["vision_detail"]
-        vision_fallback_enabled = bool(openai_settings["vision_fallback_enabled"])
+        # Validated by the config model: bool("false") would be True.
+        # An explicit null or empty string keeps meaning off.
+        raw_fallback = openai_settings["vision_fallback_enabled"]
+        vision_fallback_enabled = False if raw_fallback in (None, "") else raw_fallback
         vision_fallback_max_dimension = int(openai_settings["vision_fallback_max_dimension"])
         vision_fallback_detail = openai_settings["vision_fallback_detail"]
 

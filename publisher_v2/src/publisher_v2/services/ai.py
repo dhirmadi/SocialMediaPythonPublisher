@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import dataclasses
+import functools
 import hashlib
 import json
 import logging
@@ -27,8 +29,10 @@ from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponen
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings
 from publisher_v2.config.schema import OpenAIConfig
 from publisher_v2.config.static_loader import get_static_config
-from publisher_v2.core.exceptions import AIServiceError
+from publisher_v2.core.exceptions import AIServiceError, CaptionReplyError, VisionReplyError
 from publisher_v2.core.models import AIUsage, CaptionSpec, ImageAnalysis
+from publisher_v2.services.catalog_labels import CatalogLabels, normalise_labels
+from publisher_v2.utils.caption_links import has_unlisted_link
 from publisher_v2.utils.caption_metrics import STOPWORDS, VIEWER_FANTASY_RE, ends_with_question
 from publisher_v2.utils.captions import (
     CONTENT_ANGLES,
@@ -42,7 +46,7 @@ from publisher_v2.utils.captions import (
     words,
 )
 from publisher_v2.utils.images import resize_image_bytes
-from publisher_v2.utils.logging import log_json
+from publisher_v2.utils.logging import describe_error, log_json
 from publisher_v2.utils.rate_limit import AsyncRateLimiter
 
 if TYPE_CHECKING:
@@ -435,6 +439,113 @@ def _combine_usages(a: AIUsage | None, b: AIUsage | None) -> AIUsage | None:
     )
 
 
+@dataclasses.dataclass(frozen=True)
+class VisionResult:
+    """One vision analysis with its labels and reply metadata (PUB-131).
+
+    ``raw_json`` is the reply content as received (None or empty for an empty reply);
+    ``substitutions`` lists the label fields normalised to ``other`` or null.
+    """
+
+    analysis: ImageAnalysis
+    labels: CatalogLabels
+    raw_json: str | None
+    finish_reason: str | None
+    refusal: str | None
+    usage: AIUsage | None
+    substitutions: list[str]
+
+
+def build_vision_messages(
+    *, image_url: str, detail: str, owner_section: str, sd_caption_enabled: bool
+) -> list[ChatCompletionSystemMessageParam | ChatCompletionUserMessageParam]:
+    """The vision ``messages``: neutral system prompt plus owner section, then the image and user prompt."""
+    static_cfg = get_static_config().ai_prompts
+    neutral_system = (static_cfg.vision.system or "").strip()
+    system_prompt = f"{neutral_system}\n\n{owner_section}" if neutral_system else owner_section
+    user_prompt = static_cfg.vision.user or "Return one JSON object describing this image."
+    # PUB-051: the SD prompt is only asked for when the tenant has SD prompts enabled.
+    if sd_caption_enabled and static_cfg.vision.sd_caption:
+        user_prompt = f"{user_prompt.rstrip()}\n{static_cfg.vision.sd_caption.strip()}"
+
+    # OpenAI's TypedDict expects detail as Literal["auto","low","high"]; the config
+    # validator already enforces that exact set.
+    image_url_payload: dict[str, str] = {
+        "url": image_url,
+        "detail": cast(Literal["auto", "low", "high"], detail),
+    }
+    user_content: list[ChatCompletionContentPartImageParam | ChatCompletionContentPartTextParam] = [
+        ChatCompletionContentPartImageParam(
+            type="image_url",
+            image_url=cast(Any, image_url_payload),
+        ),
+        ChatCompletionContentPartTextParam(
+            type="text",
+            text=user_prompt,
+        ),
+    ]
+    return [
+        ChatCompletionSystemMessageParam(role="system", content=system_prompt),
+        ChatCompletionUserMessageParam(role="user", content=user_content),
+    ]
+
+
+def build_vision_request(model: str, messages: list[Any], cap: int) -> dict[str, Any]:
+    """The vision ``chat.completions.create`` keyword arguments, adapted for reasoning models."""
+    request: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "response_format": {"type": "json_object"},
+        "temperature": VISION_TEMPERATURE,
+        "max_tokens": cap,
+    }
+    return _reasoning_request(request, stage="vision")
+
+
+def _opt_str(v: object) -> str | None:
+    if v is None:
+        return None
+    s = str(v).strip()
+    return s or None
+
+
+def parse_vision_payload(content: str) -> tuple[ImageAnalysis, CatalogLabels, list[str]]:
+    """Parse a vision reply into ``ImageAnalysis`` plus the normalised labels and their substitutions.
+
+    Raises:
+        json.JSONDecodeError: ``content`` is not JSON.
+    """
+    parsed = json.loads(content)
+    data: dict[str, Any] = parsed if isinstance(parsed, dict) else {}
+    description, mood = data.get("description"), data.get("mood")
+    analysis = ImageAnalysis(
+        # PUB-132: a null description or mood is empty, not the text "None".
+        description="" if description is None else str(description).strip(),
+        mood="" if mood is None else str(mood).strip(),
+        tags=[str(t) for t in (data.get("tags") or [])],
+        nsfw=bool(data.get("nsfw", False)),
+        safety_labels=[str(s) for s in (data.get("safety_labels") or [])],
+        subject=_opt_str(data.get("subject")),
+        style=_opt_str(data.get("style")),
+        lighting=_opt_str(data.get("lighting")),
+        camera=_opt_str(data.get("camera")),
+        clothing_or_accessories=_opt_str(data.get("clothing_or_accessories")),
+        aesthetic_terms=[str(t) for t in (data.get("aesthetic_terms") or [])],
+        pose=_opt_str(data.get("pose")),
+        composition=_opt_str(data.get("composition")),
+        background=_opt_str(data.get("background")),
+        color_palette=_opt_str(data.get("color_palette")),
+        alt_text=_opt_str(data.get("alt_text")),
+        distinctive_detail=_opt_str(data.get("distinctive_detail")),
+        sensory_detail=_as_detail_list(data.get("sensory_detail")),
+        mood_note=_opt_str(data.get("mood_note")),
+        # PUB-051: the SD prompt comes from this neutral-register call, not the caption stage.
+        sd_caption=_opt_str(data.get("sd_caption")),
+    )
+    labels, substitutions = normalise_labels(data)
+    return analysis, labels, substitutions
+
+
 class VisionAnalyzerOpenAI:
     """Analyze an image with the OpenAI vision model and return structured JSON fields.
 
@@ -481,21 +592,9 @@ class VisionAnalyzerOpenAI:
         """One vision ``chat.completions.create`` call, pacing on the shared limiter when one is wired in."""
         if self._rate_limiter is not None:
             await self._rate_limiter.acquire()
-        request: dict[str, Any] = {
-            "model": self.model,
-            "messages": messages,
-            "response_format": {"type": "json_object"},
-            "temperature": VISION_TEMPERATURE,
-            "max_tokens": self.max_completion_tokens,
-        }
-        return await self.client.chat.completions.create(**_reasoning_request(request, stage="vision"))
-
-    @staticmethod
-    def _opt_str(v: object) -> str | None:
-        if v is None:
-            return None
-        s = str(v).strip()
-        return s or None
+        return await self.client.chat.completions.create(
+            **build_vision_request(self.model, messages, self.max_completion_tokens)
+        )
 
     async def _download_and_resize(self, url: str, max_dimension: int) -> str:
         """Download image at url and return a base64 JPEG data URL resized to max_dimension."""
@@ -529,13 +628,20 @@ class VisionAnalyzerOpenAI:
             return await self._download_and_resize(source, max_dimension), True
         return source, False
 
+    @staticmethod
+    def _unusable_reply(category: str, usage: AIUsage | None) -> VisionReplyError:
+        """The error for an unusable vision reply (PUB-132); its message names only the category."""
+        return VisionReplyError(f"Vision returned no usable analysis ({category})", category=category, usage=usage)
+
     async def analyze(self, url_or_bytes: str | bytes) -> tuple[ImageAnalysis, AIUsage | None]:
         """Analyze an image, with optional quality-escalation fallback (PUB-041).
 
         Behavior:
         - Primary attempt uses ``vision_max_dimension`` and ``vision_detail`` from config.
-        - On AIServiceError after retries, if ``vision_fallback_enabled`` is True, a
-          single additional attempt is made with the fallback dimensions/detail.
+        - When the model answers but the reply is unusable (``VisionReplyError``) and
+          ``vision_fallback_enabled`` is True, one more pass is made with the fallback
+          dimensions/detail. A failed request (bad key, bad request, outage after the
+          retries) raises at once: asking again would only add calls.
         - Returns combined ``AIUsage`` (primary + fallback) when fallback fires.
         - Each chain (primary, fallback) downloads/resizes the source image at most once;
           OpenAI-side retries reuse the prepared data URL.
@@ -543,24 +649,32 @@ class VisionAnalyzerOpenAI:
           analyst prompt followed by an owner-voice section (``OWNER_PERSONA_MARKER``)
           that governs ``sensory_detail``/``mood_note``, with a senses pool seeded
           from the image content (or the URL string when only a URL is given).
+        - PUB-131: a thin wrapper over ``analyze_detailed``.
         """
-        source = url_or_bytes
+        result = await self.analyze_detailed(url_or_bytes)
+        return result.analysis, result.usage
+
+    async def analyze_detailed(self, source: str | bytes, *, fallback: bool = False) -> VisionResult:
+        """Analyze an image and return the analysis, labels and reply metadata (PUB-131).
+
+        ``fallback=False`` runs the same primary-then-fallback chain as ``analyze``.
+        ``fallback=True`` goes straight to the fallback dimension and detail, with no further chain.
+
+        Raises:
+            AIServiceError: The analysis failed (after the fallback, when it applies).
+        """
         # Hashing the image bytes is CPU work; keep it off the event loop.
         seed = await asyncio.to_thread(senses_seed, source)
         owner_section = build_owner_voice_section(seed, self._owner_persona)
 
-        primary_usage: AIUsage | None = None
-        try:
-            primary_image_url, primary_resized = await self._prepare_image_url(source, self._vision_max_dimension)
-            result, primary_usage = await self._analyze_core(
-                primary_image_url,
-                self._vision_max_dimension,
-                self._vision_detail,
-                primary_resized,
-                owner_section=owner_section,
+        if fallback:
+            return await self._analyze_pass(
+                source, self._vision_fallback_max_dimension, self._vision_fallback_detail, owner_section
             )
-            return result, primary_usage
-        except AIServiceError as primary_err:
+
+        try:
+            return await self._analyze_pass(source, self._vision_max_dimension, self._vision_detail, owner_section)
+        except VisionReplyError as primary_err:
             if not self._vision_fallback_enabled:
                 raise
             log_json(
@@ -568,20 +682,16 @@ class VisionAnalyzerOpenAI:
                 logging.WARNING,
                 "vision_fallback_triggered",
                 event="vision_fallback_triggered",
-                original_error=str(primary_err),
+                # PUB-131 AC9: class, HTTP status and API code only; the message can carry key fragments.
+                original_error=describe_error(primary_err),
                 fallback_max_dimension=self._vision_fallback_max_dimension,
                 fallback_detail=self._vision_fallback_detail,
             )
             try:
-                fb_image_url, fb_resized = await self._prepare_image_url(source, self._vision_fallback_max_dimension)
-                fallback_result, fallback_usage = await self._analyze_core(
-                    fb_image_url,
-                    self._vision_fallback_max_dimension,
-                    self._vision_fallback_detail,
-                    fb_resized,
-                    owner_section=owner_section,
+                fallback_result = await self._analyze_pass(
+                    source, self._vision_fallback_max_dimension, self._vision_fallback_detail, owner_section
                 )
-            except AIServiceError:
+            except AIServiceError as fallback_err:
                 log_json(
                     self.logger,
                     logging.INFO,
@@ -590,8 +700,10 @@ class VisionAnalyzerOpenAI:
                     ok=False,
                     vision_tokens=0,
                 )
+                # PUB-132: both failed passes still cost tokens; the raised error carries them all.
+                fallback_err.usage = _combine_usages(primary_err.usage, fallback_err.usage)
                 raise
-            combined = _combine_usages(primary_usage, fallback_usage)
+            fallback_usage = fallback_result.usage
             log_json(
                 self.logger,
                 logging.INFO,
@@ -600,7 +712,17 @@ class VisionAnalyzerOpenAI:
                 ok=True,
                 vision_tokens=(fallback_usage.total_tokens if fallback_usage else 0),
             )
-            return fallback_result, combined
+            # PUB-132: the failed primary pass still cost tokens.
+            return dataclasses.replace(fallback_result, usage=_combine_usages(primary_err.usage, fallback_usage))
+
+    async def _analyze_pass(
+        self, source: str | bytes, max_dimension: int, detail: str, owner_section: str
+    ) -> VisionResult:
+        """One pass: prepare the image once at ``max_dimension``, then the retried OpenAI call."""
+        image_url, resized = await self._prepare_image_url(source, max_dimension)
+        return await self._analyze_core(
+            image_url, max_dimension, detail, resized, owner_section=owner_section, spent=[]
+        )
 
     @_ai_retry
     async def _analyze_core(
@@ -611,55 +733,51 @@ class VisionAnalyzerOpenAI:
         resized: bool,
         *,
         owner_section: str | None = None,
-    ) -> tuple[ImageAnalysis, AIUsage | None]:
+        spent: list[AIUsage] | None = None,
+    ) -> VisionResult:
         """Single OpenAI vision attempt (with internal retries on transient errors).
 
         ``image_url`` is already prepared (either a presigned URL or a data URL);
         retries reuse the same prepared payload. PUB-051 AC8: a reply that is not
         JSON is asked for once more with the same payload before this raises; that
         retry is separate from ``@_ai_retry``, which only retries transient errors.
+        ``spent`` collects the usage of every reply; the retry layer passes the same
+        list again, so tokens paid before a transient error are still reported.
         """
         start = time.perf_counter()
         ok = False
         error_type: str | None = None
+        spent = spent if spent is not None else []
+        ai_usage = functools.reduce(_combine_usages, spent, None)
         try:
-            static_cfg = get_static_config().ai_prompts
-            neutral_system = (static_cfg.vision.system or "").strip()
             section = owner_section or build_owner_voice_section(0, self._owner_persona)
-            system_prompt = f"{neutral_system}\n\n{section}" if neutral_system else section
-            user_prompt = static_cfg.vision.user or "Return one JSON object describing this image."
-            # PUB-051: the SD prompt is only asked for when the tenant has SD prompts enabled.
-            if self._sd_caption_enabled and static_cfg.vision.sd_caption:
-                user_prompt = f"{user_prompt.rstrip()}\n{static_cfg.vision.sd_caption.strip()}"
-
-            # OpenAI's TypedDict expects detail as Literal["auto","low","high"]; the config
-            # validator already enforces that exact set.
-            image_url_payload: dict[str, str] = {
-                "url": image_url,
-                "detail": cast(Literal["auto", "low", "high"], detail),
-            }
-            user_content: list[ChatCompletionContentPartImageParam | ChatCompletionContentPartTextParam] = [
-                ChatCompletionContentPartImageParam(
-                    type="image_url",
-                    image_url=cast(Any, image_url_payload),
-                ),
-                ChatCompletionContentPartTextParam(
-                    type="text",
-                    text=user_prompt,
-                ),
-            ]
-            messages: list[ChatCompletionSystemMessageParam | ChatCompletionUserMessageParam] = [
-                ChatCompletionSystemMessageParam(role="system", content=system_prompt),
-                ChatCompletionUserMessageParam(role="user", content=user_content),
-            ]
-            ai_usage: AIUsage | None = None
-            data: dict[str, Any] = {}
+            messages = build_vision_messages(
+                image_url=image_url,
+                detail=detail,
+                owner_section=section,
+                sd_caption_enabled=self._sd_caption_enabled,
+            )
             for attempt in (1, 2):
                 resp = await self._create_vision_completion(messages)
-                ai_usage = _combine_usages(ai_usage, _extract_usage(resp))
-                content = resp.choices[0].message.content or "{}"
+                if (reply_usage := _extract_usage(resp)) is not None:
+                    spent.append(reply_usage)
+                    ai_usage = _combine_usages(ai_usage, reply_usage)
+                choice = resp.choices[0]
+                # PUB-132 (#388): a refused, filtered, truncated or blank reply is a failure,
+                # not an empty analysis. Read with getattr: older test doubles lack both fields.
+                refusal = getattr(choice.message, "refusal", None)
+                finish_reason = getattr(choice, "finish_reason", None)
+                raw_content = choice.message.content
+                if isinstance(refusal, str) and refusal.strip():
+                    error_type = "refusal"
+                elif finish_reason in ("content_filter", "length"):
+                    error_type = finish_reason
+                elif raw_content is None or not raw_content.strip():
+                    error_type = "empty_reply"
+                if error_type is not None:
+                    raise self._unusable_reply(error_type, ai_usage)
                 try:
-                    data = json.loads(content)
+                    analysis, labels, substitutions = parse_vision_payload(raw_content)
                     break
                 except json.JSONDecodeError as exc:
                     # Vision should always return JSON because we requested
@@ -672,7 +790,9 @@ class VisionAnalyzerOpenAI:
                     # can fall through to the fallback pass.
                     if attempt == 2:
                         error_type = "json_decode_error"
-                        raise AIServiceError("Vision returned non-JSON response") from exc
+                        raise VisionReplyError(
+                            "Vision returned non-JSON response", category=error_type, usage=ai_usage
+                        ) from exc
                     log_json(
                         self.logger,
                         logging.WARNING,
@@ -681,34 +801,22 @@ class VisionAnalyzerOpenAI:
                         detail=detail,
                         max_dimension=max_dimension,
                     )
-            analysis = ImageAnalysis(
-                description=str(data.get("description", "")).strip(),
-                mood=str(data.get("mood", "")).strip(),
-                tags=[str(t) for t in (data.get("tags") or [])],
-                nsfw=bool(data.get("nsfw", False)),
-                safety_labels=[str(s) for s in (data.get("safety_labels") or [])],
-                subject=self._opt_str(data.get("subject")),
-                style=self._opt_str(data.get("style")),
-                lighting=self._opt_str(data.get("lighting")),
-                camera=self._opt_str(data.get("camera")),
-                clothing_or_accessories=self._opt_str(data.get("clothing_or_accessories")),
-                aesthetic_terms=[str(t) for t in (data.get("aesthetic_terms") or [])],
-                pose=self._opt_str(data.get("pose")),
-                composition=self._opt_str(data.get("composition")),
-                background=self._opt_str(data.get("background")),
-                color_palette=self._opt_str(data.get("color_palette")),
-                alt_text=self._opt_str(data.get("alt_text")),
-                distinctive_detail=self._opt_str(data.get("distinctive_detail")),
-                sensory_detail=_as_detail_list(data.get("sensory_detail")),
-                mood_note=self._opt_str(data.get("mood_note")),
-                # PUB-051: the SD prompt comes from this neutral-register call, not the caption stage.
-                sd_caption=self._opt_str(data.get("sd_caption")),
-            )
+            if not analysis.description:
+                error_type = "empty_description"
+                raise self._unusable_reply(error_type, ai_usage)
             if self._sd_caption_enabled and not analysis.sd_caption:
                 # Review N7: flag the gap without echoing any model output.
                 log_json(self.logger, logging.WARNING, "vision_sd_caption_missing", event="vision_sd_caption_missing")
             ok = True
-            return analysis, ai_usage
+            return VisionResult(
+                analysis=analysis,
+                labels=labels,
+                raw_json=raw_content,
+                finish_reason=finish_reason,
+                refusal=refusal,
+                usage=ai_usage,
+                substitutions=substitutions,
+            )
         except AIServiceError:
             if error_type is None:
                 error_type = "openai_error"
@@ -716,7 +824,9 @@ class VisionAnalyzerOpenAI:
         except Exception as exc:
             if error_type is None:
                 error_type = "openai_error"
-            raise AIServiceError(f"OpenAI analysis failed: {exc}") from exc
+            err = AIServiceError(f"OpenAI analysis failed: {exc}")
+            err.usage = ai_usage
+            raise err from exc
         finally:
             elapsed_ms = (time.perf_counter() - start) * 1000.0
             # Emit structured telemetry; avoid logging sensitive payloads (no URLs/data).
@@ -1369,6 +1479,11 @@ def build_voice_examples_block(examples: list[str] | tuple[str, ...]) -> str:
     return "\n".join(lines)
 
 
+def _log_caption_rejected(platform: str, reason: str) -> None:
+    """Record why a platform caption was not used; the caption itself is never logged."""
+    log_json(logger, logging.WARNING, "caption_rejected", event="caption_rejected", platform=platform, reason=reason)
+
+
 class CaptionGeneratorOpenAI:
     """Caption generation against the OpenAI chat API, including the SD-caption variants.
 
@@ -1376,6 +1491,9 @@ class CaptionGeneratorOpenAI:
     fills in what the orchestrator omitted, so a tenant-specific prompt is never
     overridden by an app default.
     """
+
+    # PUB-046: set by AIService to its shared limiter; None for a standalone generator.
+    _rate_limiter: AsyncRateLimiter | None = None
 
     def __init__(self, config: OpenAIConfig):
         """Build the OpenAI client and resolve the prompt set this generator will use.
@@ -1391,10 +1509,6 @@ class CaptionGeneratorOpenAI:
             max_retries=0,  # tenacity (_ai_retry) is the only retry layer (#84)
         )
         self.model = config.caption_model  # Use cost-effective caption model
-        # PUB-046: AIService sets this so the condense pass can re-enter the
-        # shared rate limiter instead of bypassing it. Stays None when the
-        # generator is used standalone (tests, ad-hoc invocations).
-        self._rate_limiter: AsyncRateLimiter | None = None
         default_cfg = OpenAIConfig()
         tenant_custom_system = tenant_persona(config) is not None
         tenant_custom_role = config.role_prompt != default_cfg.role_prompt
@@ -1473,6 +1587,15 @@ class CaptionGeneratorOpenAI:
             # Keep current default.
             self.sd_caption_role_prompt = self.sd_caption_role_prompt
 
+    async def _create_caption_completion(self, request: dict[str, Any]) -> Any:
+        """One caption ``chat.completions.create`` call, pacing on the shared limiter when one is wired in.
+
+        Called inside the retry layer, so every attempt takes its own slot.
+        """
+        if self._rate_limiter is not None:
+            await self._rate_limiter.acquire()
+        return await self.client.chat.completions.create(**_reasoning_request(request, stage="caption"))
+
     @_ai_retry
     async def generate(self, analysis: ImageAnalysis, spec: CaptionSpec) -> tuple[str, AIUsage | None]:
         """Generate one platform caption from an analysis, with its token usage.
@@ -1488,6 +1611,7 @@ class CaptionGeneratorOpenAI:
             AIServiceError: The model returned an empty caption, or any
                 underlying API error (wrapped) after the retry layer gave up.
         """
+        usage: AIUsage | None = None
         try:
             hashtags_clause = _build_inline_hashtags_clause(spec)
             short = _is_short_limit_value(spec.max_length)
@@ -1516,7 +1640,8 @@ class CaptionGeneratorOpenAI:
             }
             if short:
                 create_kwargs["max_tokens"] = SHORT_LIMIT_MAX_TOKENS_SINGLE
-            resp = await self.client.chat.completions.create(**_reasoning_request(create_kwargs, stage="caption"))
+            resp = await self._create_caption_completion(create_kwargs)
+            usage = _extract_usage(resp)
             content = _clean_caption(resp.choices[0].message.content or "", spec.max_length)
             if not content:
                 raise AIServiceError("Empty caption generated")
@@ -1537,9 +1662,11 @@ class CaptionGeneratorOpenAI:
                         max_length=spec.max_length,
                         truncated_length=len(content),
                     )
-            return content, _extract_usage(resp)
+            return content, usage
         except Exception as exc:
-            raise AIServiceError(f"OpenAI caption failed: {exc}") from exc
+            err = AIServiceError(f"OpenAI caption failed: {exc}")
+            err.usage = usage
+            raise err from exc
 
     @_ai_retry
     async def generate_with_sd(
@@ -1550,6 +1677,7 @@ class CaptionGeneratorOpenAI:
         Prefer a single-call generation that returns a JSON object:
         { "caption": str, "sd_caption": str }
         """
+        usage: AIUsage | None = None
         try:
             hashtags_clause = _build_inline_hashtags_clause(spec)
             short = _is_short_limit_value(spec.max_length)
@@ -1579,11 +1707,14 @@ class CaptionGeneratorOpenAI:
                 # SD variant returns a JSON object with both caption + sd_caption,
                 # so needs a larger token budget than the bare-caption path.
                 create_kwargs["max_tokens"] = SHORT_LIMIT_MAX_TOKENS_SINGLE_SD
-            resp = await self.client.chat.completions.create(**_reasoning_request(create_kwargs, stage="caption"))
+            resp = await self._create_caption_completion(create_kwargs)
+            usage = _extract_usage(resp)
             content = (resp.choices[0].message.content or "{}").strip()
             data = json.loads(content)
-            caption = _clean_caption(str(data.get("caption", "")), spec.max_length)
-            sd_caption = str(data.get("sd_caption", "")).strip()
+            raw_caption, raw_sd = data.get("caption"), data.get("sd_caption")
+            # str() would turn an object into publishable text such as "{'caption': 'x'}".
+            caption = _clean_caption(raw_caption, spec.max_length) if isinstance(raw_caption, str) else ""
+            sd_caption = raw_sd.strip() if isinstance(raw_sd, str) else ""
             if not caption:
                 raise AIServiceError("Empty caption in single-call response")
             if len(caption) > spec.max_length:
@@ -1601,9 +1732,11 @@ class CaptionGeneratorOpenAI:
                         max_length=spec.max_length,
                         truncated_length=len(caption),
                     )
-            return {"caption": caption, "sd_caption": sd_caption}, _extract_usage(resp)
+            return {"caption": caption, "sd_caption": sd_caption}, usage
         except Exception as exc:
-            raise AIServiceError(f"OpenAI caption+sd failed: {exc}") from exc
+            err = AIServiceError(f"OpenAI caption+sd failed: {exc}")
+            err.usage = usage
+            raise err from exc
 
     @staticmethod
     def _build_multi_prompt(
@@ -1694,15 +1827,21 @@ class CaptionGeneratorOpenAI:
     async def _parse_platform_captions(self, data: dict, specs: dict[str, CaptionSpec]) -> dict[str, str]:
         """Parse and enforce max_length on per-platform captions from LLM response.
 
+        A platform whose value is missing, blank or not text is left out and logged;
+        the others are kept.
+
         For short-limit platforms (PUB-046), overshoot triggers an AI condense pass
         before falling back to ``smart_truncate``.
         """
         captions: dict[str, str] = {}
         for platform, spec in specs.items():
             val = data.get(platform)
-            if val is None:
-                raise AIServiceError(f"Missing platform '{platform}' in LLM response")
-            caption_text = _clean_caption(str(val), spec.max_length)
+            caption_text = _clean_caption(val, spec.max_length) if isinstance(val, str) else ""
+            if not caption_text:
+                _log_caption_rejected(
+                    platform, "missing" if val is None else "empty" if isinstance(val, str) else "not_text"
+                )
+                continue
             if len(caption_text) > spec.max_length:
                 if _is_short_limit_value(spec.max_length):
                     caption_text = await self._handle_overshoot(caption_text, spec)
@@ -1734,8 +1873,12 @@ class CaptionGeneratorOpenAI:
                 self._condense_caption(caption, spec.max_length),
                 timeout=CONDENSE_TIMEOUT_SECONDS,
             )
+        except TimeoutError:
+            # wait_for chains its TimeoutError to the cancelled call, so describe_error would name the cause.
+            self._log_condense_failed(spec, original_len, reason="exception", error="TimeoutError")
+            return self._truncate_and_log(caption, spec, original_len)
         except Exception as exc:
-            self._log_condense_failed(spec, original_len, reason="exception", error=str(exc))
+            self._log_condense_failed(spec, original_len, reason="exception", error=describe_error(exc))
             return self._truncate_and_log(caption, spec, original_len)
 
         condensed = _clean_caption(condensed or "", spec.max_length)
@@ -1769,8 +1912,11 @@ class CaptionGeneratorOpenAI:
         original_len: int,
         *,
         reason: str,
+        error: str | None = None,
         **extra: Any,
     ) -> None:
+        if error is not None:
+            extra["error"] = error
         log_json(
             logger,
             logging.WARNING,
@@ -1816,8 +1962,6 @@ class CaptionGeneratorOpenAI:
             f"{caption}\n"
             "END TEXT"
         )
-        if self._rate_limiter is not None:
-            await self._rate_limiter.acquire()
         request: dict[str, Any] = {
             "model": self.model,
             "messages": [
@@ -1827,7 +1971,7 @@ class CaptionGeneratorOpenAI:
             "temperature": CONDENSE_TEMPERATURE,
             "max_tokens": SHORT_LIMIT_MAX_TOKENS_SINGLE,
         }
-        resp = await self.client.chat.completions.create(**_reasoning_request(request, stage="caption"))
+        resp = await self._create_caption_completion(request)
         return (resp.choices[0].message.content or "").strip()
 
     @_ai_retry
@@ -1850,6 +1994,7 @@ class CaptionGeneratorOpenAI:
         platform to its content-angle directive. The requested and parsed keys
         are the platforms only; ``sd_caption`` comes from the vision stage.
         """
+        usage: AIUsage | None = None
         try:
             prompt, _ = self._build_multi_prompt(
                 self.role_prompt, analysis, specs, history, voice_examples=voice_examples, directives=directives
@@ -1871,12 +2016,19 @@ class CaptionGeneratorOpenAI:
                 "presence_penalty": CAPTION_PRESENCE_PENALTY,
                 "max_tokens": _multi_call_max_tokens(specs),
             }
-            resp = await self.client.chat.completions.create(**_reasoning_request(create_kwargs, stage="caption"))
+            resp = await self._create_caption_completion(create_kwargs)
+            usage = _extract_usage(resp)
             data = json.loads((resp.choices[0].message.content or "{}").strip())
             parsed = await self._parse_platform_captions(data, specs)
-            return parsed, _extract_usage(resp)
+            if not parsed:
+                raise CaptionReplyError("No platform got a usable caption", usage=usage)
+            return parsed, usage
+        except CaptionReplyError:
+            raise
         except Exception as exc:
-            raise AIServiceError(f"OpenAI multi-caption failed: {exc}") from exc
+            err = AIServiceError(f"OpenAI multi-caption failed: {exc}")
+            err.usage = usage
+            raise err from exc
 
 
 def _assign_angles(specs: dict[str, CaptionSpec], history_angles: dict[str, list[str | None]]) -> dict[str, str]:
@@ -1952,8 +2104,8 @@ class AIService:
         want metering parity with the primary caption-generation flows.
         """
         usages: list[AIUsage] = []
-        async with self._rate_limiter:
-            caption, usage = await self.generator.generate(analysis, spec)
+        # The generator paces each attempt on the shared limiter itself.
+        caption, usage = await self.generator.generate(analysis, spec)
         if usage is not None:
             usages.append(usage)
         return caption, usages
@@ -1972,14 +2124,15 @@ class AIService:
             self.generator, "sd_caption_single_call_enabled", True
         ):
             try:
-                async with self._rate_limiter:
-                    pair, usage = await self.generator.generate_with_sd(analysis, spec)
+                pair, usage = await self.generator.generate_with_sd(analysis, spec)
                 if usage is not None:
                     usages.append(usage)
                 return pair.get("caption", ""), pair.get("sd_caption") or None, usages
             except Exception as exc:
                 # Intentional fallback to the legacy caption-only path below —
                 # but the failure is a paid, silent second call, so log it (#79).
+                if isinstance(exc, AIServiceError) and exc.usage is not None:
+                    usages.append(exc.usage)
                 log_json(
                     logger,
                     logging.WARNING,
@@ -1988,8 +2141,11 @@ class AIService:
                     error_type=type(exc).__name__,
                 )
         # Legacy fallback
-        async with self._rate_limiter:
+        try:
             caption_only, usage = await self.generator.generate(analysis, spec)
+        except AIServiceError as exc:
+            exc.usage = functools.reduce(_combine_usages, usages, exc.usage)
+            raise
         if usage is not None:
             usages.append(usage)
         return caption_only, None, usages
@@ -2001,6 +2157,7 @@ class AIService:
         history: dict[str, list[str]] | None = None,
         voice_examples: list[str] | tuple[str, ...] | None = None,
         history_angles: dict[str, list[str | None]] | None = None,
+        configured_text: str | None = None,
     ) -> tuple[dict[str, str], str | None, list[AIUsage], dict[str, str]]:
         """Create per-platform captions from an existing analysis.
 
@@ -2014,12 +2171,23 @@ class AIService:
 
         ``voice_examples`` (PUB-029): when provided, the generator wraps these
         in a hardened delimited block at the top of the prompt.
+
+        ``configured_text``: pass the tenant's configured text when no person will
+        review the captions. A caption with a link or @mention that is not in it is
+        then rejected. None (the default) skips that check.
+
+        A platform is missing from the result when no candidate has a valid caption
+        for it.
+
+        Raises:
+            CaptionReplyError: No platform got a valid caption.
+            AIServiceError: Every candidate failed. ``usage`` holds all tokens spent.
         """
         # Fallback for generators that don't support multi-caption (backward compat)
         if not hasattr(self.generator, "generate_multi"):
             spec = next(iter(specs.values()))
             caption, sd, fallback_usages = await self.create_caption_pair_from_analysis(analysis, spec)
-            return {next(iter(specs)): caption}, sd, fallback_usages, {}
+            return dict.fromkeys(specs, caption), sd, fallback_usages, {}
 
         stored_angles = history_angles or {}
         angles = _assign_angles(specs, stored_angles)
@@ -2037,7 +2205,7 @@ class AIService:
         n = get_static_config().service_limits.ai.caption_candidates
         if n <= 1:
             captions, usages, kept_angles = await self._generate_candidate(
-                analysis, specs, history, voice_examples, angles, stored_angles
+                analysis, specs, history, voice_examples, angles, stored_angles, configured_text
             )
             return captions, None, usages, kept_angles
 
@@ -2045,7 +2213,9 @@ class AIService:
         # limiter still wraps every OpenAI call.
         results = await asyncio.gather(
             *(
-                self._generate_candidate(analysis, specs, history, voice_examples, dict(angles), stored_angles)
+                self._generate_candidate(
+                    analysis, specs, history, voice_examples, dict(angles), stored_angles, configured_text
+                )
                 for _ in range(n)
             ),
             return_exceptions=True,
@@ -2062,16 +2232,22 @@ class AIService:
                     index=index,
                     error_type=type(outcome).__name__,
                 )
+                if isinstance(outcome, AIServiceError) and outcome.usage is not None:
+                    all_usages.append(outcome.usage)
                 continue
             captions, candidate_usages, kept_angles = outcome
             all_usages.extend(candidate_usages)
             survivors.append((index, captions, kept_angles))
         if not survivors:
-            # All raised: the lowest-index candidate's exception propagates, as today.
-            raise cast(BaseException, results[0])
+            # A readable reply without captions wins, so the outcome does not depend on the order.
+            replies = [r for r in results if isinstance(r, CaptionReplyError)]
+            first = replies[0] if replies else cast(BaseException, results[0])
+            if isinstance(first, AIServiceError):
+                first.usage = functools.reduce(_combine_usages, all_usages, None)
+            raise first
 
         chosen_captions, chosen_angles, judge_usages = await self._select_candidate(
-            analysis, survivors, history or {}, voice_examples, candidates=n
+            analysis, survivors, history or {}, voice_examples, candidates=n, platforms=list(specs)
         )
         return chosen_captions, None, all_usages + judge_usages, chosen_angles
 
@@ -2083,11 +2259,14 @@ class AIService:
         voice_examples: list[str] | tuple[str, ...] | None,
         angles: dict[str, str],
         stored_angles: dict[str, list[str | None]],
+        configured_text: str | None = None,
     ) -> tuple[dict[str, str], list[AIUsage], dict[str, str]]:
         """One caption candidate: one generation, then the #82 similarity gate.
 
-        Returns ``(captions, usages, angles)``; ``angles`` is updated in place when
-        the gate's regeneration is kept.
+        Returns ``(captions, usages, angles)``, both dicts holding only the platforms
+        with a valid caption; ``angles`` is updated in place when the gate's
+        regeneration is kept. With ``configured_text``, a caption holding a link or
+        @mention that is not in it is not valid.
         """
         usages: list[AIUsage] = []
 
@@ -2098,12 +2277,28 @@ class AIService:
             extra: dict[str, Any] = {"directives": directives}
             if diversity_clause:
                 extra["diversity_clause"] = diversity_clause
-            async with self._rate_limiter:
+            try:
                 result, usage = await self.generator.generate_multi(
                     analysis, specs, history=history, voice_examples=voice_examples, **extra
                 )
+            except AIServiceError as exc:
+                # The similarity gate survives a failed regeneration; its tokens still count.
+                if exc.usage is not None:
+                    usages.append(exc.usage)
+                raise
             if usage is not None:
                 usages.append(usage)
+            if configured_text is not None:
+                linked = [
+                    p
+                    for p, text in result.items()
+                    if has_unlisted_link(p, text, configured_text, smart_hashtags=specs[p].smart_hashtags)
+                ]
+                for platform in linked:
+                    _log_caption_rejected(platform, "unlisted_link")
+                    del result[platform]
+                if not result:
+                    raise CaptionReplyError("Every caption held an unlisted link", usage=usage)
             return result, None
 
         captions, _ = await _generate_once(None, _angle_directives(angles))
@@ -2116,7 +2311,7 @@ class AIService:
         captions, _ = await self._apply_similarity_gate(
             captions, None, history or {}, _generate_once, specs, angles=angles, history_angles=stored_angles
         )
-        return captions, usages, angles
+        return captions, usages, {p: a for p, a in angles.items() if p in captions}
 
     def _get_judge(self) -> Any:
         """Return the injected judge, building the default one on first use (PUB-105)."""
@@ -2135,6 +2330,7 @@ class AIService:
         voice_examples: list[str] | tuple[str, ...] | None,
         *,
         candidates: int,
+        platforms: list[str],
     ) -> tuple[dict[str, str], dict[str, str], list[AIUsage]]:
         """PUB-105 rule gate and selection over the generated candidates.
 
@@ -2142,8 +2338,9 @@ class AIService:
         ``VIEWER_FANTASY_RE``, or when the judge scores it 1; a judge call that
         raises, or a default-judge build that raises, counts as a pass. Passing
         candidates are ordered by similarity then index; with none passing, by
-        rejected platforms, similarity, index. Returns the chosen captions and
-        angles plus every non-None judge usage (AC9).
+        rejected platforms, similarity, index. A platform the candidate has no valid
+        caption for counts as rejected, and is filled from the next one that has it.
+        Returns the chosen captions and angles plus every non-None judge usage (AC9).
         """
         persona = self.generator.system_prompt
         voice = tuple(voice_examples or ())
@@ -2151,13 +2348,13 @@ class AIService:
         judge_usages: list[AIUsage] = []
 
         # Regex first; the judge sees only what passed it, and is built only if something did.
-        regex_rejected: list[int] = []
-        to_judge: list[list[str]] = []
+        regex_rejected: list[set[str]] = []
+        to_judge: list[dict[str, str]] = []
         for _, captions, _ in survivors:
-            passing = [text for text in captions.values() if text.strip() and not VIEWER_FANTASY_RE.search(text)]
-            regex_rejected.append(len(captions) - len(passing))
+            passing = {p: text for p, text in captions.items() if text.strip() and not VIEWER_FANTASY_RE.search(text)}
+            regex_rejected.append(set(captions) - set(passing))
             to_judge.append(passing)
-        counts["rejected_regex"] = sum(regex_rejected)
+        counts["rejected_regex"] = sum(len(rejected) for rejected in regex_rejected)
 
         judge: Any = None
         if any(to_judge):
@@ -2179,6 +2376,8 @@ class AIService:
                     else:
                         verdict = await judge.score(analysis, caption, persona, voice_examples=voice)
             except Exception as exc:
+                if isinstance(exc, AIServiceError) and exc.usage is not None:
+                    judge_usages.append(exc.usage)
                 counts["judge_failed"] += 1
                 log_json(logger, logging.WARNING, "caption_candidate_judge_failed", error_type=type(exc).__name__)
                 return False
@@ -2187,15 +2386,18 @@ class AIService:
                 return True
             return False
 
-        async def _gate(rejected: int, texts: list[str]) -> int:
-            """Number of rejected platform captions in one candidate."""
+        async def _gate(rejected: set[str], texts: dict[str, str]) -> set[str]:
+            """The platforms one candidate has no acceptable caption for."""
             if judge is None:
                 return rejected
-            verdicts = await asyncio.gather(*(_judge_one(text) for text in texts))
-            return rejected + sum(verdicts)
+            verdicts = await asyncio.gather(*(_judge_one(text) for text in texts.values()))
+            return rejected | {p for p, bad in zip(texts, verdicts, strict=True) if bad}
 
         rejections = await asyncio.gather(
-            *(_gate(rejected, texts) for rejected, texts in zip(regex_rejected, to_judge, strict=True))
+            *(
+                _gate(rejected | (set(platforms) - set(captions)), texts)
+                for rejected, texts, (_, captions, _) in zip(regex_rejected, to_judge, survivors, strict=True)
+            )
         )
 
         def _similarity(captions: dict[str, str]) -> float:
@@ -2209,16 +2411,28 @@ class AIService:
 
         ranked = sorted(
             zip(survivors, rejections, strict=True),
-            key=lambda item: (item[1] > 0, item[1], _similarity(item[0][1]), item[0][0]),
+            key=lambda item: (len(item[1]), _similarity(item[0][1]), item[0][0]),
         )
-        (chosen_index, chosen_captions, chosen_angles), _ = ranked[0]
+        (chosen_index, best_captions, best_angles), _ = ranked[0]
+        chosen_captions = {p: text for p, text in best_captions.items() if text.strip()}
+        chosen_angles = {p: a for p, a in best_angles.items() if p in chosen_captions}
+        for platform in platforms:
+            if platform in chosen_captions:
+                continue
+            # A caption that passed the gate first, a rejected one only when there is no other.
+            for (_, captions, angles), _ in sorted(ranked[1:], key=lambda item: platform in item[1]):  # noqa: B023
+                if captions.get(platform, "").strip():
+                    chosen_captions[platform] = captions[platform]
+                    if platform in angles:
+                        chosen_angles[platform] = angles[platform]
+                    break
         log_json(
             logger,
             logging.INFO,
             "caption_candidates_selected",
             candidates=candidates,
             generated=len(survivors),
-            passed=sum(1 for r in rejections if r == 0),
+            passed=sum(1 for r in rejections if not r),
             chosen=chosen_index,
             **counts,
         )
@@ -2275,9 +2489,10 @@ class AIService:
                 captions_retry, sd_retry = await generate_once(
                     clause, _angle_directives(retry_angles) if retry_angles is not None else None
                 )
-                captions, sd_caption = captions_retry, sd_retry or sd_caption
+                # A platform the regeneration has no valid caption for keeps its first draft.
+                captions, sd_caption = {**captions, **captions_retry}, sd_retry or sd_caption
                 if angles is not None and retry_angles is not None:
-                    angles.update(retry_angles)
+                    angles.update({p: a for p, a in retry_angles.items() if p in captions_retry})
                 similarities = _sims(captions)
                 regenerated = True
             except Exception:

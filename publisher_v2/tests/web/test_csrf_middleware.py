@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Generator
 
 import pytest
+from admin_identity import ADMIN_EMAIL
 from fastapi.testclient import TestClient
 
 VALID_TOKEN = "csrf-test-token"
@@ -26,13 +27,15 @@ def cookie_client(monkeypatch: pytest.MonkeyPatch, env_first_config: None) -> Ge
     monkeypatch.setenv("WEB_AUTH_TOKEN", VALID_TOKEN)
     monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
     monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+    monkeypatch.setenv("AUTH0_CLIENT_SECRET", "cs")
+    monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
     monkeypatch.delenv("WEB_REQUIRE_HEADER_AUTH_WITH_COOKIE", raising=False)
     monkeypatch.delenv("ORCHESTRATOR_BASE_URL", raising=False)
 
     from publisher_v2.web.auth import ADMIN_COOKIE_NAME, mint_admin_cookie_value
 
     client = TestClient(app)
-    client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver"))
+    client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL))
     yield client
 
 

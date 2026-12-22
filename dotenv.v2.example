@@ -82,8 +82,8 @@ EMAIL_SERVER={"sender": "mybot@gmail.com", "smtp_server": "smtp.gmail.com", "smt
 # OPENAI_SETTINGS - AI model configuration
 # =============================================================================
 # JSON object with:
-#   vision_model (optional): Model for image analysis (default: "gpt-4o")
-#   caption_model (optional): Model for caption generation (default: "gpt-4o-mini")
+#   vision_model (optional): Model for image analysis (default: "gpt-6-luna")
+#   caption_model (optional): Model for caption generation (default: "gpt-6-luna")
 #   system_prompt (optional): System prompt for caption generation
 #   role_prompt (optional): Role prompt for caption generation
 #   sd_caption_enabled (optional): Enable SD caption feature (default: true)
@@ -98,7 +98,7 @@ EMAIL_SERVER={"sender": "mybot@gmail.com", "smtp_server": "smtp.gmail.com", "smt
 OPENAI_SETTINGS={}
 
 # Example (custom models):
-# OPENAI_SETTINGS={"vision_model": "gpt-4-vision-preview", "caption_model": "gpt-3.5-turbo"}
+# OPENAI_SETTINGS={"vision_model": "<vision model id>", "caption_model": "<caption model id>"}
 
 # =============================================================================
 # CAPTIONFILE_SETTINGS - Caption file metadata options

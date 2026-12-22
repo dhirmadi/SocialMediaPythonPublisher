@@ -3,18 +3,20 @@
 Version: 2.1
 Last Updated: November 8, 2025
 
-## 1. Model Strategy (2025)
-- OpenAI only (MaaS): GPT‑4o / GPT‑4.1 family for all multimodal tasks
-- **Separate models for vision and caption** (v2.1+):
-  - **Vision analysis:** gpt-4o (superior quality for image understanding)
-  - **Caption generation:** gpt-4o-mini (cost-effective, excellent output)
-- Backward compatible: single `model` field still supported
+## 1. Model Strategy
+- OpenAI only (MaaS).
+- **Separate models for vision and caption** (v2.1+), set with `vision_model` and `caption_model` in
+  `OPENAI_SETTINGS` (orchestrated tenants get them from the orchestrator).
+- **Built-in default for both: `gpt-6-luna`** (PUB-129), the model the orchestrator configures
+  platform-wide. Vision runs at reasoning effort `low`, captions at `none`.
+- Reasoning-model request shape (PUB-095): `max_completion_tokens` instead of `max_tokens`, no
+  frequency or presence penalties, `temperature` only on caption calls.
+- The models PUB-129 replaced retire in the OpenAI API on 2027-01-14; they still run until then
+  when configured explicitly.
 - Optional future: local embeddings for deduplication (out of scope for V2)
 
-### Cost-Quality Trade-offs:
-- **Recommended:** `vision_model=gpt-4o` + `caption_model=gpt-4o-mini` (~$4.55 per 1K images) ⭐
-- **Budget:** `model=gpt-4o-mini` for both (~$0.32 per 1K images)
-- **Premium:** Both gpt-4o (~$6.50 per 1K images, not recommended)
+Prices and the measured per-image vision cost for `gpt-6-luna` are in
+[OPENAI_PRICING.md](OPENAI_PRICING.md).
 
 ## 2. Vision Analysis Prompt (OpenAI)
 System:
@@ -84,7 +86,8 @@ no content) when the SD prompt comes from vision, and the old `sd_caption_start`
 - multi-platform captions use `model`.
 
 A reply that is not JSON is asked for once more at the same resolution and detail before the
-fallback pass runs.
+fallback pass runs. A refused, filtered, length-truncated, blank or description-less reply goes
+straight to the fallback pass, and fails the analysis if that pass is unusable too (PUB-132).
 
 ## 3. Caption Prompt (OpenAI)
 System (shipped default, `config/static/ai_prompts.yaml` `caption.system`, PUB-051): the persona is
@@ -140,6 +143,11 @@ Post‑Processing:
 - Monthly prompt refinements based on engagement (future)
 - `scripts/caption_eval.py` is the caption evaluation harness (PUB-049). `--offline` scores the committed
   snapshot in CI; `--nightly` regenerates it against the fixed fixture history with the default prompts.
+- `--nightly` captions only the fixture-history platforms that have their own entry in the static
+  `platform_captions` registry (`generic` does not count), falling back to `telegram` when none does (PUB-134).
+  It passes no model, so it runs on the publisher's built-in default models; each snapshot records them as
+  `caption_model` and `vision_model` (the vision model also judges the best-of-n drafts), and `report.md` repeats
+  them in a `Models: caption=..., vision/judge=...` line.
 - `--rolling` (PUB-102) writes captions the way production does: N independent passes (default 5) over the
   fixture analyses, each caption fed back as that pass's history, with a tenant's `system_prompt`,
   `role_prompt` and `voice_profile` from a `--tenant` JSON file. It writes `run_<i>.json` per pass and a

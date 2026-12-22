@@ -17,32 +17,43 @@ import os
 import random
 import tempfile
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from publisher_v2.db.caption_draft_store import CaptionDraftStore
     from publisher_v2.db.caption_store import CaptionStore
+    from publisher_v2.db.image_catalog_store import ImageCatalogStore
     from publisher_v2.db.publish_store import PublishStore
+    from publisher_v2.services.catalog_hooks import CatalogHooks
 
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings
 from publisher_v2.config.schema import ApplicationConfig
 from publisher_v2.config.static_loader import get_static_config
-from publisher_v2.core.exceptions import AIServiceError, PublishStoreUnavailableError, StorageError
+from publisher_v2.core.exceptions import (
+    AIServiceError,
+    CaptionReplyError,
+    PublishStoreUnavailableError,
+    StorageError,
+    VisionReplyError,
+)
 from publisher_v2.core.models import CaptionSpec, ImageAnalysis, PublishResult, WorkflowResult
 from publisher_v2.services.ai import AIService
+from publisher_v2.services.flow_pick import PickOutcome, pick_order
 from publisher_v2.services.publishers.base import Publisher
+from publisher_v2.services.publishers.unavailable import UnavailablePublisher
 from publisher_v2.services.storage_protocol import StorageProtocol
 
 if TYPE_CHECKING:
     from publisher_v2.services.storage_ops_meter import StorageOpsMeter
     from publisher_v2.services.usage_meter import UsageMeter
 
+from publisher_v2.utils.caption_links import configured_caption_text, has_unlisted_link
 from publisher_v2.utils.captions import (
     angle_history_depth,
     format_caption,
 )
-from publisher_v2.utils.logging import elapsed_ms, log_json, now_monotonic
+from publisher_v2.utils.logging import correlation_id_var, current_correlation_id, elapsed_ms, log_json, now_monotonic
 from publisher_v2.utils.state import (
     load_posted_content_hashes,
     load_posted_hashes,
@@ -62,12 +73,20 @@ class _ImageSelection:
     dropbox_list_ms: int | None
     selection_ms: int | None
     error: str | None = None
+    # PUB-133: one-line reason for an automatic pick ("flow: ..." or "random: <reason>").
+    pick_reason: str | None = None
 
 
 # #139: prefix of the WorkflowResult.error a run returns when the file-based
 # posted state (no publish store) refuses a re-publish. The web layer maps it to
 # a 409 so the operator sees the reason instead of an empty result set.
 ALREADY_PUBLISHED_ERROR = "Already published: "
+
+# PublishResult.error for a platform whose publish copy could not be rendered.
+_VARIANT_FAILED = "variant render failed"
+
+# PublishResult.error for a platform the model wrote no usable caption for.
+NO_VALID_CAPTION = "no valid caption"
 
 
 class WorkflowOrchestrator:
@@ -86,6 +105,8 @@ class WorkflowOrchestrator:
         publish_store: PublishStore | None = None,
         settings: RuntimeSettings | None = None,
         caption_draft_store: CaptionDraftStore | None = None,
+        catalog_hooks: CatalogHooks | None = None,
+        image_catalog_store: ImageCatalogStore | None = None,
     ):
         """Wire the collaborators one run needs.
 
@@ -104,6 +125,10 @@ class WorkflowOrchestrator:
             settings: Runtime tunables, read once here rather than per step (#143).
             caption_draft_store: Optional caption draft store (PUB-100); None makes every
                 draft call a no-op.
+            image_catalog_store: Optional image-catalog store (PUB-131); PUB-133 reads it for the
+                flow-aware pick and records publish history through it.
+            catalog_hooks: Optional image-catalog hooks (PUB-131 phase 2); None leaves the
+                catalog alone and keeps ``analyze`` as the vision entry point.
         """
         self.config = config
         self.storage = storage
@@ -115,6 +140,10 @@ class WorkflowOrchestrator:
         self._caption_store = caption_store
         self._publish_store = publish_store
         self._caption_draft_store = caption_draft_store
+        self._catalog_hooks = catalog_hooks
+        self._image_catalog_store = image_catalog_store
+        # PUB-133: test seam for the flow pick's randomness; None means a fresh ``random.Random()``.
+        self._flow_rng: random.Random | None = None
         # #139: platform -> the leased_at this run stamped, used to fence marks.
         self._lease_tokens: dict[str, datetime] = {}
         # #143: tunables are read once, when the orchestrator is built.
@@ -138,6 +167,27 @@ class WorkflowOrchestrator:
             return False
         return bool((sha256 and sha256 in posted_hashes) or (content_hash and content_hash in posted_content_hashes))
 
+    async def _flow_order(self, candidates: list[tuple[str, str]], image_folder: str, *, managed: bool) -> PickOutcome:
+        """PUB-133: the order to try candidates in, ranked by flow or random with the reason; logs one line."""
+        rng = self._flow_rng or random.Random()  # nosec B311 - image ordering, not security
+        rows = None
+        error: str | None = None
+        fallback: str | None = None
+        if self._settings.flow_pick_disabled:
+            fallback = "disabled"
+        elif self._image_catalog_store is None:
+            fallback = "no_database"
+        elif not managed:
+            fallback = "storage_not_managed"
+        else:
+            try:
+                rows = await self._image_catalog_store.flow_snapshot(self._tenant)
+            except Exception as exc:
+                fallback, error = "catalog_read_error", type(exc).__name__
+        outcome = pick_order(candidates, rows, image_folder, rng, fallback=fallback, error=error)
+        log_json(self.logger, logging.INFO, "flow_pick", **outcome.log_fields)
+        return outcome
+
     async def _select_image(
         self, select_filename: str | None = None, respect_posted_state: bool = True
     ) -> _ImageSelection:
@@ -155,6 +205,7 @@ class WorkflowOrchestrator:
         selected_content_hash = ""
         dropbox_list_ms: int | None = None
         selection_ms: int | None = None
+        pick_reason: str | None = None
 
         if use_metadata:
             list_start = now_monotonic()
@@ -168,7 +219,13 @@ class WorkflowOrchestrator:
             posted_hashes = load_posted_hashes()
             posted_content_hashes = load_posted_content_hashes()
 
-            random.shuffle(images_with_hashes)
+            if not select_filename:
+                outcome = await self._flow_order(
+                    [(name, ch or "") for name, ch in images_with_hashes], image_folder, managed=True
+                )
+                position = {name: i for i, name in enumerate(outcome.order)}
+                images_with_hashes.sort(key=lambda item: position[item[0]])
+                pick_reason = outcome.summary
             images = [name for name, _ in images_with_hashes]
 
             if select_filename:
@@ -258,7 +315,10 @@ class WorkflowOrchestrator:
 
             selection_start = now_monotonic()
             posted_hashes = load_posted_hashes()
-            random.shuffle(images)
+            if not select_filename:
+                outcome = await self._flow_order([(name, "") for name in images], image_folder, managed=False)
+                images = outcome.order
+                pick_reason = outcome.summary
             if select_filename:
                 if select_filename not in images:
                     return _ImageSelection(
@@ -307,7 +367,13 @@ class WorkflowOrchestrator:
 
         selection_ms = elapsed_ms(selection_start)
         return _ImageSelection(
-            selected_image, content, selected_hash, selected_content_hash, dropbox_list_ms, selection_ms
+            selected_image,
+            content,
+            selected_hash,
+            selected_content_hash,
+            dropbox_list_ms,
+            selection_ms,
+            pick_reason=pick_reason,
         )
 
     async def execute(
@@ -323,6 +389,9 @@ class WorkflowOrchestrator:
         On any exit path, leases this run took but never published are marked failed so the
         next run can re-lease them — unless the run held them past the lease TTL, in which
         case another run may already own them and the release is left to the TTL (#139).
+
+        The run uses the current request's ID; outside a request it makes one, which all lines
+        logged during the run carry.
 
         Args:
             select_filename: Publish this specific image instead of picking the next one.
@@ -343,7 +412,30 @@ class WorkflowOrchestrator:
             AIServiceError: Vision or caption generation failed or timed out.
             StorageError: The image or its sidecar could not be read or written.
         """
+        correlation_id = current_correlation_id()
+        if correlation_id is not None:
+            return await self._execute(
+                correlation_id, select_filename, dry_publish, preview_mode, caption_override, caption_overrides
+            )
         correlation_id = str(uuid.uuid4())
+        token = correlation_id_var.set(correlation_id)
+        try:
+            return await self._execute(
+                correlation_id, select_filename, dry_publish, preview_mode, caption_override, caption_overrides
+            )
+        finally:
+            correlation_id_var.reset(token)
+
+    async def _execute(
+        self,
+        correlation_id: str,
+        select_filename: str | None,
+        dry_publish: bool,
+        preview_mode: bool,
+        caption_override: str | None,
+        caption_overrides: dict[str, str] | None,
+    ) -> WorkflowResult:
+        """The run itself, under ``correlation_id``; see ``execute``."""
         caption = ""
         overrides: dict[str, str] = {}
         tmp_path = ""
@@ -359,6 +451,9 @@ class WorkflowOrchestrator:
         reused_captions: dict[str, str] | None = None
         reused_analysis: ImageAnalysis | None = None
         reused_angles: dict[str, str] = {}
+        # PUB-081: the sidecar an every-caption publish read before the AI stage ("" = none).
+        prefetched_sidecar_text: str | None = None
+        sidecar_analysis: ImageAnalysis | None = None
         angles: dict[str, str] = {}
         temp_link = ""
         # #84: re-anchored just before vision runs; initialized here for scope.
@@ -522,8 +617,25 @@ class WorkflowOrchestrator:
                     if reuse is not None:
                         reused_captions, reused_analysis, reused_angles = reuse
 
+            # PUB-081: every caption supplied, so a usable sidecar analysis spares the vision call.
+            if (
+                will_publish
+                and publish_targets
+                and reused_captions is None
+                and self.config.features.analyze_caption_enabled
+                and self._every_target_has_operator_caption(publish_targets, caption_override, caption_overrides)
+            ):
+                prefetch = await self._prefetch_sidecar_analysis(selected_image, selected_hash, correlation_id)
+                if prefetch is not None:
+                    prefetched_sidecar_text, sidecar_analysis = prefetch
+
             # 3. Analyze image with vision AI (feature-gated)
-            if self.config.features.analyze_caption_enabled and not skip_ai_stage and reused_captions is None:
+            if (
+                self.config.features.analyze_caption_enabled
+                and not skip_ai_stage
+                and reused_captions is None
+                and sidecar_analysis is None
+            ):
                 if not preview_mode:
                     log_json(
                         self.logger,
@@ -535,17 +647,55 @@ class WorkflowOrchestrator:
                 analysis_start = now_monotonic()
                 # #84: one shared deadline covers vision AND caption generation.
                 ai_stage_deadline = now_monotonic() + self._settings.ai_stage_timeout_seconds
+                # PUB-131 AC12: a real run with catalog hooks asks for the labels too; preview,
+                # debug and dry-publish keep calling ``analyze`` exactly as before.
+                detailed = (
+                    getattr(self.ai_service.analyzer, "analyze_detailed", None)
+                    if self._catalog_hooks is not None
+                    and not preview_mode
+                    and not dry_publish
+                    and not self.config.content.debug
+                    else None
+                )
                 try:
-                    analysis, vision_usage = await asyncio.wait_for(
-                        self.ai_service.analyzer.analyze(analysis_source),
-                        timeout=max(0.05, ai_stage_deadline - now_monotonic()),
-                    )
+                    if detailed is not None:
+                        vision = await asyncio.wait_for(
+                            detailed(analysis_source),
+                            timeout=max(0.05, ai_stage_deadline - now_monotonic()),
+                        )
+                        analysis, vision_usage = vision.analysis, vision.usage
+                        if self._catalog_hooks is not None:
+                            await self._catalog_hooks.record_analysis(
+                                selected_image, vision, data=sel.content if vision_uses_bytes else None
+                            )
+                    else:
+                        analysis, vision_usage = await asyncio.wait_for(
+                            self.ai_service.analyzer.analyze(analysis_source),
+                            timeout=max(0.05, ai_stage_deadline - now_monotonic()),
+                        )
                 except TimeoutError as exc:
                     raise AIServiceError("ai stage timeout") from exc
+                except AIServiceError as exc:
+                    # PUB-132: a failed vision call still cost tokens.
+                    if self._usage_meter and exc.usage:
+                        await self._usage_meter.emit(exc.usage)
+                    if not isinstance(exc, VisionReplyError) or not self._every_target_has_operator_caption(
+                        publish_targets, caption_override, caption_overrides
+                    ):
+                        raise
+                    # The operator wrote every caption: publish those, without alt text or tags.
+                    log_json(
+                        self.logger,
+                        logging.WARNING,
+                        "vision_unusable_reply_publish_continues",
+                        category=exc.category,
+                        correlation_id=correlation_id,
+                    )
+                    analysis, vision_usage = None, None
                 vision_analysis_ms = elapsed_ms(analysis_start)
                 if self._usage_meter and vision_usage:
                     await self._usage_meter.emit(vision_usage)
-                if not preview_mode:
+                if not preview_mode and analysis is not None:
                     log_json(
                         self.logger,
                         logging.INFO,
@@ -569,9 +719,13 @@ class WorkflowOrchestrator:
                         if skip_ai_stage
                         else "captions reused from sidecar"
                         if reused_captions is not None
+                        else "analysis reused from sidecar"
+                        if sidecar_analysis is not None
                         else "FEATURE_ANALYZE_CAPTION=false"
                     ),
                 )
+                if sidecar_analysis is not None:
+                    analysis = sidecar_analysis
 
             # 4. Generate caption from analysis (feature-gated)
             specs = CaptionSpec.for_platforms(self.config)
@@ -579,6 +733,8 @@ class WorkflowOrchestrator:
             caption = ""
             sd_caption = None
             platform_captions: dict[str, str] = {}
+            # Platforms the model wrote no usable caption for: nothing is sent to them.
+            captionless: set[str] = set()
             # #147: per-platform operator captions win over the legacy single override.
             overrides = {p: c for p, c in (caption_overrides or {}).items() if c and c.strip()}
             if overrides:
@@ -706,11 +862,22 @@ class WorkflowOrchestrator:
                                 history=caption_history,
                                 voice_examples=voice_examples,
                                 history_angles=history_angles,
+                                # Nobody reviews these captions before they are sent.
+                                configured_text=configured_caption_text(self.config),
                             ),
                             timeout=max(0.05, ai_stage_deadline - now_monotonic()),
                         )
                     except TimeoutError as exc:
                         raise AIServiceError("ai stage timeout") from exc
+                    except CaptionReplyError as exc:
+                        # Every platform is reported failed below instead of aborting the run.
+                        platform_captions, sd_caption, angles = {}, None, {}
+                        caption_usages = [exc.usage] if exc.usage else []
+                    except AIServiceError as exc:
+                        if self._usage_meter and exc.usage:
+                            await self._usage_meter.emit(exc.usage)
+                        raise
+                    captionless = set(specs) - set(platform_captions)
                     # Set primary caption from first platform
                     caption = next(iter(platform_captions.values()), "")
                 else:
@@ -760,7 +927,8 @@ class WorkflowOrchestrator:
                     )
                 # PUB-051: the sidecar is written whenever captions were generated, even
                 # with no SD prompt (empty first line), so a partial retry can reuse them.
-                has_generated = bool(sd_caption or caption or platform_captions)
+                # With every caption rejected, the captions an earlier run stored are kept.
+                has_generated = bool(caption or platform_captions or (sd_caption and not captionless))
                 if has_generated and not self.config.content.debug and not dry_publish and not preview_mode:
                     from publisher_v2.services.sidecar import generate_and_upload_sidecar, read_existing_sd_line
 
@@ -810,27 +978,55 @@ class WorkflowOrchestrator:
                     reason="nothing left to publish" if skip_ai_stage else "FEATURE_ANALYZE_CAPTION=false",
                 )
 
+            # Last check before sending, on the exact text: covers every caption no operator supplied.
+            if not overrides and not (caption_override and caption_override.strip()):
+                configured = configured_caption_text(self.config)
+                smart = self.config.features.smart_hashtags_enabled
+                for p in publish_targets:
+                    name = p.platform_name
+                    text = platform_captions.get(name, caption)
+                    if name not in captionless and has_unlisted_link(name, text, configured, smart_hashtags=smart):
+                        captionless.add(name)
+                        log_json(
+                            self.logger,
+                            logging.WARNING,
+                            "caption_rejected",
+                            event="caption_rejected",
+                            platform=name,
+                            reason="unlisted_link",
+                            correlation_id=correlation_id,
+                        )
+
             # 5. Publish in parallel
             if self.config.features.publish_enabled:
                 if enabled_publishers and not self.config.content.debug and not dry_publish and not preview_mode:
                     publish_start = now_monotonic()
-                    context = self._build_publisher_context(analysis)
+                    # Publishers get a temporary copy, so the stored name travels alongside it.
+                    context = {**(self._build_publisher_context(analysis) or {}), "image_filename": selected_image}
                     # #85/#139: the per-platform lease was already claimed above,
                     # before the AI stage, so a partial publish never double-posts
                     # and a web double-click publishes once.
                     # #83: render one variant per publisher we're actually about to
                     # call this run, up front, so no publisher ever mutates the
                     # shared temp file mid-gather.
-                    variant_paths = await self._render_publish_variants(tmp_path, publish_targets)
+                    # An unavailable platform does no I/O and reports its own reason.
+                    captioned = [
+                        p
+                        for p in publish_targets
+                        if p.platform_name not in captionless or isinstance(p, UnavailablePublisher)
+                    ]
+                    variant_paths = await self._render_publish_variants(tmp_path, captioned)
                     # #139: from here on every target gets an explicit mark, so the
                     # finally-release must not also touch them. Cleared after variant
                     # rendering: a failure in there still releases the leases.
                     pending_leases = set()
-                    results = await asyncio.gather(
+                    # A platform whose variant did not render is not sent anything.
+                    rendered_targets = [p for p in publish_targets if p.platform_name in variant_paths]
+                    gathered = await asyncio.gather(
                         *[
                             asyncio.wait_for(
                                 p.publish(
-                                    variant_paths.get(p.platform_name, tmp_path),
+                                    variant_paths[p.platform_name],
                                     format_caption(
                                         p.platform_name,
                                         platform_captions.get(p.platform_name, caption),
@@ -840,12 +1036,22 @@ class WorkflowOrchestrator:
                                 ),
                                 timeout=self._settings.publish_timeout_for(p.platform_name),
                             )
-                            for p in publish_targets
+                            for p in rendered_targets
                         ],
                         return_exceptions=True,
                     )
                     publish_parallel_ms = elapsed_ms(publish_start)
-                    for pub, res in zip(publish_targets, results, strict=True):
+                    results_by_platform = {
+                        p.platform_name: res for p, res in zip(rendered_targets, gathered, strict=True)
+                    }
+                    for pub in publish_targets:
+                        if pub.platform_name not in results_by_platform:
+                            reason = NO_VALID_CAPTION if pub.platform_name in captionless else _VARIANT_FAILED
+                            pr = PublishResult(success=False, platform=pub.platform_name, error=reason)
+                            await self._mark_publish(lease_hash, pub.platform_name, "failed", error=reason)
+                            publish_results[pub.platform_name] = pr
+                            continue
+                        res = results_by_platform[pub.platform_name]
                         if isinstance(res, asyncio.TimeoutError):
                             # The cancelled to_thread upload may still complete
                             # upstream: record as unknown, never auto-retried.
@@ -871,7 +1077,15 @@ class WorkflowOrchestrator:
                         publish_results[pub.platform_name] = pr
                 else:
                     for p in enabled_publishers:
-                        publish_results[p.platform_name] = PublishResult(success=True, platform=p.platform_name)
+                        if isinstance(p, UnavailablePublisher):
+                            # Does no I/O: reports the platform's fixed failure reason.
+                            publish_results[p.platform_name] = await p.publish("", "")
+                        elif p.platform_name in captionless:
+                            publish_results[p.platform_name] = PublishResult(
+                                success=False, platform=p.platform_name, error=NO_VALID_CAPTION
+                            )
+                        else:
+                            publish_results[p.platform_name] = PublishResult(success=True, platform=p.platform_name)
                     if enabled_publishers:
                         publish_parallel_ms = 0
             else:
@@ -919,6 +1133,7 @@ class WorkflowOrchestrator:
                         edit_check_captions={
                             p.platform_name: platform_captions.get(p.platform_name, caption) for p in publish_targets
                         },
+                        existing_sidecar_text=prefetched_sidecar_text,
                     )
                 except Exception:
                     # Error already logged inside the helper; the history save below
@@ -1039,6 +1254,28 @@ class WorkflowOrchestrator:
                     with contextlib.suppress(OSError):
                         save_posted_content_hash(selected_content_hash)
 
+            # PUB-131/PUB-133 seam: a publish has succeeded and the image has not moved yet. PUB-133 records
+            # the publish on the catalog row here (via self._image_catalog_store), so the archive hook below
+            # must keep updating that row in place (store.move) for the column to survive.
+            if (
+                any_success
+                and selected_hash
+                and self._image_catalog_store is not None
+                and not self.config.content.debug
+                and not dry_publish
+                and not preview_mode
+            ):
+                try:
+                    await self._image_catalog_store.mark_published(self._tenant, selected_hash, datetime.now(UTC))
+                except Exception as exc:
+                    log_json(
+                        self.logger,
+                        logging.WARNING,
+                        "flow_pick_history_write_failed",
+                        correlation_id=correlation_id,
+                        error=type(exc).__name__,
+                    )
+
             # 7. Archive if any success and not debug
             archived = False
             if (
@@ -1056,6 +1293,8 @@ class WorkflowOrchestrator:
                         self.config.storage_paths.archive_folder,
                     )
                     archived = True
+                    if self._catalog_hooks is not None:
+                        await self._catalog_hooks.moved(selected_image, source="root", target="archive")
                 except Exception:
                     # Idempotent archive: a previous run may have already moved
                     # the file (state-saved-then-crash before archive completed
@@ -1107,6 +1346,7 @@ class WorkflowOrchestrator:
                 source_url=temp_link if preview_mode else None,
                 sha256=selected_hash if preview_mode else None,
                 image_folder=self.config.storage_paths.image_folder if preview_mode else None,
+                pick_reason=sel.pick_reason if preview_mode else None,
             )
         finally:
             if tmp_path and os.path.exists(tmp_path):  # noqa: ASYNC240 — fast local FS check in finally cleanup
@@ -1287,14 +1527,16 @@ class WorkflowOrchestrator:
         return published
 
     async def _render_publish_variants(self, tmp_path: str, publishers: list[Publisher]) -> dict[str, str]:
-        """Render one resized variant per publisher before the publish gather (#83).
+        """Render one re-encoded variant per publisher before the publish gather (#83).
 
         Widths come from platform_limits.yaml (``resize_width_px``); platforms
-        without a width (e.g. generic) get the untouched source path. Publishers
-        never resize — the same shared temp file used to be rewritten to 1280
-        and 1080 concurrently while email attached it mid-write.
+        without a width get a re-encoded copy at full size. Publish copies are
+        re-encoded without embedded metadata, and the source file is never handed
+        to a publisher: a platform whose render fails is left out of the result.
+        Publishers never resize — the same shared temp file used to be rewritten
+        to 1280 and 1080 concurrently while email attached it mid-write.
         """
-        from publisher_v2.utils.images import ensure_max_width
+        from publisher_v2.utils.images import render_clean_variant
 
         limits = get_static_config().platform_limits
         base, suffix = os.path.splitext(tmp_path)
@@ -1302,34 +1544,84 @@ class WorkflowOrchestrator:
         for publisher in publishers:
             platform = publisher.platform_name
             width = getattr(getattr(limits, platform, None), "resize_width_px", None)
-            if not width:
-                variants[platform] = tmp_path
-                continue
-            out_path = f"{base}.{platform}{suffix}"
             try:
-                await asyncio.to_thread(ensure_max_width, tmp_path, width, out_path)
-                os.chmod(out_path, 0o600)  # noqa: ASYNC240 — fast local FS call
-                variants[platform] = out_path
+                # render_clean_variant removes its own partial output when the save fails.
+                out_path = await asyncio.to_thread(
+                    render_clean_variant, tmp_path, f"{base}.{platform}{suffix}", width or None
+                )
             except Exception:
-                # A failed variant must not sink the publish — fall back to the
-                # source path (pre-#83 behavior minus the concurrent rewrite).
                 log_json(
                     self.logger,
                     logging.WARNING,
                     "publish_variant_render_failed",
                     platform=platform,
                 )
-                variants[platform] = tmp_path
+                continue
+            try:
+                os.chmod(out_path, 0o600)  # noqa: ASYNC240 — fast local FS call
+            except OSError:
+                # Tightening permissions is best effort: the rendered variant is still used.
+                log_json(
+                    self.logger,
+                    logging.WARNING,
+                    "publish_variant_chmod_failed",
+                    platform=platform,
+                )
+            variants[platform] = out_path
         return variants
+
+    async def _read_sidecar_text(self, filename: str) -> str:
+        """The raw sidecar text of ``filename``, or "" when it has no sidecar. May raise."""
+        blob = await self.storage.download_sidecar_if_exists(self.config.storage_paths.image_folder, filename)
+        return blob.decode("utf-8", errors="replace") if blob else ""
 
     async def _read_sidecar_view(self, filename: str) -> dict[str, Any] | None:
         """The rehydrated sidecar view of ``filename``, or None when it has no sidecar. May raise."""
         from publisher_v2.services.sidecar_parser import rehydrate_sidecar_view
 
-        blob = await self.storage.download_sidecar_if_exists(self.config.storage_paths.image_folder, filename)
-        if not blob:
+        text = await self._read_sidecar_text(filename)
+        if not text:
             return None
-        return rehydrate_sidecar_view(blob.decode("utf-8", errors="replace"), source=filename)
+        return rehydrate_sidecar_view(text, source=filename)
+
+    @staticmethod
+    def _analysis_from_sidecar_meta(meta: dict[str, Any]) -> ImageAnalysis:
+        """The tags and alt text a sidecar's metadata recorded, as an ``ImageAnalysis``."""
+        tags = meta.get("tags")
+        alt_text = meta.get("alt_text")
+        return ImageAnalysis(
+            description="",
+            mood="",
+            tags=[str(t) for t in tags] if isinstance(tags, list) else [],
+            alt_text=alt_text if isinstance(alt_text, str) and alt_text.strip() else None,
+        )
+
+    async def _prefetch_sidecar_analysis(
+        self, filename: str, selected_hash: str, correlation_id: str
+    ) -> tuple[str, ImageAnalysis | None] | None:
+        """PUB-081: read the sidecar once before the AI stage of an every-caption publish.
+
+        Returns ``(text, analysis)``: ``text`` is the raw sidecar ("" when there is none), handed
+        on to the override sidecar update so it does not download again; ``analysis`` is rebuilt
+        from the metadata when it holds a non-empty ``tags`` list and either no ``sha256`` or the
+        run's own hash, else None (vision runs). A failed read returns None after a content-free
+        warning, and the run falls back to vision.
+        """
+        try:
+            text = await self._read_sidecar_text(filename)
+            if not text:
+                return text, None
+            from publisher_v2.services.sidecar_parser import rehydrate_sidecar_view
+
+            meta = rehydrate_sidecar_view(text, source=filename).get("metadata") or {}
+        except Exception:
+            log_json(self.logger, logging.WARNING, "analysis_reuse_failed", correlation_id=correlation_id)
+            return None
+        tags = meta.get("tags")
+        recorded_hash = meta.get("sha256")
+        if not isinstance(tags, list) or not tags or (recorded_hash and recorded_hash != selected_hash):
+            return text, None
+        return text, self._analysis_from_sidecar_meta(meta)
 
     def _override_angles(
         self,
@@ -1379,16 +1671,25 @@ class WorkflowOrchestrator:
         captions = {p: generated[p] for p in platforms if isinstance(generated.get(p), str) and generated[p].strip()}
         if len(captions) != len(platforms):
             return None
-        meta = view.get("metadata") or {}
-        tags = meta.get("tags")
-        alt_text = meta.get("alt_text")
-        analysis = ImageAnalysis(
-            description="",
-            mood="",
-            tags=[str(t) for t in tags] if isinstance(tags, list) else [],
-            alt_text=alt_text if isinstance(alt_text, str) and alt_text.strip() else None,
-        )
+        # A stored caption may never have been reviewed: one with an unknown link is written again.
+        configured = configured_caption_text(self.config)
+        smart = self.config.features.smart_hashtags_enabled
+        if any(has_unlisted_link(p, text, configured, smart_hashtags=smart) for p, text in captions.items()):
+            return None
+        analysis = self._analysis_from_sidecar_meta(view.get("metadata") or {})
         return captions, analysis, dict(view.get("caption_angles") or {})
+
+    @staticmethod
+    def _every_target_has_operator_caption(
+        targets: list[Publisher], caption_override: str | None, caption_overrides: dict[str, str] | None
+    ) -> bool:
+        """True when the operator supplied a non-blank caption for every publish target (PUB-132)."""
+        if not targets:
+            return False
+        if caption_override and caption_override.strip():
+            return True
+        supplied = {p for p, c in (caption_overrides or {}).items() if c and c.strip()}
+        return all(t.platform_name in supplied for t in targets)
 
     def _build_publisher_context(self, analysis: ImageAnalysis | None) -> dict[str, Any] | None:
         if analysis is None:
@@ -1472,6 +1773,8 @@ class WorkflowOrchestrator:
             preview_mode=preview_mode,
             dry_run=dry_run,
         )
+        if self._catalog_hooks is not None and not preview_mode and not dry_run:
+            await self._catalog_hooks.moved(filename, source="root", target="keep")
 
     async def remove_image(
         self,
@@ -1490,6 +1793,8 @@ class WorkflowOrchestrator:
             preview_mode=preview_mode,
             dry_run=dry_run,
         )
+        if self._catalog_hooks is not None and not preview_mode and not dry_run:
+            await self._catalog_hooks.removed(filename)
         if self._caption_draft_store is not None and not preview_mode and not dry_run:
             await self._caption_draft_store.close_image(self._tenant, filename, "removed")
 
@@ -1508,13 +1813,15 @@ class WorkflowOrchestrator:
             raise StorageError("Delete feature is disabled via FEATURE_DELETE toggle")
 
         if preview_mode or dry_run:
-            self.logger.info(f"[DRY RUN] Would delete image: {filename}")
+            log_json(self.logger, logging.INFO, "workflow_delete_preview", image=filename)
             return
 
-        self.logger.info(f"Deleting image permanently: {filename}")
+        log_json(self.logger, logging.INFO, "workflow_delete_start", image=filename)
         await self.storage.delete_file_with_sidecar(
             self.config.storage_paths.image_folder,
             filename,
         )
+        if self._catalog_hooks is not None:
+            await self._catalog_hooks.removed(filename)
         if self._caption_draft_store is not None:
             await self._caption_draft_store.close_image(self._tenant, filename, "deleted")

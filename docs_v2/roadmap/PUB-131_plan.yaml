@@ -1,0 +1,146 @@
+version: 1
+roadmap_id: PUB-131
+phase: 1
+summary: >
+  Phase 1 of the image catalog: catalog core in sync mode. Structured vision labels parsed outside
+  ImageAnalysis, deterministic image features, pv2_image_catalog (migration 007), a store that
+  raises on write errors, a shared OpenAI config resolver, and the publisher_v2.tools.catalog CLI
+  (plan, --mode sync, --dry-run, --host, --limit, --folder) with reconciliation, stop rules and a
+  per-tenant advisory lock. Phases 2 (hooks) and 3 (batch, migration 008) are out of this plan.
+
+repo_constraints:
+  allowed_paths:
+    - publisher_v2/src/publisher_v2/services/ai.py
+    - publisher_v2/src/publisher_v2/services/catalog_labels.py        # new
+    - publisher_v2/src/publisher_v2/services/sidecar.py
+    - publisher_v2/src/publisher_v2/services/managed_storage.py
+    - publisher_v2/src/publisher_v2/config/static/ai_prompts.yaml
+    - publisher_v2/src/publisher_v2/config/openai_resolver.py         # new
+    - publisher_v2/src/publisher_v2/web/service.py                     # resolver extraction only
+    - publisher_v2/src/publisher_v2/utils/images.py
+    - publisher_v2/src/publisher_v2/db/models.py
+    - publisher_v2/src/publisher_v2/db/__init__.py
+    - publisher_v2/src/publisher_v2/db/image_catalog_store.py         # new
+    - publisher_v2/src/publisher_v2/tools/catalog.py                  # new
+    - publisher_v2/alembic/versions/007_create_image_catalog.py       # new
+    - publisher_v2/tests/**                                            # test-engineer only
+    - docs_v2/05_Configuration/CONFIGURATION.md                        # operator runbook section
+    - .claude/rules/captions-sidecars.md                               # AC4 exception
+    - docs_v2/roadmap/PUB-131_plan.yaml
+    - docs_v2/roadmap/PUB-131_summary.md
+  excluded_paths:
+    - code_v1/**
+    - docs_v1/**
+    - publisher_v2/src/publisher_v2/core/workflow.py                   # phase 2 hooks
+    - publisher_v2/src/publisher_v2/web/routers/library.py             # phase 2 hooks
+    - publisher_v2/alembic/versions/008_*                              # phase 3
+  dependencies: none added (dHash built with Pillow)
+
+acceptance_criteria:
+  AC1: sync run catalogs a new image (ok, analysis, labels, features, versions); missing sidecar written in the image's own folder
+  AC2: plan includes root/keep/archive (tenant names), excludes remove; --folder and --limit restrict
+  AC3: skip ok rows at current versions with matching size+ETag; include non-ok (attempts < 3), empty description, version change, bytes change
+  AC4: existing sidecar (incl. shared stem) never touched; sidecar_written false
+  AC5a: empty content / message.refusal / finish_reason length|content_filter / empty description -> refused or empty_reply with category
+  AC5b: sync retries empty_reply/refused exactly once at fallback settings; AIServiceError after analyze fallback not retried; max 2 analyze_detailed calls
+  AC6: out-of-list -> other (counted); intensity 1-5 int or "1"-"5" else null; tie_type/rope_material none unless restraint rope
+  AC9: no key, R2 endpoint, signed URL or image bytes in output; errors show class, status, code only
+  AC11: plan and --dry-run write nothing (DB, R2) and call no OpenAI endpoint
+  AC14: labels never reach caption or judge prompts; sync request unchanged apart from label instructions; analyze() wrapper unchanged
+  AC15: summary prints status/category counts, duplicates, moved/removed, tokens, est. cost, substitutions per field
+  AC16: migration 007 creates/drops pv2_image_catalog (008 is phase 3)
+  AC18: reconcile moves row by SHA without OpenAI call; deletes row whose bytes are gone
+  AC19: per-image commit; 3 consecutive fatal OpenAI or DB write errors -> exit 1; missing DB stops all but plan/dry-run
+  AC20: second concurrent run for tenant stops before listing
+
+tasks:
+  - id: T1
+    role: test-engineer
+    title: Red phase - all phase-1 tests from the handoff table, exact names
+    files:
+      - publisher_v2/tests/tools/test_catalog.py
+      - publisher_v2/tests/test_image_catalog_parsing.py
+      - publisher_v2/tests/test_vision_request_builder.py
+      - publisher_v2/tests/test_image_features.py
+      - publisher_v2/tests/test_image_catalog_store.py
+      - publisher_v2/tests/web/test_resolve_openai_config.py
+      - publisher_v2/tests/test_alembic_migrations.py (append)
+      - publisher_v2/tests/caption_pipeline_fakes.py (FakeCompletion finish_reason/refusal, defaults unchanged)
+  - id: T2
+    role: developer
+    title: AI extraction (build_vision_messages, build_vision_request, parse_vision_payload, VisionResult, analyze_detailed) and catalog_labels
+  - id: T3
+    role: developer
+    title: image_features (dHash, EXIF time, size/orientation after exif_transpose)
+  - id: T4
+    role: developer
+    title: ImageCatalog model, migration 007, init_db pool args, image_catalog_store
+  - id: T5
+    role: developer
+    title: resolve_openai_config shared resolver; web service delegates to it
+  - id: T6
+    role: developer
+    title: sidecar folder arg; managed_storage.sidecar_exists
+  - id: T7
+    role: developer
+    title: tools/catalog.py CLI (plan, sync, dry-run, reconcile, stop rules, lock, summary, cost constants)
+  - id: T8
+    role: developer
+    title: Docs - runbook section in CONFIGURATION.md; AC4 exception in .claude/rules/captions-sidecars.md
+  - id: T9
+    role: code-reviewer + security-auditor
+    title: Review and security audit (credentials/config, CLI handling keys)
+
+quality_gates:
+  - uv run ruff format --check .
+  - uv run ruff check .
+  - uv run mypy publisher_v2/src --ignore-missing-imports
+  - uv run pytest -p randomly (random order) --cov; >=85% overall, >=80% on affected modules
+  - existing vision tests pass unchanged (analyze() behaviour preserved)
+  - no real OpenAI or R2 calls in tests
+  - no secrets, config reprs, R2 endpoint or signed URLs in output or logs
+
+merge_gates_owner:
+  - AC14 live check - scripts/caption_sample.py --baseline <main commit> on >=5 images, report in docs_v2/09_Reviews/, owner judged
+
+# ---------------------------------------------------------------------------
+# Phase 2 - hooks and sync after upload (AC12, AC13, AC21). Phase 3 (batch, 008) is parked.
+# ---------------------------------------------------------------------------
+phase_2:
+  status: implemented 2026-12-17 (branch feat/pub-131-phase2)
+  summary: >
+    Catalog upserts after fresh web Analyze and publish-with-vision; folder moves and row deletes on
+    Keep, Remove, publish-archive and library move/delete; upload with overwrite clears size and ETag;
+    a debounced background sync in the web process after successful uploads. One shared folder rule
+    (config/library_folders.py) first. Hooks are best effort.
+  decisions_fixed_by_owner:
+    - daily publish runs in the web app (tenant = runtime.tenant): no CLI-publish special case
+    - Remove deletes the row
+    - CATALOG_SYNC_ON_UPLOAD (default true), CATALOG_SYNC_DEBOUNCE_SECONDS (default 60)
+    - labels stay out of ImageAnalysis and every caption or judge prompt; analyze() unchanged
+  acceptance_criteria:
+    AC12: fresh web Analyze and publish-with-vision upsert the row with labels; sidecar cache hit, preview, debug and dry-publish write nothing; a failed write never fails the action
+    AC13: Keep, publish-archive, library move update the folder; Remove and library delete delete the row; overwrite upload marks the row changed
+    AC21: successful upload requests a debounced sync; one run per burst; response never waits; lock held queues one follow-up; disabled or no DB or no key skips with an INFO line; failures only warn
+  tasks:
+    - {id: P2-T0, role: developer, title: "N4 - config/library_folders.py shared by library router and tools/catalog.py (slash-stripped rule)"}
+    - {id: P2-T1, role: test-engineer, title: "Red phase - handoff phase-2 tests plus hook, scheduler and wiring tests"}
+    - {id: P2-T2, role: developer, title: "services/catalog_hooks.py, ImageCatalogStore.mark_changed, workflow and web service hooks, library route hooks"}
+    - {id: P2-T3, role: developer, title: "services/catalog_sync.py scheduler, web/catalog_sync.py, settings, lifespan shutdown, CatalogRun.lock_held and run_catalog(report=False)"}
+    - {id: P2-T4, role: developer, title: "Nits - describe_error in sidecar.py and web/service.py; expected 412 logged at INFO"}
+    - {id: P2-T5, role: code-reviewer + security-auditor, title: "Review and security audit"}
+    - {id: P2-T6, role: developer, title: "Docs - ARCHITECTURE, SPECIFICATION, roadmap index, CONFIGURATION, IMAGE_CATALOG_REFERENCE, summary"}
+  extra_allowed_paths:
+    - publisher_v2/src/publisher_v2/core/workflow.py
+    - publisher_v2/src/publisher_v2/web/routers/library.py
+    - publisher_v2/src/publisher_v2/web/app.py
+    - publisher_v2/src/publisher_v2/config/runtime_settings.py
+    - publisher_v2/src/publisher_v2/config/library_folders.py          # new
+    - publisher_v2/src/publisher_v2/services/catalog_hooks.py          # new
+    - publisher_v2/src/publisher_v2/services/catalog_sync.py           # new
+    - publisher_v2/src/publisher_v2/web/catalog_sync.py                # new
+    - docs_v2/03_Architecture/ARCHITECTURE.md
+    - docs_v2/02_Specifications/SPECIFICATION.md
+    - docs_v2/02_Specifications/IMAGE_CATALOG_REFERENCE.md
+    - docs_v2/roadmap/README.md
+  dependencies: none added

@@ -7,6 +7,101 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - PUB-123: JSON Log Lines and One ID per Request
+- **Log format:** every line the app writes after startup is one JSON object (`timestamp`, `level`, `logger`, `message`, the event's fields, `correlation_id`, `traceback`). Anything that parses the old `time - name - LEVEL - {json}` layout needs adjusting
+- **Request ID:** taken from a safe `X-Request-ID` or generated, returned in `X-Correlation-ID`, and carried into the workflow, caption history and orchestrator calls
+- **Request line:** one `http_request` line per request (method, route template, status, duration) replaces uvicorn's access line; successful health checks are not logged
+- **Errors and logins:** unexpected errors carry a traceback without exception text; login events show the email address masked
+- **Dependency:** `fastapi>=0.165.0`
+
+### Changed - PUB-116: Validate AI Output and AI Settings Before They Are Used
+- **Captions per platform:** missing, empty and non-text captions are rejected for that platform only; it is reported as `no valid caption`, nothing is sent there and the image is not archived
+- **Links:** on publishes without an operator-supplied caption, a caption with a URL, domain, email address or @mention that is not in the tenant's configured text is not published
+- **Vision fallback:** runs only when the model's reply is unusable, not after a failed request; `vision_fallback_enabled` accepts text booleans
+- **Usage:** tokens of unusable replies are metered, and every caption attempt takes a rate-limiter slot
+
+### Fixed - Email Attachments Keep the Original Filename (#420)
+- **Attachment name:** the image attached to an email has the original file's name; the extension follows the format that is sent
+
+### Security - PUB-111: Strip Location and Device Metadata From Everything That Leaves the System
+- **Publish copies:** every platform gets a re-encoded, upright copy without EXIF, XMP, IPTC or text chunks (ICC profile kept); if that fails, the platform is reported failed and the source file is not sent
+- **Original link:** `temp_url` is returned to admin sessions only and is `null` otherwise; the Full Size button is hidden without it
+- **Thumbnails:** upright, and rendered for every PNG mode
+- **Upload:** images above the pixel limit get 415
+
+### Security - PUB-114: Revocation Takes Effect Within a Stated Bound
+- **Runtime config:** a 404 or "not bound" answer drops the cached entry; an expired entry is served only while the orchestrator is unreachable, for at most 3600 s
+- **Admin session:** counts as admin only while its email address is on the current allowlist
+- **Caption history:** retention keeps its minimum per platform
+- **CLI:** `--tenant` selects the tenant; with a database that holds other tenants' rows it is required (exit code 2)
+
+### Security - PUB-115: Web Request Hardening: Authenticate Before Parsing, Bound Every Body
+- **Auth before body:** publish, voice-profile and library move run their auth checks (unchanged order and status codes) before the JSON body is read, so anonymous invalid JSON gets 401/403 instead of 422
+- **Body cap:** request bodies are capped at 1 MiB (upload keeps its own limit), by declared `Content-Length` and while streaming; oversize bodies get 413 before auth, CSRF and tenant lookup
+- **Headers:** `Permissions-Policy` on every response; `Cache-Control: no-store` on `/api/` responses that set none (thumbnails keep their cache headers)
+- **Orchestrator URL:** `ORCHESTRATOR_BASE_URL` must be https (http only on localhost, 127.0.0.1, ::1)
+- **Login callback:** provider error codes pass through only from a fixed list; the page shows fixed messages, never the raw `auth_error` value
+- **Field limits:** length limits on publish, voice-profile and move request fields (422)
+
+### Security - PUB-112: Verify the SMTP Server's Certificate
+- **Verified TLS:** every SMTP connection uses `ssl.create_default_context()`, so the certificate and host name are checked before login
+- **Ports:** port 465 uses implicit TLS; other ports require STARTTLS; `use_tls=false` on a port other than 465 is refused before connecting
+
+### Fixed - PUB-108: A Credential Failure Must Not Silently Drop a Platform
+- **Platform stays enabled:** a failed or missing credential no longer turns the platform off on the cached tenant service; the platform is reported as a failed result, the image is not archived, and the next publish retries resolution
+- **Debug runs:** an unavailable platform is reported as failed instead of sent
+
+### Security - PUB-113: Secrets Never Reach the Logs
+- **One formatter:** root, uvicorn and fallback log handlers are wrapped in `RedactingFormatter`. Tracebacks list frames and exception class names only; exception arguments, notes and embedded reprs never reach the line; pattern masking runs on the whole formatted line; a formatting failure writes a fixed `log format error: <Class>` line instead of raising
+- **Access lines:** uvicorn access lines drop the query string, so login callback parameters are no longer logged
+- **Process hooks:** warnings and uncaught exceptions (main thread and threads) go through logging; third-party client loggers are pinned to WARNING
+- **Config models:** every config and credential model hides its input in validation errors
+- **Call sites:** publisher failure logs and the CLI completion log carry class descriptions and outcomes only; the log-call guard test also scans `scripts/` and nested handler scopes
+
+### Security - PUB-135: Log the Exception Class, Never Its Text
+- **`describe_error`:** failure logs record `<Class>[ status=<int>][ code=<str>]` of the root cause instead of the exception message, which could quote provider response bodies
+- **Guard:** an AST test fails when a log call inside an `except` block passes exception text instead of `describe_error`
+
+### Changed - PUB-081: Publish Reuses the Sidecar Analysis When Every Caption Is Supplied
+- **Reuse:** a real publish where the operator supplied every caption (or a legacy single `caption_override`) reads the sidecar once before the AI stage. When its metadata holds a non-empty `tags` list and no `sha256` or the run's own hash, publish reuses that analysis and makes no OpenAI call; the skip reason is `analysis reused from sidecar`
+- **Fallback:** a missing, stale or tagless sidecar runs vision as before; a failed read does too and logs `analysis_reuse_failed` (WARNING, correlation id only)
+- **One read:** the text read is handed to the override sidecar update, so the sidecar is still downloaded once. Preview, dry-publish and debug are unchanged
+- Needs `extended_metadata_enabled` on the tenant so sidecars carry tags (turned on for fetlife 2026-12-21). Deployed as v78. Closes #250
+
+### Changed - PUB-134: The Nightly Caption Eval Measures What Production Writes
+- **Platforms:** the nightly captions only platforms with their own entry in the caption registry (`email`, `telegram`); the removed Instagram style is no longer scored
+- **Provenance:** every snapshot records `caption_model` and `vision_model`, and the report carries a `Models:` line
+- **Failure line:** a failed run names the upstream error class, HTTP status and OpenAI error code (`cause=… status=… code=…`) under strict allow-list rules; the upstream message stays withheld
+- **Workflow:** the report artifact is uploaded on every run that was not cancelled, not only on failures
+- **Baseline:** bars re-derived from twenty live `gpt-6-luna` runs on `main` at `8d1ba34`; `closing_question_share` stays fixed at 0.5. The fixtures README compares old and new bars like for like: six loosened, two tightened
+- No production code changed; nothing to deploy
+
+### Added - PUB-133: Flow-Aware Image Pick
+- **Pick:** the daily image follows a flow: a few days in one location, intensity changing gradually. The pure ranker `services/flow_pick.py` orders candidates by location run, five tiers (target location, other location, `other`/null, near-duplicate, uncatalogued) and a soft score. Nothing is stored; the flow follows from the publish history
+- **History:** migration 008 adds `pv2_image_catalog.last_published_at`, keyed by SHA-256. It is written after a publish where any platform succeeded (not preview, debug or dry-publish), before the archive; a failed write logs `flow_pick_history_write_failed` and never fails the publish
+- **Where it applies:** web publish mode (`/api/images/random`, only when `publish_enabled`) and the workflow's automatic pick on managed storage; `select_filename` is unchanged. Any missing prerequisite falls back to random order with a logged reason
+- **Backfill:** `python -m publisher_v2.tools.catalog backfill-history --host <host> [--dry-run]` fills history from `pv2_publish_record`; every writing catalog sync runs it as its last step
+- **Visibility:** one `flow_pick` INFO line per automatic pick (no filename or URL); preview prints the pick reason
+- **Setting:** `FLOW_PICK_DISABLED=1` turns it off
+- Deployed as v74; backfill updated 58 records
+
+### Fixed - PUB-132: An Unusable Vision Reply Fails Instead of Passing as an Empty Analysis
+- **Guard:** a vision reply that is a refusal, content-filtered, cut off by length, empty, missing its description or not JSON raises `VisionReplyError` (an `AIServiceError` with a `category`); the existing fallback pass retries once at the fallback size
+- **Outcome:** if the retry also fails, web Analyze returns an error and writes nothing, and publish posts nothing unless the operator supplied a caption for every target, in which case those captions go out without alt text or tags
+- **Metering:** tokens of failed vision calls are still metered, combined across the fallback
+- Closes #388
+
+### Changed - PUB-130: Emailed Images Capped at 2048 px Wide
+- **Email variant:** the email publisher gets a downsized variant like Telegram does, capped at 2048 px wide after EXIF orientation; aspect ratio and source format are kept, and an image already within the limit is sent unchanged
+- **Config:** `resize_width_px` for `email` in `platform_limits.yaml` and in the `PlatformLimitsConfig.email` default
+- Stored originals keep full resolution. Deployed as v71
+
+### Changed - PUB-129: `gpt-6-luna` Is the Built-In Default Model
+- **Defaults:** with no model configured, vision and captions both run on `gpt-6-luna`, replacing the retiring OpenAI models
+- **One source:** each default is written once in `config/schema.py`; the loader and the benchmark script read it from there
+- **Docs:** no shipped doc or example recommends a retiring model; operators can read in one place what changed and how to keep a model of their own choosing
+- Deployed as v75
+
 ### Added - PUB-105: Several Caption Drafts, One That Breaks No Rule
 - **Setting:** `service_limits.ai.caption_candidates` (default 1, range 1–5; the shipped YAML sets 3)
 - **Rule gate:** with more than one draft, a draft is rejected when a caption is empty, invites the viewer's fantasies, or the PUB-103 judge scores it 1; the draft least similar to recent captions is kept. The judge never ranks passing drafts, and a judge failure never loses a caption
@@ -67,6 +162,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Caption rules:** "happening" instead of "happened", the ending leans to plain statements, and a persona or request that sets a sentence count or ending mix takes precedence (#361)
 - **Measured on the live caption harness (5 runs each, `gpt-6-luna`):** past-tense email captions 0.35 → 0.11; closing-question and machine-tell shares unchanged. Deployed as v55
 
+### Added - PUB-095: Request Shape for Reasoning Models
+- **Adapter:** one pure function adapts requests for model ids starting with `gpt-5`, `gpt-6`, `o1`, `o3` or `o4`: `max_tokens` becomes `max_completion_tokens`, `reasoning_effort` is `low` for vision and `none` for captions where the model accepts it, the penalty parameters are dropped, and `temperature` is sent only at effort `none`
+- **Headroom:** at effort `low` the token cap gains 2048 tokens for reasoning
+- Non-reasoning models keep their request byte for byte. Closes #359
+
 ### Changed - PUB-094: Break the Caption Closing Formula
 - **Closing nudge:** when a platform's three most recent captions all ended with a question, its prompt block asks for a plain statement instead (`needs_closing_nudge`; skipped when the platform mandates a closing)
 - **Observability:** one `caption_closing_nudge` INFO event per caption call lists the nudged platforms, never caption text
@@ -107,6 +207,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dependencies:** Pillow 12.3.0 → 13.0.0 (floor `pillow>=13.0.0`), clearing the 42 Pillow
   advisories; `instagrapi`, `pycryptodomex` and `pysocks` leave the lock
 - Log redaction of Instagram session shapes stays as defence in depth
+
+### Fixed - PUB-090: Auto-Hide Race in the Enqueue e2e Test
+- `test_enqueuing_clears_finished_queue_entries` waits for the dismiss button to be visible before fast-forwarding the auto-hide clock, like its sibling tests, so the e2e job no longer fails intermittently
+- Test-only change; nothing to deploy
+
+### Security - PUB-088: Unblocked Dependency Advisories Cleared
+- **Upgrades:** authlib, joserfc, certifi, filelock and virtualenv locked at or above their fixing versions; `pyproject.toml` floor raised to `authlib>=1.9.1`
+- **Guard:** a test pins the advisory floors in `uv.lock` so a later lock change cannot regress them
+- The remaining pillow advisories were cleared by PUB-089
+
+### Added - PUB-087: Database Server TLS Certificate Verification
+- **CA:** the Hetzner database CA ships in the slug as `certs/hetzner-sqlca.crt` (public certificate only), guarded by a test
+- **Config:** setting `PGSSLMODE=verify-full` and `PGSSLROOTCERT=/app/certs/hetzner-sqlca.crt` makes every connection, web and release-phase migrations alike, refuse a server whose certificate the CA did not sign; documented in `CONFIGURATION.md`, to be set at cutover, not before
+- No Python changes
 
 ### Changed - Caption Eval: Widen the Live Baseline From Five Runs to Ten
 - Caption Eval Nightly was failing its own offline scoring step on about 60% of nights (9 of the

@@ -16,32 +16,25 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from publisher_v2.config.library_folders import resolve_folder
 from publisher_v2.config.runtime_settings import RuntimeSettings
 from publisher_v2.config.schema import StoragePathConfig
+from publisher_v2.services.catalog_hooks import CatalogHooks
 from publisher_v2.services.storage_protocol import ObjectStorageProtocol
 from publisher_v2.utils.logging import log_json
 from publisher_v2.utils.memory_io import reader_over
 from publisher_v2.web.auth import require_admin, require_auth
+from publisher_v2.web.catalog_sync import request_catalog_sync
 from publisher_v2.web.dependencies import get_request_service
+from publisher_v2.web.routing import GuardedRoute, auth_then_admin, check_before_body
 from publisher_v2.web.service import WebImageService
 from publisher_v2.web.settings import get_runtime_settings
 
 logger = logging.getLogger("publisher_v2.web.library")
 
-router = APIRouter(prefix="/api/library", tags=["library"])
-
-
-def _resolved_folder_under_image_root(image_folder: str, configured: str) -> str:
-    """Resolve a storage path that may be a short segment (``archive``) or full key prefix."""
-    root = image_folder.strip("/")
-    cfg = configured.strip("/")
-    if not cfg:
-        return root
-    if cfg.startswith(root + "/") or cfg == root:
-        return cfg
-    return f"{root}/{cfg}"
+router = APIRouter(prefix="/api/library", tags=["library"], route_class=GuardedRoute)
 
 
 def _library_list_prefix(paths: StoragePathConfig, logical: str) -> str:
@@ -50,11 +43,11 @@ def _library_list_prefix(paths: StoragePathConfig, logical: str) -> str:
     if not logical:
         return f"{root}/"
     if logical == "archive":
-        block = _resolved_folder_under_image_root(paths.image_folder, paths.archive_folder)
+        block = resolve_folder(paths, "archive")
     elif logical == "keep":
-        block = _resolved_folder_under_image_root(paths.image_folder, paths.folder_keep or "keep")
+        block = resolve_folder(paths, "keep")
     elif logical == "remove":
-        block = _resolved_folder_under_image_root(paths.image_folder, paths.folder_remove or "reject")
+        block = resolve_folder(paths, "remove")
     else:
         return f"{root}/"
     return f"{block.strip('/')}/"
@@ -86,6 +79,7 @@ def _verify_image_bytes(data: bytes | bytearray | memoryview) -> str:
     # nothing imported that module yet in this process.
     import publisher_v2.utils.images  # noqa: F401
 
+    pixel_limit_detail = "Image exceeds the allowed pixel count"
     try:
         # #136: read the buffer in place — no BytesIO copy of the upload.
         with Image.open(reader_over(data)) as img:
@@ -97,13 +91,22 @@ def _verify_image_bytes(data: bytes | bytearray | memoryview) -> str:
     except Image.DecompressionBombError:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail="Image exceeds the allowed pixel count",
+            detail=pixel_limit_detail,
         ) from None
     except (UnidentifiedImageError, OSError, ValueError):
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail="Uploaded file is not a recognized image",
         ) from None
+
+    # Between MAX_IMAGE_PIXELS and twice that Pillow only warns; refuse that band
+    # with an explicit check instead of a (process-wide, thread-unsafe) warning filter.
+    max_pixels = Image.MAX_IMAGE_PIXELS
+    if max_pixels is not None and width * height > max_pixels:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=pixel_limit_detail,
+        )
 
     if width > _MAX_IMAGE_DIMENSION_PX or height > _MAX_IMAGE_DIMENSION_PX:
         raise HTTPException(
@@ -182,8 +185,8 @@ class LibraryMoveRequest(BaseModel):
     the router assumed before it existed — existing callers are unaffected.
     """
 
-    target_folder: str
-    source_folder: str = "root"
+    target_folder: str = Field(max_length=64)
+    source_folder: str = Field(default="root", max_length=64)
 
 
 class LibraryMoveResponse(BaseModel):
@@ -460,6 +463,12 @@ def _invalidate_listing(service: WebImageService) -> None:
     service.invalidate_image_listing()
 
 
+def _catalog_hooks(service: Any) -> CatalogHooks | None:
+    """The service's catalog hooks (PUB-131), or None; the isinstance guard keeps mock services working."""
+    hooks = getattr(service, "catalog_hooks", None)
+    return hooks if isinstance(hooks, CatalogHooks) else None
+
+
 async def _upload_to_storage(
     service: WebImageService, filename: str, data: bytes | bytearray, content_type: str, overwrite: bool = False
 ) -> dict[str, Any]:
@@ -476,6 +485,9 @@ async def _upload_to_storage(
         )
     await storage.put_object(key, data, content_type)
     _invalidate_listing(service)
+    hooks = _catalog_hooks(service)
+    if overwrite and hooks is not None:
+        await hooks.mark_changed(filename)
     return {"key": key, "size": len(data)}
 
 
@@ -492,6 +504,9 @@ async def _delete_from_storage(service: WebImageService, filename: str) -> dict[
         raise FileNotFoundError(f"File not found: {filename}")
     await storage.delete_object(key)
     _invalidate_listing(service)
+    hooks = _catalog_hooks(service)
+    if hooks is not None:
+        await hooks.removed(filename)
 
     stem = os.path.splitext(filename)[0]
     sidecar_key = f"{folder.strip('/')}/{stem}.txt".lstrip("/")
@@ -506,18 +521,13 @@ async def _delete_from_storage(service: WebImageService, filename: str) -> dict[
 def resolve_library_folder(paths: StoragePathConfig, logical: str) -> str:
     """Resolve a logical folder name (VALID_TARGET_FOLDERS) to a storage key prefix.
 
-    INI-era configs may use short segments; the orchestrator uses full key
-    prefixes — ``_resolved_folder_under_image_root`` normalizes both.
+    The rule lives in ``config.library_folders`` (shared with the catalog, PUB-131), so INI-era
+    short segments and the orchestrator's full prefixes resolve the same way everywhere.
     """
-    if logical == "root":
-        return paths.image_folder
-    if logical == "archive":
-        return _resolved_folder_under_image_root(paths.image_folder, paths.archive_folder)
-    if logical == "keep":
-        return _resolved_folder_under_image_root(paths.image_folder, paths.folder_keep or "keep")
-    if logical == "remove":
-        return _resolved_folder_under_image_root(paths.image_folder, paths.folder_remove or "reject")
-    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid folder: {logical}")
+    try:
+        return resolve_folder(paths, logical)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 async def _move_in_storage(
@@ -555,6 +565,9 @@ async def _move_in_storage(
         )
     await storage.move_object(src_key, dst_key)
     _invalidate_listing(service)
+    hooks = _catalog_hooks(service)
+    if hooks is not None:
+        await hooks.moved(filename, source=source_folder, target=target_folder)
 
     stem = os.path.splitext(filename)[0]
     sidecar_src = f"{src_folder.strip('/')}/{stem}.txt".lstrip("/")
@@ -847,6 +860,7 @@ async def upload_file(
 
     result = await _upload_to_storage(service, filename, data, content_type, overwrite=overwrite)
     log_json(logger, logging.INFO, "library_upload", filename=filename, size=len(data))
+    request_catalog_sync(request, service)
     return LibraryUploadResponse(**result)
 
 
@@ -873,6 +887,7 @@ async def delete_object(
 
 
 @router.post("/objects/{filename}/move", response_model=LibraryMoveResponse)
+@check_before_body(auth_then_admin)
 async def move_object(
     filename: str,
     body: LibraryMoveRequest,

@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from publisher_v2.core.exceptions import StorageError
+from publisher_v2.services.managed_storage import THUMBNAIL_RENDER_VERSION
 from publisher_v2.web.app import app
 from publisher_v2.web.dependencies import get_request_service
 
@@ -385,10 +386,10 @@ async def test_image_response_thumbnail_url_carries_version(managed_service) -> 
     plain = s3.etag(f"{MANAGED_KEY_PREFIX}/plain.jpg")
 
     details = await service.get_image_details("my photo.jpg")
-    assert details.thumbnail_url == f"/api/images/my%20photo.jpg/thumbnail?v={spaced}"
+    assert details.thumbnail_url == f"/api/images/my%20photo.jpg/thumbnail?v={spaced}.{THUMBNAIL_RENDER_VERSION}"
 
     details = await service.get_image_details("plain.jpg")
-    assert details.thumbnail_url == f"/api/images/plain.jpg/thumbnail?v={plain}"
+    assert details.thumbnail_url == f"/api/images/plain.jpg/thumbnail?v={plain}.{THUMBNAIL_RENDER_VERSION}"
 
     details = await service.get_image_details("odd.jpg")
     assert details.thumbnail_url == "/api/images/odd.jpg/thumbnail"
@@ -396,8 +397,8 @@ async def test_image_response_thumbnail_url_carries_version(managed_service) -> 
     # The random-image response is built by the same helper and must agree.
     random_image = await service.get_random_image()
     expected = {
-        "my photo.jpg": f"/api/images/my%20photo.jpg/thumbnail?v={spaced}",
-        "plain.jpg": f"/api/images/plain.jpg/thumbnail?v={plain}",
+        "my photo.jpg": f"/api/images/my%20photo.jpg/thumbnail?v={spaced}.{THUMBNAIL_RENDER_VERSION}",
+        "plain.jpg": f"/api/images/plain.jpg/thumbnail?v={plain}.{THUMBNAIL_RENDER_VERSION}",
         "odd.jpg": "/api/images/odd.jpg/thumbnail",
     }
     assert random_image.thumbnail_url == expected[random_image.filename]

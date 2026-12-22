@@ -92,6 +92,18 @@ class RuntimeConfigCache[K, V]:
         while len(self._data) > self._max_size:
             self._data.popitem(last=False)
 
+    def expires_at(self, key: K) -> float | None:
+        """Return the absolute expiry (epoch seconds) of ``key``'s entry, or None when absent.
+
+        Does not count as a hit or a miss and does not change the entry's LRU position.
+        """
+        entry = self._data.get(key)
+        return None if entry is None else entry.expires_at
+
+    def delete(self, key: K) -> None:
+        """Remove ``key``'s entry, if any, so it can no longer be served (fresh or stale)."""
+        self._data.pop(key, None)
+
     def mark_stale_served(self) -> None:
         """Record that the caller served an expired value because upstream was unavailable.
 

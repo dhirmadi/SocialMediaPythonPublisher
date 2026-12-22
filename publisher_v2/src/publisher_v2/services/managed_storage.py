@@ -23,14 +23,14 @@ import boto3
 from botocore.config import Config as BotoConfig
 from botocore.exceptions import ClientError, EndpointConnectionError
 from botocore.exceptions import ConnectionError as BotoConnectionError
-from PIL import Image
+from PIL import ExifTags, Image, ImageOps
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings
 from publisher_v2.config.schema import ManagedStorageConfig
 from publisher_v2.core.exceptions import StorageError
 from publisher_v2.services.storage_protocol import FileMetadata, ThumbnailFormat, ThumbnailSize
-from publisher_v2.utils.logging import log_json
+from publisher_v2.utils.logging import log_json, safe_error_code
 from publisher_v2.utils.memory_io import reader_over
 
 logger = logging.getLogger("publisher_v2.services.managed_storage")
@@ -68,8 +68,11 @@ _IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
 # PUB-092: an S3 ETag without quotes (multipart included). Only such a value names a
 # stored thumbnail, so nothing else can shape a store key.
 _FINGERPRINT_RE = re.compile(r"[0-9a-fA-F]{32}(-[0-9]+)?")
-# PUB-092: rendered thumbnails persist under <image_folder>/_thumbs/<size>/<etag>.jpg.
+# PUB-092: rendered thumbnails persist under <image_folder>/_thumbs/<size>/<etag>.<render version>.jpg.
 _THUMB_STORE_DIR = "_thumbs"
+# Bumped when thumbnail rendering changes, so earlier renders are neither read from the
+# store nor served from browser cache (the ``?v=`` URL carries it too).
+THUMBNAIL_RENDER_VERSION = "r2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -402,8 +405,11 @@ class ManagedStorage:
             raise StorageError(f"Failed to get metadata for {filename}: {exc}") from exc
 
     @_managed_retry
-    async def write_sidecar_text(self, folder: str, filename: str, text: str) -> None:
+    async def write_sidecar_text(self, folder: str, filename: str, text: str, *, if_absent: bool = False) -> None:
         """Write the UTF-8 caption sidecar next to ``filename``, overwriting any existing one.
+
+        ``if_absent`` (PUB-131) sends ``IfNoneMatch="*"``: an existing sidecar makes the PUT fail
+        with 412 PreconditionFailed (raised as ``StorageError``) instead of being overwritten.
 
         Raises:
             StorageError: The upload failed after retries.
@@ -413,11 +419,13 @@ class ManagedStorage:
             def _upload() -> None:
                 key = self._sidecar_key(folder, filename)
                 self._count_ops()  # PUB-045: count put_object
+                extra: dict[str, str] = {"IfNoneMatch": "*"} if if_absent else {}
                 self.client.put_object(
                     Bucket=self._bucket,
                     Key=key,
                     Body=text.encode("utf-8"),
                     ContentType="text/plain; charset=utf-8",
+                    **extra,
                 )
 
             await asyncio.to_thread(_upload)
@@ -662,7 +670,7 @@ class ManagedStorage:
                         logger,
                         logging.WARNING,
                         "head_object_failed",
-                        code=code or "unknown",
+                        code=safe_error_code(code) or "unknown",
                         key_length=len(key),
                     )
                 return None
@@ -673,6 +681,32 @@ class ManagedStorage:
             }
 
         return await asyncio.to_thread(_head)
+
+    async def sidecar_exists(self, folder: str, filename: str) -> bool:
+        """True when the ``.txt`` sidecar for ``filename`` in ``folder`` exists (PUB-131). One head_object.
+
+        Unlike ``head_object``, only a 404 means "absent": any other answer (403, 503) raises, so a
+        caller that writes only where no sidecar exists never mistakes a fault for absence.
+
+        Raises:
+            StorageError: The HEAD failed with anything but 404.
+        """
+        key = self._sidecar_key(folder, filename)
+
+        def _head() -> bool:
+            self._count_ops()
+            try:
+                self.client.head_object(Bucket=self._bucket, Key=key)
+            except ClientError as exc:
+                if _is_missing_key_error(exc):
+                    return False
+                raise
+            return True
+
+        try:
+            return await asyncio.to_thread(_head)
+        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
+            raise StorageError(f"Failed to check the sidecar for {filename}: {exc}") from exc
 
     async def exists(self, key: str) -> bool:
         """True when the object is present (#142). One head_object, counted."""
@@ -749,7 +783,7 @@ class ManagedStorage:
         """Return the thumbnail bytes and the effective ETag they were rendered from (PUB-092).
 
         Lookup order: the in-memory cache, then the R2 store at
-        ``<folder>/_thumbs/<size>/<etag>.jpg``, then a render from the original (which is
+        ``<folder>/_thumbs/<size>/<etag>.<render version>.jpg``, then a render from the original (which is
         written to the store). With ``version`` (the photo's expected ETag) a memory entry
         counts only when its ETag equals ``version``, and the store is read for ``version``
         without a HEAD. Without it, a HEAD of the original supplies the ETag. The effective
@@ -767,7 +801,7 @@ class ManagedStorage:
 
     def _thumb_store_key(self, folder: str, size: str, etag: str) -> str:
         """The R2 store key of a thumbnail rendered from the original with ``etag`` (PUB-092)."""
-        return self._key(folder, f"{_THUMB_STORE_DIR}/{size}/{etag}.jpg")
+        return self._key(folder, f"{_THUMB_STORE_DIR}/{size}/{etag}.{THUMBNAIL_RENDER_VERSION}.jpg")
 
     async def has_stored_thumbnail(self, folder: str, size: str, etag: str) -> bool:
         """True when the store holds the ``size`` thumbnail for ``etag`` (one HeadObject; PUB-092)."""
@@ -907,7 +941,7 @@ class ManagedStorage:
             size=cache_key[3],
             op=op,
             error=type(cause).__name__,
-            code=code or None,
+            code=safe_error_code(code) or None,
         )
 
     @_managed_retry
@@ -1080,10 +1114,35 @@ def _render_gate(limit: int) -> asyncio.Semaphore:
 def _generate_thumbnail(image_bytes: bytes, size_str: str, fmt_str: str) -> bytes:
     """CPU-bound thumbnail generation with Pillow."""
     dims = _SIZE_MAP.get(size_str, (960, 640))
-    img = Image.open(io.BytesIO(image_bytes))
+    img: Image.Image = Image.open(io.BytesIO(image_bytes))
+    # Fit the box as the image is displayed: swap it when the EXIF orientation turns the image.
+    if img.getexif().get(ExifTags.Base.Orientation) in (5, 6, 7, 8):
+        dims = (dims[1], dims[0])
     img.thumbnail(dims, Image.Resampling.LANCZOS)
+    img = ImageOps.exif_transpose(img) or img
 
     buf = io.BytesIO()
     output_format = "PNG" if fmt_str == "png" else "JPEG"
+    if output_format == "JPEG":
+        img = _rgb_on_white(img)
+    # Start from an empty info dict so no comment or other source metadata is re-written;
+    # a PNG keeps only its transparency.
+    transparency = img.info.get("transparency") if output_format == "PNG" else None
+    img.info = {} if transparency is None else {"transparency": transparency}
     img.save(buf, format=output_format)
     return buf.getvalue()
+
+
+def _rgb_on_white(img: Image.Image) -> Image.Image:
+    """Convert ``img`` to RGB for JPEG, compositing any transparency onto white."""
+    if img.mode == "RGB":
+        return img
+    if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:
+        rgba = img.convert("RGBA")
+        background = Image.new("RGB", rgba.size, (255, 255, 255))
+        background.paste(rgba, mask=rgba.getchannel("A"))
+        return background
+    if img.mode.startswith("I;16"):
+        # Scale 16-bit samples to 8 bits; a plain convert would clip them.
+        img = img.convert("I").point(lambda v: v / 256)
+    return img.convert("RGB")

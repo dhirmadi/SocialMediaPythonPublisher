@@ -423,7 +423,7 @@ def _refuse_if_prompts_are_overridden() -> None:
     from publisher_v2.config.schema import OpenAIConfig
 
     config = load_application_config()
-    defaults = OpenAIConfig(api_key="x")
+    defaults = OpenAIConfig(api_key="sk-placeholder")  # pragma: allowlist secret
     overridden = [
         name
         for name in ("system_prompt", "role_prompt")

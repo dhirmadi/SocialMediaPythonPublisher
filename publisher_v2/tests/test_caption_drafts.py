@@ -25,6 +25,7 @@ from caption_pipeline_fakes import (
     FakeOpenAI,
     ScriptedPublisher,
     SidecarStorage,
+    fake_image_bytes,
     install_fake_openai,
     make_app_config,
     openai_config,
@@ -242,7 +243,7 @@ async def test_workflow_generation_stores_drafts_not_in_preview(monkeypatch: pyt
         _, meta = parse_sidecar_text(storage.sidecars["a.jpg"])
         assert meta is not None
         generated = meta["caption_generated"]
-        expected_sha = hashlib.sha256(b"image-bytes:a.jpg").hexdigest()
+        expected_sha = hashlib.sha256(fake_image_bytes("a.jpg")).hexdigest()
         for row in rows:
             assert row.tenant == "t1"
             assert row.image_filename == "a.jpg"

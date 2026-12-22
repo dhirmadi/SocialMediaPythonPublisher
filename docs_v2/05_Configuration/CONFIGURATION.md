@@ -131,7 +131,7 @@ Runtime tunables below the web/auth bootstrap layer are parsed centrally in `pub
 | `WEB_ADMIN_COOKIE_TTL_SECONDS` | Admin session TTL (60-3600) | 3600 |
 | `WEB_TRUST_FORWARDED_FOR` | Trust the proxy's forwarded headers. Set to `true` **only behind a proxy that appends the real client IP as the rightmost `X-Forwarded-For` entry and sets `X-Forwarded-Proto`** (Heroku router contract). Rate limits key on the rightmost `X-Forwarded-For` entry (everything left of it is client-supplied); the CSRF same-origin check and the Auth0 callback URL take the scheme from `X-Forwarded-Proto` (`http`/`https` only), and only when every value it carries agrees — a header whose values disagree is not trusted and the scheme falls back to the connection's own. **Required on Heroku**: without it every browser `POST` under `/api` returns 403 "CSRF check failed" (#129). | `false` |
 | `DATABASE_URL` | Postgres URL. Enables caption history **and** the per-platform publish records/lease (`pv2_publish_record`, #85). **Absent:** both degrade to the legacy file-based posted-state (`~/.cache/publisher_v2/posted.json`) — no per-platform retry granularity: a partial publish records the image as posted (any-success semantics) and failed platforms are not retried automatically. Concurrent publishes of the same image are then serialized **in-process only** (#139): run a single web worker without a database, or set `DATABASE_URL` so the DB lease covers multi-worker deployments. | (unset) |
-| `PGSSLMODE` | PUB-087: set to `PGSSLMODE=verify-full` so every database connection verifies the server certificate (asyncpg reads this libpq variable because the publisher passes no explicit `ssl` argument; that covers the web dyno and release-phase migrations). **Per app, only where `DATABASE_URL` points at Hetzner:** `fetlife-staging-org` (Hetzner `publisher_staging`) once PUB-087 is deployed there, and `fetlife-production-org` at cutover, in the **same** `config:set` as its Hetzner `DATABASE_URL`. On an app still on Heroku Postgres it breaks every connection, because that certificate is not signed by the Hetzner CA. Removing it silently falls back to asyncpg's default `prefer` (encrypted, not verified). **Never put `sslmode=` or `ssl=` in `DATABASE_URL`:** `sslmode=` raises a `TypeError`, and `ssl=` becomes an explicit `ssl` argument that overrides `PGSSLMODE` and turns verification off. | (unset) |
+| `PGSSLMODE` | PUB-087: set to `PGSSLMODE=verify-full` so every database connection verifies the server certificate (asyncpg reads this libpq variable because the publisher passes no explicit `ssl` argument; that covers the web dyno and release-phase migrations). **Per app, only where `DATABASE_URL` points at Hetzner:** `fetlife-staging-org` (Hetzner `publisher_staging`) and `fetlife-production-org`, both now on Hetzner. Set it in the **same** `config:set` as a Hetzner `DATABASE_URL`. On an app still on Heroku Postgres it breaks every connection, because that certificate is not signed by the Hetzner CA. Removing it silently falls back to asyncpg's default `prefer` (encrypted, not verified). **Never put `sslmode=` or `ssl=` in `DATABASE_URL`:** `sslmode=` raises a `TypeError`, and `ssl=` becomes an explicit `ssl` argument that overrides `PGSSLMODE` and turns verification off. | (unset) |
 | `PGSSLROOTCERT` | PUB-087: CA bundle for `verify-full`: `PGSSLROOTCERT=/app/certs/hetzner-sqlca.crt` (the Hetzner CA, committed at `certs/hetzner-sqlca.crt`). Set together with `PGSSLMODE`. Pointing it at a missing file fails every connection. Check after setting: a one-off dyno with `PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt` must fail with `CERTIFICATE_VERIFY_FAILED`. | (unset) |
 | `PUBLISH_TIMEOUT_SECONDS` | Default per-publisher timeout (min 5s) | 120 |
 | `PUBLISH_TIMEOUT_<PLATFORM>_SECONDS` | Per-platform publish timeout override (e.g. `PUBLISH_TIMEOUT_TELEGRAM_SECONDS`) | (default timeout) |
@@ -140,6 +140,9 @@ Runtime tunables below the web/auth bootstrap layer are parsed centrally in `pub
 | `PUBLISH_CLAIM_TIMEOUT_SECONDS` | Budget for the publish-store claim (the `posted_platforms` + `acquire_lease` pair) at the start of a publishing run (PUB-047). **If the claim fails or exceeds this budget while `DATABASE_URL` is set, the run aborts and publishes nothing** — it no longer falls open and publishes without a lease. The CLI exits 1 and the run logs `publish_store_unavailable`; `POST /api/publish` returns 200 with `any_success=false` and an empty `results`, not a 500. No effect when no publish store is configured | 10.0 |
 | `DB_CONNECT_TIMEOUT_SECONDS` | asyncpg connection timeout passed as `connect_args["timeout"]` (PUB-047). Bounds how long a new Postgres connection may take to establish | 10.0 |
 | `DB_COMMAND_TIMEOUT_SECONDS` | asyncpg per-statement timeout passed as `connect_args["command_timeout"]` (PUB-047). Bounds every DB call, including `CaptionStore` calls that are not covered by `PUBLISH_CLAIM_TIMEOUT_SECONDS` | 30.0 |
+| `FLOW_PICK_DISABLED` | PUB-133 kill switch. `1`, `true`, `yes` or `on` (any case) turns the flow-aware pick off: the workflow and the web publish-mode pick go back to random order and log `flow_pick` with `mode=random_fallback reason=disabled` | off |
+| `CATALOG_SYNC_ON_UPLOAD` | Web only (PUB-131 phase 2): after a successful library upload, start a background catalog sync once uploads stop. `false` turns it off. Needs `DATABASE_URL`, managed storage and an OpenAI key; without them nothing runs and an INFO line `catalog_sync_skipped` gives the reason | true |
+| `CATALOG_SYNC_DEBOUNCE_SECONDS` | Quiet period after the last successful upload before the catalog sync starts, so a queue of N files gives one run (PUB-131). Below 0 is treated as 0 | 60 |
 | `WEB_IMAGE_CACHE_TTL_SECONDS` | Override web image-listing cache TTL | (from static config) |
 | `WEB_THUMBNAIL_CACHE_TTL_SECONDS` | Managed-storage thumbnail cache TTL. A hit inside the TTL costs zero storage ops; past it the object's ETag is re-checked (#140). The cache is **per process** and is invalidated by writes made through that same process — run a single web worker, or lower the TTL, if you scale out | 900 |
 | `WEB_THUMBNAIL_MAX_CONCURRENCY` | Process-wide cap on managed-storage thumbnail renders (download + Pillow) in flight at once, shared by all tenants. Cache hits are not counted. Each render logs `queue_wait_ms`/`render_ms` (`thumbnail_render`): raise the cap if waits approach the 30 s router timeout, lower it if memory nears the dyno quota (#345). Default raised from 3 to 6 in PUB-092, matching production (v45) | 6 |
@@ -167,7 +170,7 @@ any 512 MB dyno that serves the admin grid. All three have been live on `fetlife
   `WEB_THUMBNAIL_MAX_CONCURRENCY`.
 
 **Thumbnail store (PUB-092).** Managed storage keeps every rendered thumbnail in R2 at
-`<image_folder>/_thumbs/<size>/<etag>.jpg`, so `_thumbs` cannot be used as a keep, remove or archive
+`<image_folder>/_thumbs/<size>/<etag>.r2.jpg`, so `_thumbs` cannot be used as a keep, remove or archive
 folder name. To pre-build a tenant's store (the `w256h256` grid and `w960h640` preview sizes) run the
 backfill with the same `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT_URL`, `R2_BUCKET_NAME`
 (and optional `R2_REGION`) as `tools/migrate_storage.py`:
@@ -181,6 +184,96 @@ It skips thumbnails already stored, renders at most `WEB_THUMBNAIL_MAX_CONCURREN
 JSON summary (`built`, `skipped`, `failed`; `would_build` with `--dry-run`, which writes nothing).
 Stored thumbnails are not deleted when a photo is deleted or moved (a move reuses them, since the copy keeps
 its ETag); orphans are about 9 KB each.
+
+**Flow-aware pick (PUB-133).** The daily image is ranked from the catalog labels and the publish
+history (`pv2_image_catalog.last_published_at`). Release steps: deploy (migration 008 runs on release,
+or `alembic upgrade head`), then fill the history from older posts once, on a one-off dyno:
+
+```bash
+uv run python -m publisher_v2.tools.catalog backfill-history --host <tenant host> --dry-run  # counts only
+uv run python -m publisher_v2.tools.catalog backfill-history --host <tenant host>
+```
+
+It prints one JSON line: `status`, `hashes_matched`, `hashes_unmatched`, `records_updated`, `dry_run`.
+It is idempotent and never moves a timestamp backwards; it needs no OpenAI key. Every writing catalog
+sync runs the same backfill as its last step. On Eco, ping `/health/live` during a long one-off run.
+
+- **Kill switch:** set `FLOW_PICK_DISABLED=1` and restart the web dyno. The pick is random again.
+- **Reading the `flow_pick` log.** One INFO line per automatic pick (workflow, or web publish mode).
+  Fields: `mode` (`flow` or `random_fallback`), `reason` (the fallback reason: `disabled`,
+  `no_database`, `storage_not_managed`, `catalog_read_error`, `catalog_empty`,
+  `no_catalogued_candidates`), `candidates` (listing size), and for `mode=flow` the target location,
+  run length `r` of target `T`, `continue` or `switch`, previous and chosen intensity, the chosen tier
+  and the candidate count per tier. It never carries a filename or URL. A wrong location label
+  breaks a run for a day; look for an unexpected `switch`. A read error logs the exception class only.
+- **Preview** (`--preview`) prints the pick reason, for example `flow: window, run 3/4 (continue),
+  intensity 2->3, tier 1`, and writes nothing.
+
+**Image catalog (PUB-131).** `tools/catalog.py` analyses each image once with the vision model and keeps
+the result in `pv2_image_catalog`: the full analysis, fixed labels (location, restraint, tie type, rope
+material, pose, framing, colour mode, light key, intensity, face visibility), deterministic features
+(size, orientation, dHash, EXIF capture time) and the model, prompt and schema versions. Apply migration
+007 (`alembic upgrade head`) on the live database first. Code that reads the catalog: see
+[IMAGE_CATALOG_REFERENCE.md](../02_Specifications/IMAGE_CATALOG_REFERENCE.md).
+
+```bash
+uv run python -m publisher_v2.tools.catalog plan --host <tenant host>                  # read-only
+uv run python -m publisher_v2.tools.catalog --mode sync --host <tenant host> --dry-run # reads and hashes only
+uv run python -m publisher_v2.tools.catalog --mode sync --host <tenant host>           # analyse and write
+```
+
+- `--host`: the tenant host as the web app sees it. Config comes from the orchestrator when
+  `ORCHESTRATOR_BASE_URL` is set (it also needs `ORCHESTRATOR_SERVICE_TOKEN`), otherwise from the
+  environment as tenant `default`. The OpenAI key is resolved the same way as for web Analyze.
+- `--folder root|keep|archive`: analyse one folder only (default: all three, by the tenant's configured
+  names). The remove folder is never catalogued.
+- `--limit N`: analyse at most N planned images.
+- `--folder` and `--limit` narrow only what is analysed. Reconciliation always lists root, keep and
+  archive, so a row whose image moved to another folder is followed, not deleted.
+- `--dry-run`: downloads and hashes the planned images; writes no row, nothing to R2, calls no OpenAI.
+- **Plan first.** `plan` lists the folders, follows moved images to their new path (by size and ETag,
+  else by downloading and hashing same-size images that have no row), counts rows whose image is gone, and prints one JSON line: `selected`, `reasons` (`new`, `changed`, `outdated`, `retry`,
+  `empty`), `moved`, `removed` and `estimated_cost_usd`. It writes nothing. A sync run then analyses only
+  what the plan selects: images that are new, changed, analysed at an older version, with an empty
+  description, or not `ok` with fewer than 3 attempts.
+- **Sync** analyses one image at a time and commits its row before the next image, so a rerun after a
+  crash picks up where it stopped. An unusable reply (PUB-132 `VisionReplyError`) is stored with its
+  category: `refusal` and `content_filter` as `refused`; `length`, `empty_reply` and
+  `empty_description` as `empty_reply`; `json_decode_error` (including a truncated partial-JSON reply)
+  as `failed`/`openai`. At most 2 vision passes per image: the analyzer's own fallback, or, when that
+  is off, one more catalog call at the fallback settings. The same bytes at a second path copy the first row's analysis without an OpenAI call
+  (`duplicates`). A missing sidecar is written beside the image with a conditional PUT
+  (`If-None-Match: *`); an existing sidecar is never touched, and if the sidecar check fails with
+  anything but 404 the write is skipped. A failed download keeps the row's earlier analysis.
+  The summary line adds `status`, `categories`, `tokens` and `substitutions` (labels stored as `other`
+  or null).
+- **Where to run it.** A Heroku one-off dyno of the app, which already holds the orchestrator service
+  credentials and `DATABASE_URL`: `heroku run --app <app> -- python -m publisher_v2.tools.catalog ...`.
+  A full sync run takes about 1.5 h. The command opens at most 2 database connections.
+- **One run per tenant.** Every command, `plan` included, holds a Postgres advisory lock for its tenant.
+  A second run, or a `plan` started while a sync holds the lock, stops with "a catalog run is already
+  active" before listing anything.
+- **Stop rules.** Without a database every step except `plan` and `--dry-run` stops at once. A listing
+  failure stops the run. A failed download (`storage`), an undecodable image (`decode`) or an OpenAI
+  error (`openai`) marks that image `failed` and the run goes on. Three non-retryable OpenAI errors in a
+  row (401, 403, or 429 `insufficient_quota`) or three database write failures in a row stop the run
+  with exit code 1, after printing the summary. Any setup error (config, database, lock) exits 1 with
+  one line, `catalog: <class status code>`. Errors show only class, HTTP status and API error code.
+  `plan` and `--dry-run` never fetch the OpenAI key.
+- **Cost.** The estimate uses dated per-model prices in `tools/catalog.py` (`PRICES_AS_OF`). For
+  gpt-6-luna the whole library costs about $2 one image at a time.
+- **Sync after uploads (phase 2).** A successful web upload requests a sync of the web app's tenant. It
+  starts once no upload has succeeded for `CATALOG_SYNC_DEBOUNCE_SECONDS`, runs in the web process
+  (reconciliation plus new, changed and failed images) and never delays the upload response. If the
+  tenant lock is held, one follow-up run waits for it (it retries every 30 seconds for up to an hour, then gives up with a warning; the next upload starts again). The run is a full sync with no cap: if hundreds of images are waiting (a backlog, a new model or schema version), the upload that triggers it starts paid vision calls for all of them, so clear a large backlog with the CLI first. A failed run logs a warning (class, status and code
+  only) and the next upload or a CLI sync resumes it. It needs at most 2 database connections.
+  **Eco caveat:** a web dyno idles after 30 minutes without web traffic, and a sync still running then can
+  be killed. Rows commit per image, so the next trigger resumes it, but after a very large upload (a few
+  hundred images) run the CLI sync instead, pinging `/health/live` every 10 minutes as in the production
+  backfill notes in `roadmap/PUB-131_summary.md`.
+- **Tie check before the full run.** Run `--mode sync --host <tenant host> --limit 50`, then check about
+  20 `tie_type` labels by hand. If fewer than about 70% are right, `tie_type` stays stored but is
+  documented as unreliable, and the later planner must not rely on it.
 
 ### Removed
 
@@ -249,33 +342,50 @@ confirmation_tags_nature = short, lowercase, human-friendly topical nouns; no ha
 
 ## 3. OpenAI Model Selection (v2.1+)
 
-### Recommended Configuration (Optimal Quality/Cost):
-```ini
-vision_model = gpt-4o           ; Superior vision analysis
-caption_model = gpt-4o-mini     ; Excellent captions at low cost
+Models are set in the `OPENAI_SETTINGS` JSON env var. Both keys are optional:
+
+```bash
+OPENAI_SETTINGS={"vision_model": "gpt-6-luna", "caption_model": "gpt-6-luna"}
 ```
-**Cost:** ~$4.55 per 1,000 images | **Quality:** ⭐⭐⭐⭐⭐
 
-### Budget Configuration:
-```ini
-model = gpt-4o-mini             ; Good quality for both tasks
-```
-**Cost:** ~$0.32 per 1,000 images | **Quality:** ⭐⭐⭐⭐
+| Key | Default | Request shape |
+|-----|---------|---------------|
+| `vision_model` | `gpt-6-luna` | Reasoning effort `low`, `max_completion_tokens` (PUB-095) |
+| `caption_model` | `gpt-6-luna` | Reasoning effort `none`, `temperature` kept (PUB-095) |
 
-### Cost Comparison (per 1,000 images):
-- **Both gpt-4o-mini:** $0.32 (budget mode)
-- **Split (gpt-4o + gpt-4o-mini):** $4.55 ⭐ RECOMMENDED
-- **Both gpt-4o:** $6.50 (overkill, not recommended)
+- The defaults are declared once, in `config/schema.py` (`DEFAULT_VISION_MODEL`,
+  `DEFAULT_CAPTION_MODEL`); the env loader reads them from there.
+- The API key is the flat `OPENAI_API_KEY` env var. Never put it in the `OPENAI_SETTINGS` JSON; an
+  `api_key` key there is ignored.
+- A legacy single `model` key in `OPENAI_SETTINGS` is ignored. An operator who set only `model` was
+  already running on the defaults.
+- Vision and caption models stay separately configurable. An explicit `null` or `""` fails
+  validation.
+- Vision quality of `gpt-6-luna` was not measured against the previous vision default; caption
+  quality and cost were compared in PUB-095.
+- Prices: [OPENAI_PRICING.md](../07_AI/OPENAI_PRICING.md).
 
-### When to Use Each:
-- **Photography/Art:** Use `gpt-4o` for vision (subtle details matter)
-- **Casual/Social:** `gpt-4o-mini` for both (budget-friendly)
-- **Production:** Split configuration (best quality/cost ratio)
+### Upgrade note: new defaults (PUB-129)
 
-### Backward Compatibility:
-- Legacy `model` field still supported
-- If only `model` is specified, it's used for both vision and caption
-- New configs should use `vision_model` and `caption_model`
+From PUB-129, both built-in defaults are `gpt-6-luna` (vision at reasoning effort `low`, caption at
+`none`). The previous defaults are retiring models that stop working in the OpenAI API on
+2027-01-14.
+
+- Explicitly configured models are unaffected: a `vision_model`, `caption_model` or
+  `sd_caption_model` you set (in `OPENAI_SETTINGS` or from the orchestrator) is used as given.
+- Only a deployment that sets no model changes. To keep a model of your own choosing, pin both:
+
+  ```bash
+  OPENAI_SETTINGS={"vision_model": "<vision model id>", "caption_model": "<caption model id>"}
+  ```
+
+- Image catalog: rows written by a default-reliant deployment carry the old vision model as
+  `model_version`, so the next catalog sync marks every one outdated and re-analyses (and bills)
+  every image. Pin `vision_model` to the model the rows were written with to keep them, or budget a
+  full re-sync at the per-image rate in [OPENAI_PRICING.md](../07_AI/OPENAI_PRICING.md) section 3.
+  Orchestrated production already writes `gpt-6-luna` rows.
+- A pinned retiring model stops working on 2027-01-14; there is no automatic fallback to another
+  model.
 
 ## 4. Stable‑Diffusion Caption Sidecar (v2.4+)
 
@@ -285,7 +395,7 @@ Generate an additional fine‑art, PG‑13 training caption and write `<image>.t
 [openAI]
 sd_caption_enabled = true                 ; Master switch (default: true)
 sd_caption_single_call_enabled = true     ; Single JSON call with {caption, sd_caption}
-sd_caption_model = gpt-4o-mini            ; Optional override (defaults to caption_model)
+sd_caption_model = gpt-6-luna             ; Optional override (defaults to caption_model)
 sd_caption_system_prompt = ...            ; Optional override
 sd_caption_role_prompt = ...              ; Optional override
 
@@ -306,7 +416,8 @@ Behavior:
 
 - Dropbox folder must start with `/`
 - `OPENAI_API_KEY` must start with `sk-`
-- Model names must start with `gpt-4`, `gpt-3.5`, `o1`, or `o3`
+- Model names (`vision_model`, `caption_model`) must be non-empty printable ASCII with no whitespace; no
+  prefix allow-list (`config/schema.py` `validate_model_names`, #81)
 - If Telegram enabled, both token and channel ID are required
 - Feature toggle values must be valid booleans (`true/false/1/0/yes/no/on/off`)
 - Keep/remove folder names must not contain path separators or `..`
@@ -406,7 +517,7 @@ PYTHONPATH=publisher_v2/src uv run python publisher_v2/src/publisher_v2/app.py \
 | `STORAGE_PATHS` | Dropbox folder configuration | For env-first mode |
 | `PUBLISHERS` | Publisher array (telegram, fetlife) | For env-first mode |
 | `EMAIL_SERVER` | SMTP configuration (for email publishers) | If email publisher used |
-| `OPENAI_SETTINGS` | AI model settings | No (has defaults) |
+| `OPENAI_SETTINGS` | AI model settings | Yes (`{}` is valid; every key is optional) |
 | `CAPTIONFILE_SETTINGS` | Caption file metadata options | No |
 | `CONFIRMATION_SETTINGS` | Email confirmation behavior | No |
 | `CONTENT_SETTINGS` | Hashtags, archive, debug flags | No |
@@ -424,6 +535,7 @@ TELEGRAM_BOT_TOKEN=123456:ABC-xxx
 # JSON env vars
 STORAGE_PATHS={"root": "/Photos/MySocialMedia"}
 PUBLISHERS=[{"type": "telegram", "channel_id": "@my_channel"}]
+OPENAI_SETTINGS={}
 ```
 
 ### 8.4 Example: Full FetLife/Email Configuration
@@ -441,8 +553,11 @@ STORAGE_PATHS={"root": "/Photos/MySocialMedia", "archive": "sent", "keep": "favo
 PUBLISHERS=[{"type": "fetlife", "recipient": "user@fetlife.com", "caption_target": "subject", "subject_mode": "normal"}]
 EMAIL_SERVER={"sender": "mybot@gmail.com", "smtp_server": "smtp.gmail.com", "smtp_port": 587}
 
-# Optional (#97 stage 3): "use_tls" (default true, STARTTLS) and "smtp_username"
-# (login user; defaults to sender). Orchestrator mode maps email_server.use_tls /
+# Optional (#97 stage 3): "use_tls" (default true) and "smtp_username"
+# (login user; defaults to sender). Port 465 uses implicit TLS (use_tls ignored);
+# any other port uses STARTTLS and requires use_tls true (false is refused with
+# "SMTP requires TLS: enable use_tls or use port 465"). The server certificate
+# and host name are verified. Orchestrator mode maps email_server.use_tls /
 # email_server.username to the same fields. SMTP socket timeout comes from
 # service_limits.yaml smtp.timeout_seconds (fallback 30s).
 CONFIRMATION_SETTINGS={"confirmation_to_sender": true, "confirmation_tags_count": 5}

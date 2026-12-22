@@ -337,3 +337,10 @@ def _wrap_text(text: str, max_width: int) -> list[str]:
         lines.append(current_line)
 
     return lines
+
+
+def print_pick_reason(reason: str) -> None:
+    """Print the one-line reason the image was picked (flow ranking or random fallback)."""
+    print("\n🎯 PICK REASON")
+    print("─" * 70)
+    print(f"  {reason}")

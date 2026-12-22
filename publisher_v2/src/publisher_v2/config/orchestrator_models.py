@@ -23,7 +23,7 @@ class OrchestratorAuth(BaseModel):
     - Publisher treats this primarily as an authorization allowlist + enable/disable flag.
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     provider: str | None = None
     enabled: bool = False
@@ -41,7 +41,7 @@ class OrchestratorFeatures(BaseModel):
     ``content.voice_profile`` (see ``feature_kwargs``).
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     publish_enabled: bool = False
     analyze_caption_enabled: bool = False
@@ -64,7 +64,7 @@ class OrchestratorStoragePaths(BaseModel):
     when the orchestrator does not pin them.
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     root: str
     archive: str | None = None
@@ -75,7 +75,7 @@ class OrchestratorStoragePaths(BaseModel):
 class OrchestratorStorage(BaseModel):
     """Storage backend selection: provider, secret reference and folder paths."""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     provider: str
     credentials_ref: str
@@ -90,7 +90,7 @@ class OrchestratorPublisher(BaseModel):
     the same type. ``config`` holds the non-secret, type-specific settings.
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     id: str
     type: str
@@ -106,7 +106,7 @@ class OrchestratorEmailServer(BaseModel):
     the password itself.
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     host: str
     port: int = 587
@@ -125,7 +125,7 @@ class OrchestratorAI(BaseModel):
     cheaper fallback pass.
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     credentials_ref: str | None = None
     vision_model: str | None = None
@@ -150,7 +150,7 @@ class OrchestratorAI(BaseModel):
 class OrchestratorCaptionFile(BaseModel):
     """Sidecar/caption-file options: extended metadata and the artist alias to stamp."""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     extended_metadata_enabled: bool | None = None
     artist_alias: str | None = None
@@ -159,7 +159,7 @@ class OrchestratorCaptionFile(BaseModel):
 class OrchestratorConfirmation(BaseModel):
     """Settings for the confirmation email sent back after a publish."""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     confirmation_to_sender: bool | None = None
     confirmation_tags_count: int | None = None
@@ -173,7 +173,7 @@ class OrchestratorContent(BaseModel):
     ``features.voice_matching_enabled`` is unset.
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     hashtag_string: str | None = None
     archive: bool | None = None
@@ -189,7 +189,7 @@ class OrchestratorConfigV1(BaseModel):
     themselves are no longer accepted (#97 stage 4).
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     features: OrchestratorFeatures
     storage: OrchestratorStorage
@@ -202,7 +202,7 @@ class OrchestratorConfigV2(OrchestratorConfigV1):
     falls back to Publisher defaults.
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     auth: OrchestratorAuth | None = None
     publishers: list[OrchestratorPublisher] = Field(default_factory=list)
@@ -221,7 +221,7 @@ class OrchestratorRuntimeResponse(BaseModel):
     ``ttl_seconds`` is how long the caller may serve this payload from cache.
     """
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
 
     schema_version: int = 1
     tenant: str

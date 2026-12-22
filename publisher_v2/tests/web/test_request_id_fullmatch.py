@@ -11,6 +11,7 @@ from collections.abc import Callable
 
 import httpx
 import pytest
+from admin_identity import ADMIN_EMAIL
 
 from .conftest import RealAppEnv
 
@@ -30,7 +31,7 @@ async def _correlation_id(header: str) -> str:
     async with httpx.AsyncClient(
         transport=transport,
         base_url="http://testserver",
-        cookies={ADMIN_COOKIE_NAME: mint_admin_cookie_value(host="testserver")},
+        cookies={ADMIN_COOKIE_NAME: mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL)},
     ) as client:
         response = await client.get("/api/images/img.jpg", headers={"X-Request-ID": header})
     assert response.status_code == 200, (response.status_code, response.text[:200])

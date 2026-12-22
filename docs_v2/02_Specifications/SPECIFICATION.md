@@ -111,7 +111,7 @@ Runtime-checkable `Protocol`; `DropboxStorage` and `ManagedStorage` both satisfy
 - `supports_content_hashing() -> bool` (selects the metadata-based dedup path in `WorkflowOrchestrator._select_image`)
 
 ### AI (`publisher_v2.services.ai`, OpenAI only)
-- **`VisionAnalyzerOpenAI.analyze(url) -> tuple[ImageAnalysis, AIUsage | None]`** — cost-optimized (PUB-041): downloads+resizes to `vision_max_dimension` px and sends with `vision_detail` (default 2048px/`high` since PUB-104; was 1024px/`low`); on failure, when `vision_fallback_enabled`, retries once at `vision_fallback_max_dimension`/`vision_fallback_detail` (default 2048px/`high`) and returns combined usage. Uses `response_format={"type": "json_object"}`; a non-JSON response is retried once at the same resolution/detail (PUB-051), then raises rather than fabricating a description from raw text (prevents attacker-controlled image-overlay text from reaching captions). Since PUB-051 one call carries two registers: the neutral `vision.system` prompt (metadata, `alt_text`, `sd_caption`) and an `OWNER-VOICE SECTION:` governing `sensory_detail`/`mood_note` with a senses pool seeded from the image bytes' SHA-256.
+- **`VisionAnalyzerOpenAI.analyze(url) -> tuple[ImageAnalysis, AIUsage | None]`** — cost-optimized (PUB-041): downloads+resizes to `vision_max_dimension` px and sends with `vision_detail` (default 2048px/`high` since PUB-104; was 1024px/`low`); when the model answers but the reply is unusable and `vision_fallback_enabled` is set, retries once at `vision_fallback_max_dimension`/`vision_fallback_detail` (default 2048px/`high`) and returns combined usage. Uses `response_format={"type": "json_object"}`; a non-JSON response is retried once at the same resolution/detail (PUB-051; not when `finish_reason` is `length`, PUB-132), then raises rather than fabricating a description from raw text (prevents attacker-controlled image-overlay text from reaching captions). Since PUB-051 one call carries two registers: the neutral `vision.system` prompt (metadata, `alt_text`, `sd_caption`) and an `OWNER-VOICE SECTION:` governing `sensory_detail`/`mood_note` with a senses pool seeded from the image bytes' SHA-256.
 - **`CaptionGeneratorOpenAI`** — single caption (`generate`), single caption+SD pair in one call (`generate_with_sd`), **multi-platform caption generation in one call** (`generate_multi` — PUB-025; since PUB-051 the multi-platform call requests platform keys only, and `sd_caption` comes from the vision call), each returning `tuple[..., AIUsage | None]`. Builds prompts from `build_analysis_context` (PUB-041, sanitizes vision-extracted free text against prompt-injection markers before re-interpolating it), optional `build_voice_examples_block` (PUB-029, hardened BEGIN/END-delimited; both production call sites build its example list with `sample_voice_examples` (PUB-050) — a deterministic per-image 4-6 sample of `content.voice_profile`, optionally preferring `content.voice_profile_tags` entries, whose last step is the same `truncate_voice_profile_to_budget` budget cut); since PUB-101, when a caption draft store is configured, `blend_voice_examples` puts up to two of the owner's rewritten captions (`CaptionDraftStore.learned_voice_examples`, `published_edited` drafts only, never a caption-history text) ahead of that sample, and optional per-platform caption-history constraints (PUB-035; `WorkflowOrchestrator` fetches `(caption, angle)` rows from `CaptionStore.fetch_recent_with_angles_by_platform` (DB), passes the caption text as `history: dict[str, list[str]]` — the stored angles feed the PUB-051 content-angle rotation — and `build_platform_block` renders each platform's `platform_history` as "Recent openings to avoid" via `recent_openings` and "Recent endings to avoid" via `recent_endings` (PUB-099), never as full quoted captions; `overused_words` (PUB-099) adds one line of content words found in 3+ history captions across platforms, photo words exempt; `recurring_closing_moves` names last-sentence starts shared by 2+ history captions, and `focus_details` gives each platform of a multi-platform call its own sanitized photo detail. Without a `CaptionStore` the history is `None` and no history constraints are rendered; there is no flat-list or sidecar-scanning fallback since PUB-084). Hashtags are AI-generated from the analysis when `spec.smart_hashtags` is set (PUB-028), otherwise the static `hashtags` string is appended verbatim. Short-limit platforms (`max_length <= 300`, e.g. FetLife email) get word-count instructions, lowered temperature, a `max_tokens` ceiling, and — on overshoot — an AI condense pass (`_handle_overshoot`/`_condense_caption`, hardened with a fixed non-tenant system prompt and BEGIN/END text fencing) before falling back to `smart_truncate` (PUB-046).
 - **`AIService`** — composes analyzer + generator behind a shared `AsyncRateLimiter`; `create_caption`, `create_caption_pair_from_analysis` (single-platform, falls back from SD-pair to caption-only on any generator failure), `create_multi_caption_pair_from_analysis` (multi-platform, falls back to single-platform if the generator lacks `generate_multi`). All public methods return/aggregate `list[AIUsage]` for metering.
 - **`NullAIService`** — safe stub (`analyzer = generator = None`) used when `analyze_caption_enabled=False`; `WorkflowOrchestrator` guards all AI calls behind that flag so this is never invoked.
@@ -122,6 +122,8 @@ Runtime-checkable `Protocol`; `DropboxStorage` and `ManagedStorage` both satisfy
 - `platform_name -> str` (property)
 - `is_enabled() -> bool`
 - `async publish(image_path: str, caption: str, context: dict | None = None) -> PublishResult`
+
+The orchestrator hands each publisher its own copy of the image, re-encoded without embedded metadata (EXIF orientation applied, ICC profile kept, narrowed to the platform's `resize_width_px` when wider); a platform whose copy cannot be rendered is not called and is reported failed with `variant render failed`.
 
 Implemented: `TelegramPublisher`, `EmailPublisher`. The Instagram publisher was removed in PUB-089. **Planned, not yet
 implemented**: Bluesky (`PUB-027`, AT Protocol, NSFW self-labeling) and Mastodon/Fediverse
@@ -151,7 +153,7 @@ intelligence, smart hashtags, alt text, email length control).
 
 **TelegramPublisher** — `python-telegram-bot` 20+, async `send_photo`.
 
-**EmailPublisher** — SMTP with STARTTLS, attaches image. FetLife-specific behavior:
+**EmailPublisher** — SMTP over TLS (implicit TLS on port 465, STARTTLS otherwise) with a verified server certificate, attaches image. FetLife-specific behavior:
 - Caption placement via `caption_target` (`subject`|`body`|`both`)
 - Subject prefix via `subject_mode` (`private`|`avatar`|`normal`)
 - Hashtags stripped; punctuation normalized; length capped ≤240 chars (short-limit path, see §5)
@@ -224,6 +226,20 @@ gated by `features.keep_enabled`/`remove_enabled`/`delete_enabled` respectively;
 `move_image_with_sidecars`/`delete_file_with_sidecar`. In preview/dry-run they print the
 intended action and touch no storage.
 
+**Image catalog** (`pv2_image_catalog`, migration 007, `publisher_v2.db.image_catalog_store.ImageCatalogStore`,
+PUB-131) holds one row per tenant and image path (`tenant`, `folder`, `filename`): `sha256`, `size`, `etag`,
+the full vision `analysis` JSON, the closed labels as columns (`location`, `restraint`, `tie_type`,
+`rope_material`, `pose_family`, `framing`, `colour_mode`, `light_key`, `intensity`, `face_visible`), the
+deterministic features (`width`, `height`, `orientation`, `dhash`, `captured_at`), `model_version`,
+`prompt_version`, `schema_version`, `status` (`ok` | `empty_reply` | `refused` | `failed`),
+`error_category`, `attempts`, `sidecar_written`. The labels are parsed outside `ImageAnalysis` and never
+reach a caption or judge prompt. Writers: `tools/catalog.py` (CLI and the sync after uploads); web Analyze
+on the AI path and `execute` when vision ran (not in preview, debug or dry-publish; a sidecar cache hit
+writes nothing); Keep, publish-archive and library move (folder), Remove and library delete (row
+deleted), upload with overwrite (size and ETag cleared, so `plan` selects it). Hook writes are best
+effort. A successful upload requests a sync after `CATALOG_SYNC_DEBOUNCE_SECONDS` of quiet.
+See [Image Catalog Reference](IMAGE_CATALOG_REFERENCE.md).
+
 **Caption drafts** (`pv2_caption_draft`, migration 006, `publisher_v2.db.caption_draft_store.CaptionDraftStore`,
 PUB-100) keep every caption the model writes, one row per platform, with what the operator did
 with it. Columns: `id`, `tenant`, `image_filename`, `image_sha256` (nullable; web Analyze has
@@ -260,8 +276,8 @@ see §12):
 | POST | `/api/admin/logout` | Clear the admin session cookie (deprecated alias of `/api/auth/logout`) |
 | GET | `/auth/login`, `/auth/callback`, `/auth/logout` | Auth0 OIDC login flow (PUB-020) |
 | GET | `/api/images/list` | Paginated/sortable/filterable image list (PUB-032, PUB-033) |
-| GET | `/api/images/random` | Random image + metadata (`thumbnail_url` included) |
-| GET | `/api/images/{filename}` | Image details |
+| GET | `/api/images/random` | Random image + metadata (`thumbnail_url` included). `temp_url`, the link to the stored original, is set for admin sessions and `null` for other viewers, and the UI shows the Full Size button only when it is set |
+| GET | `/api/images/{filename}` | Image details (`thumbnail_url` included). As with `/api/images/random`, `temp_url` is set for admin sessions and `null` for other viewers; with `WEB_REQUIRE_HEADER_AUTH_WITH_COOKIE` on, an admin session also needs valid header auth, the same rule `require_admin` applies |
 | GET | `/api/images/{filename}/thumbnail` | Fast JPEG/PNG thumbnail (PUB-018) |
 | POST | `/api/images/{filename}/analyze` | Run AI analysis + caption generation |
 | POST | `/api/images/{filename}/publish` | Publish to enabled platforms. Body: `{"captions": {platform: text}}` (#147; must cover every enabled platform, else 400 — enforced in `WebImageService.publish_image`, so every caller gets it, not only this route) or legacy `{"caption": text}` for all platforms. `analyze` returns `platform_captions` + `platform_limits`; image details return `caption_generated` + `platform_limits`. After a publish, both serve the sidecar's `caption_submitted` (what the operator actually sent) in preference to the AI's `caption_generated` |
@@ -326,6 +342,10 @@ metering calls are made.
 ## 12. Security
 - Secrets only in `.env` / orchestrator-resolved credentials; never logged (regex-pattern
   redaction for `sk-`, `r8_`, tokens, bearer headers).
+- **Log lines**: each line is one JSON object with `timestamp`, `level`, `logger` and `message`,
+  the event's own fields, `correlation_id` (the request ID) and, for errors, `traceback`. Values,
+  and anything under a key such as `password`, are redacted before serialization. Login events hold
+  the email address masked (`e***@example.com`).
 - **Web auth**: `require_auth` accepts either HTTP auth (`WEB_AUTH_TOKEN` Bearer, or
   `WEB_AUTH_USER`/`WEB_AUTH_PASS` Basic) or the signed, tenant/host-bound admin session cookie —
   a valid cookie alone is sufficient by default (#91 SEC-3 decision b), and
@@ -356,7 +376,7 @@ metering calls are made.
 
 Entrypoint:
 ```
-uv run python publisher_v2/src/publisher_v2/app.py [--env path/to/.env] [--debug] [--select filename] [--dry-publish] [--preview]
+uv run python publisher_v2/src/publisher_v2/app.py [--env path/to/.env] [--debug] [--select filename] [--dry-publish] [--preview] [--tenant name]
 ```
 - `--config`: accepted for compatibility and ignored — INI support was removed in #97 stage 4. Configuration comes from the environment.
 - `--env`: optional path to `.env` file (defaults to `.env` in cwd).
@@ -364,6 +384,7 @@ uv run python publisher_v2/src/publisher_v2/app.py [--env path/to/.env] [--debug
 - `--select filename`: target a specific file instead of random selection.
 - `--dry-publish`: run the full pipeline but skip actual platform publish and archive.
 - `--preview`: side-effect-free preview (see §8).
+- `--tenant name`: Tenant whose caption history and publish records the run reads and writes (default `default`; a blank value counts as not given). When the database holds rows for other tenants, the CLI requires it and otherwise exits with code 2 before doing any work; it also exits with code 2 when it cannot query the database for that check.
 
 ## 14. Testing
 - Unit: config loader/validator, prompt builders, caption post-processor, smart_truncate, sidecar builders.

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings
@@ -163,14 +163,19 @@ class CaptionStore:
 
         async with self._session_factory() as session:
             if min_keep_per_platform > 0:
-                # Find IDs of the N newest rows per tenant (across all platforms)
-                # to protect them from deletion regardless of age.
-                keep_ids_sub = (
-                    select(CaptionHistory.id)
-                    .where(CaptionHistory.tenant == tenant)
-                    .order_by(CaptionHistory.created_at.desc(), CaptionHistory.id.desc())
-                    .limit(min_keep_per_platform)
-                ).scalar_subquery()
+                # IDs of the N newest rows of each platform for this tenant, kept regardless of age.
+                ranked = (
+                    select(
+                        CaptionHistory.id.label("id"),
+                        func.row_number()
+                        .over(
+                            partition_by=CaptionHistory.platform,
+                            order_by=(CaptionHistory.created_at.desc(), CaptionHistory.id.desc()),
+                        )
+                        .label("rn"),
+                    ).where(CaptionHistory.tenant == tenant)
+                ).subquery()
+                keep_ids_sub = select(ranked.c.id).where(ranked.c.rn <= min_keep_per_platform)
 
                 stmt = (
                     delete(CaptionHistory)
