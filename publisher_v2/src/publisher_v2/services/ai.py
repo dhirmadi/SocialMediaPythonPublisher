@@ -6,6 +6,7 @@ import asyncio
 import base64
 import contextlib
 import dataclasses
+import functools
 import hashlib
 import json
 import logging
@@ -28,9 +29,10 @@ from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponen
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings
 from publisher_v2.config.schema import OpenAIConfig
 from publisher_v2.config.static_loader import get_static_config
-from publisher_v2.core.exceptions import AIServiceError, VisionReplyError
+from publisher_v2.core.exceptions import AIServiceError, CaptionReplyError, VisionReplyError
 from publisher_v2.core.models import AIUsage, CaptionSpec, ImageAnalysis
 from publisher_v2.services.catalog_labels import CatalogLabels, normalise_labels
+from publisher_v2.utils.caption_links import has_unlisted_link
 from publisher_v2.utils.caption_metrics import STOPWORDS, VIEWER_FANTASY_RE, ends_with_question
 from publisher_v2.utils.captions import (
     CONTENT_ANGLES,
@@ -636,8 +638,10 @@ class VisionAnalyzerOpenAI:
 
         Behavior:
         - Primary attempt uses ``vision_max_dimension`` and ``vision_detail`` from config.
-        - On AIServiceError after retries, if ``vision_fallback_enabled`` is True, a
-          single additional attempt is made with the fallback dimensions/detail.
+        - When the model answers but the reply is unusable (``VisionReplyError``) and
+          ``vision_fallback_enabled`` is True, one more pass is made with the fallback
+          dimensions/detail. A failed request (bad key, bad request, outage after the
+          retries) raises at once: asking again would only add calls.
         - Returns combined ``AIUsage`` (primary + fallback) when fallback fires.
         - Each chain (primary, fallback) downloads/resizes the source image at most once;
           OpenAI-side retries reuse the prepared data URL.
@@ -670,7 +674,7 @@ class VisionAnalyzerOpenAI:
 
         try:
             return await self._analyze_pass(source, self._vision_max_dimension, self._vision_detail, owner_section)
-        except AIServiceError as primary_err:
+        except VisionReplyError as primary_err:
             if not self._vision_fallback_enabled:
                 raise
             log_json(
@@ -716,7 +720,9 @@ class VisionAnalyzerOpenAI:
     ) -> VisionResult:
         """One pass: prepare the image once at ``max_dimension``, then the retried OpenAI call."""
         image_url, resized = await self._prepare_image_url(source, max_dimension)
-        return await self._analyze_core(image_url, max_dimension, detail, resized, owner_section=owner_section)
+        return await self._analyze_core(
+            image_url, max_dimension, detail, resized, owner_section=owner_section, spent=[]
+        )
 
     @_ai_retry
     async def _analyze_core(
@@ -727,6 +733,7 @@ class VisionAnalyzerOpenAI:
         resized: bool,
         *,
         owner_section: str | None = None,
+        spent: list[AIUsage] | None = None,
     ) -> VisionResult:
         """Single OpenAI vision attempt (with internal retries on transient errors).
 
@@ -734,11 +741,14 @@ class VisionAnalyzerOpenAI:
         retries reuse the same prepared payload. PUB-051 AC8: a reply that is not
         JSON is asked for once more with the same payload before this raises; that
         retry is separate from ``@_ai_retry``, which only retries transient errors.
+        ``spent`` collects the usage of every reply; the retry layer passes the same
+        list again, so tokens paid before a transient error are still reported.
         """
         start = time.perf_counter()
         ok = False
         error_type: str | None = None
-        ai_usage: AIUsage | None = None
+        spent = spent if spent is not None else []
+        ai_usage = functools.reduce(_combine_usages, spent, None)
         try:
             section = owner_section or build_owner_voice_section(0, self._owner_persona)
             messages = build_vision_messages(
@@ -749,7 +759,9 @@ class VisionAnalyzerOpenAI:
             )
             for attempt in (1, 2):
                 resp = await self._create_vision_completion(messages)
-                ai_usage = _combine_usages(ai_usage, _extract_usage(resp))
+                if (reply_usage := _extract_usage(resp)) is not None:
+                    spent.append(reply_usage)
+                    ai_usage = _combine_usages(ai_usage, reply_usage)
                 choice = resp.choices[0]
                 # PUB-132 (#388): a refused, filtered, truncated or blank reply is a failure,
                 # not an empty analysis. Read with getattr: older test doubles lack both fields.
@@ -1467,6 +1479,11 @@ def build_voice_examples_block(examples: list[str] | tuple[str, ...]) -> str:
     return "\n".join(lines)
 
 
+def _log_caption_rejected(platform: str, reason: str) -> None:
+    """Record why a platform caption was not used; the caption itself is never logged."""
+    log_json(logger, logging.WARNING, "caption_rejected", event="caption_rejected", platform=platform, reason=reason)
+
+
 class CaptionGeneratorOpenAI:
     """Caption generation against the OpenAI chat API, including the SD-caption variants.
 
@@ -1474,6 +1491,9 @@ class CaptionGeneratorOpenAI:
     fills in what the orchestrator omitted, so a tenant-specific prompt is never
     overridden by an app default.
     """
+
+    # PUB-046: set by AIService to its shared limiter; None for a standalone generator.
+    _rate_limiter: AsyncRateLimiter | None = None
 
     def __init__(self, config: OpenAIConfig):
         """Build the OpenAI client and resolve the prompt set this generator will use.
@@ -1489,10 +1509,6 @@ class CaptionGeneratorOpenAI:
             max_retries=0,  # tenacity (_ai_retry) is the only retry layer (#84)
         )
         self.model = config.caption_model  # Use cost-effective caption model
-        # PUB-046: AIService sets this so the condense pass can re-enter the
-        # shared rate limiter instead of bypassing it. Stays None when the
-        # generator is used standalone (tests, ad-hoc invocations).
-        self._rate_limiter: AsyncRateLimiter | None = None
         default_cfg = OpenAIConfig()
         tenant_custom_system = tenant_persona(config) is not None
         tenant_custom_role = config.role_prompt != default_cfg.role_prompt
@@ -1571,6 +1587,15 @@ class CaptionGeneratorOpenAI:
             # Keep current default.
             self.sd_caption_role_prompt = self.sd_caption_role_prompt
 
+    async def _create_caption_completion(self, request: dict[str, Any]) -> Any:
+        """One caption ``chat.completions.create`` call, pacing on the shared limiter when one is wired in.
+
+        Called inside the retry layer, so every attempt takes its own slot.
+        """
+        if self._rate_limiter is not None:
+            await self._rate_limiter.acquire()
+        return await self.client.chat.completions.create(**_reasoning_request(request, stage="caption"))
+
     @_ai_retry
     async def generate(self, analysis: ImageAnalysis, spec: CaptionSpec) -> tuple[str, AIUsage | None]:
         """Generate one platform caption from an analysis, with its token usage.
@@ -1586,6 +1611,7 @@ class CaptionGeneratorOpenAI:
             AIServiceError: The model returned an empty caption, or any
                 underlying API error (wrapped) after the retry layer gave up.
         """
+        usage: AIUsage | None = None
         try:
             hashtags_clause = _build_inline_hashtags_clause(spec)
             short = _is_short_limit_value(spec.max_length)
@@ -1614,7 +1640,8 @@ class CaptionGeneratorOpenAI:
             }
             if short:
                 create_kwargs["max_tokens"] = SHORT_LIMIT_MAX_TOKENS_SINGLE
-            resp = await self.client.chat.completions.create(**_reasoning_request(create_kwargs, stage="caption"))
+            resp = await self._create_caption_completion(create_kwargs)
+            usage = _extract_usage(resp)
             content = _clean_caption(resp.choices[0].message.content or "", spec.max_length)
             if not content:
                 raise AIServiceError("Empty caption generated")
@@ -1635,9 +1662,11 @@ class CaptionGeneratorOpenAI:
                         max_length=spec.max_length,
                         truncated_length=len(content),
                     )
-            return content, _extract_usage(resp)
+            return content, usage
         except Exception as exc:
-            raise AIServiceError(f"OpenAI caption failed: {exc}") from exc
+            err = AIServiceError(f"OpenAI caption failed: {exc}")
+            err.usage = usage
+            raise err from exc
 
     @_ai_retry
     async def generate_with_sd(
@@ -1648,6 +1677,7 @@ class CaptionGeneratorOpenAI:
         Prefer a single-call generation that returns a JSON object:
         { "caption": str, "sd_caption": str }
         """
+        usage: AIUsage | None = None
         try:
             hashtags_clause = _build_inline_hashtags_clause(spec)
             short = _is_short_limit_value(spec.max_length)
@@ -1677,11 +1707,14 @@ class CaptionGeneratorOpenAI:
                 # SD variant returns a JSON object with both caption + sd_caption,
                 # so needs a larger token budget than the bare-caption path.
                 create_kwargs["max_tokens"] = SHORT_LIMIT_MAX_TOKENS_SINGLE_SD
-            resp = await self.client.chat.completions.create(**_reasoning_request(create_kwargs, stage="caption"))
+            resp = await self._create_caption_completion(create_kwargs)
+            usage = _extract_usage(resp)
             content = (resp.choices[0].message.content or "{}").strip()
             data = json.loads(content)
-            caption = _clean_caption(str(data.get("caption", "")), spec.max_length)
-            sd_caption = str(data.get("sd_caption", "")).strip()
+            raw_caption, raw_sd = data.get("caption"), data.get("sd_caption")
+            # str() would turn an object into publishable text such as "{'caption': 'x'}".
+            caption = _clean_caption(raw_caption, spec.max_length) if isinstance(raw_caption, str) else ""
+            sd_caption = raw_sd.strip() if isinstance(raw_sd, str) else ""
             if not caption:
                 raise AIServiceError("Empty caption in single-call response")
             if len(caption) > spec.max_length:
@@ -1699,9 +1732,11 @@ class CaptionGeneratorOpenAI:
                         max_length=spec.max_length,
                         truncated_length=len(caption),
                     )
-            return {"caption": caption, "sd_caption": sd_caption}, _extract_usage(resp)
+            return {"caption": caption, "sd_caption": sd_caption}, usage
         except Exception as exc:
-            raise AIServiceError(f"OpenAI caption+sd failed: {exc}") from exc
+            err = AIServiceError(f"OpenAI caption+sd failed: {exc}")
+            err.usage = usage
+            raise err from exc
 
     @staticmethod
     def _build_multi_prompt(
@@ -1792,15 +1827,21 @@ class CaptionGeneratorOpenAI:
     async def _parse_platform_captions(self, data: dict, specs: dict[str, CaptionSpec]) -> dict[str, str]:
         """Parse and enforce max_length on per-platform captions from LLM response.
 
+        A platform whose value is missing, blank or not text is left out and logged;
+        the others are kept.
+
         For short-limit platforms (PUB-046), overshoot triggers an AI condense pass
         before falling back to ``smart_truncate``.
         """
         captions: dict[str, str] = {}
         for platform, spec in specs.items():
             val = data.get(platform)
-            if val is None:
-                raise AIServiceError(f"Missing platform '{platform}' in LLM response")
-            caption_text = _clean_caption(str(val), spec.max_length)
+            caption_text = _clean_caption(val, spec.max_length) if isinstance(val, str) else ""
+            if not caption_text:
+                _log_caption_rejected(
+                    platform, "missing" if val is None else "empty" if isinstance(val, str) else "not_text"
+                )
+                continue
             if len(caption_text) > spec.max_length:
                 if _is_short_limit_value(spec.max_length):
                     caption_text = await self._handle_overshoot(caption_text, spec)
@@ -1921,8 +1962,6 @@ class CaptionGeneratorOpenAI:
             f"{caption}\n"
             "END TEXT"
         )
-        if self._rate_limiter is not None:
-            await self._rate_limiter.acquire()
         request: dict[str, Any] = {
             "model": self.model,
             "messages": [
@@ -1932,7 +1971,7 @@ class CaptionGeneratorOpenAI:
             "temperature": CONDENSE_TEMPERATURE,
             "max_tokens": SHORT_LIMIT_MAX_TOKENS_SINGLE,
         }
-        resp = await self.client.chat.completions.create(**_reasoning_request(request, stage="caption"))
+        resp = await self._create_caption_completion(request)
         return (resp.choices[0].message.content or "").strip()
 
     @_ai_retry
@@ -1955,6 +1994,7 @@ class CaptionGeneratorOpenAI:
         platform to its content-angle directive. The requested and parsed keys
         are the platforms only; ``sd_caption`` comes from the vision stage.
         """
+        usage: AIUsage | None = None
         try:
             prompt, _ = self._build_multi_prompt(
                 self.role_prompt, analysis, specs, history, voice_examples=voice_examples, directives=directives
@@ -1976,12 +2016,19 @@ class CaptionGeneratorOpenAI:
                 "presence_penalty": CAPTION_PRESENCE_PENALTY,
                 "max_tokens": _multi_call_max_tokens(specs),
             }
-            resp = await self.client.chat.completions.create(**_reasoning_request(create_kwargs, stage="caption"))
+            resp = await self._create_caption_completion(create_kwargs)
+            usage = _extract_usage(resp)
             data = json.loads((resp.choices[0].message.content or "{}").strip())
             parsed = await self._parse_platform_captions(data, specs)
-            return parsed, _extract_usage(resp)
+            if not parsed:
+                raise CaptionReplyError("No platform got a usable caption", usage=usage)
+            return parsed, usage
+        except CaptionReplyError:
+            raise
         except Exception as exc:
-            raise AIServiceError(f"OpenAI multi-caption failed: {exc}") from exc
+            err = AIServiceError(f"OpenAI multi-caption failed: {exc}")
+            err.usage = usage
+            raise err from exc
 
 
 def _assign_angles(specs: dict[str, CaptionSpec], history_angles: dict[str, list[str | None]]) -> dict[str, str]:
@@ -2057,8 +2104,8 @@ class AIService:
         want metering parity with the primary caption-generation flows.
         """
         usages: list[AIUsage] = []
-        async with self._rate_limiter:
-            caption, usage = await self.generator.generate(analysis, spec)
+        # The generator paces each attempt on the shared limiter itself.
+        caption, usage = await self.generator.generate(analysis, spec)
         if usage is not None:
             usages.append(usage)
         return caption, usages
@@ -2077,14 +2124,15 @@ class AIService:
             self.generator, "sd_caption_single_call_enabled", True
         ):
             try:
-                async with self._rate_limiter:
-                    pair, usage = await self.generator.generate_with_sd(analysis, spec)
+                pair, usage = await self.generator.generate_with_sd(analysis, spec)
                 if usage is not None:
                     usages.append(usage)
                 return pair.get("caption", ""), pair.get("sd_caption") or None, usages
             except Exception as exc:
                 # Intentional fallback to the legacy caption-only path below —
                 # but the failure is a paid, silent second call, so log it (#79).
+                if isinstance(exc, AIServiceError) and exc.usage is not None:
+                    usages.append(exc.usage)
                 log_json(
                     logger,
                     logging.WARNING,
@@ -2093,8 +2141,11 @@ class AIService:
                     error_type=type(exc).__name__,
                 )
         # Legacy fallback
-        async with self._rate_limiter:
+        try:
             caption_only, usage = await self.generator.generate(analysis, spec)
+        except AIServiceError as exc:
+            exc.usage = functools.reduce(_combine_usages, usages, exc.usage)
+            raise
         if usage is not None:
             usages.append(usage)
         return caption_only, None, usages
@@ -2106,6 +2157,7 @@ class AIService:
         history: dict[str, list[str]] | None = None,
         voice_examples: list[str] | tuple[str, ...] | None = None,
         history_angles: dict[str, list[str | None]] | None = None,
+        configured_text: str | None = None,
     ) -> tuple[dict[str, str], str | None, list[AIUsage], dict[str, str]]:
         """Create per-platform captions from an existing analysis.
 
@@ -2119,12 +2171,23 @@ class AIService:
 
         ``voice_examples`` (PUB-029): when provided, the generator wraps these
         in a hardened delimited block at the top of the prompt.
+
+        ``configured_text``: pass the tenant's configured text when no person will
+        review the captions. A caption with a link or @mention that is not in it is
+        then rejected. None (the default) skips that check.
+
+        A platform is missing from the result when no candidate has a valid caption
+        for it.
+
+        Raises:
+            CaptionReplyError: No platform got a valid caption.
+            AIServiceError: Every candidate failed. ``usage`` holds all tokens spent.
         """
         # Fallback for generators that don't support multi-caption (backward compat)
         if not hasattr(self.generator, "generate_multi"):
             spec = next(iter(specs.values()))
             caption, sd, fallback_usages = await self.create_caption_pair_from_analysis(analysis, spec)
-            return {next(iter(specs)): caption}, sd, fallback_usages, {}
+            return dict.fromkeys(specs, caption), sd, fallback_usages, {}
 
         stored_angles = history_angles or {}
         angles = _assign_angles(specs, stored_angles)
@@ -2142,7 +2205,7 @@ class AIService:
         n = get_static_config().service_limits.ai.caption_candidates
         if n <= 1:
             captions, usages, kept_angles = await self._generate_candidate(
-                analysis, specs, history, voice_examples, angles, stored_angles
+                analysis, specs, history, voice_examples, angles, stored_angles, configured_text
             )
             return captions, None, usages, kept_angles
 
@@ -2150,7 +2213,9 @@ class AIService:
         # limiter still wraps every OpenAI call.
         results = await asyncio.gather(
             *(
-                self._generate_candidate(analysis, specs, history, voice_examples, dict(angles), stored_angles)
+                self._generate_candidate(
+                    analysis, specs, history, voice_examples, dict(angles), stored_angles, configured_text
+                )
                 for _ in range(n)
             ),
             return_exceptions=True,
@@ -2167,16 +2232,22 @@ class AIService:
                     index=index,
                     error_type=type(outcome).__name__,
                 )
+                if isinstance(outcome, AIServiceError) and outcome.usage is not None:
+                    all_usages.append(outcome.usage)
                 continue
             captions, candidate_usages, kept_angles = outcome
             all_usages.extend(candidate_usages)
             survivors.append((index, captions, kept_angles))
         if not survivors:
-            # All raised: the lowest-index candidate's exception propagates, as today.
-            raise cast(BaseException, results[0])
+            # A readable reply without captions wins, so the outcome does not depend on the order.
+            replies = [r for r in results if isinstance(r, CaptionReplyError)]
+            first = replies[0] if replies else cast(BaseException, results[0])
+            if isinstance(first, AIServiceError):
+                first.usage = functools.reduce(_combine_usages, all_usages, None)
+            raise first
 
         chosen_captions, chosen_angles, judge_usages = await self._select_candidate(
-            analysis, survivors, history or {}, voice_examples, candidates=n
+            analysis, survivors, history or {}, voice_examples, candidates=n, platforms=list(specs)
         )
         return chosen_captions, None, all_usages + judge_usages, chosen_angles
 
@@ -2188,11 +2259,14 @@ class AIService:
         voice_examples: list[str] | tuple[str, ...] | None,
         angles: dict[str, str],
         stored_angles: dict[str, list[str | None]],
+        configured_text: str | None = None,
     ) -> tuple[dict[str, str], list[AIUsage], dict[str, str]]:
         """One caption candidate: one generation, then the #82 similarity gate.
 
-        Returns ``(captions, usages, angles)``; ``angles`` is updated in place when
-        the gate's regeneration is kept.
+        Returns ``(captions, usages, angles)``, both dicts holding only the platforms
+        with a valid caption; ``angles`` is updated in place when the gate's
+        regeneration is kept. With ``configured_text``, a caption holding a link or
+        @mention that is not in it is not valid.
         """
         usages: list[AIUsage] = []
 
@@ -2203,12 +2277,28 @@ class AIService:
             extra: dict[str, Any] = {"directives": directives}
             if diversity_clause:
                 extra["diversity_clause"] = diversity_clause
-            async with self._rate_limiter:
+            try:
                 result, usage = await self.generator.generate_multi(
                     analysis, specs, history=history, voice_examples=voice_examples, **extra
                 )
+            except AIServiceError as exc:
+                # The similarity gate survives a failed regeneration; its tokens still count.
+                if exc.usage is not None:
+                    usages.append(exc.usage)
+                raise
             if usage is not None:
                 usages.append(usage)
+            if configured_text is not None:
+                linked = [
+                    p
+                    for p, text in result.items()
+                    if has_unlisted_link(p, text, configured_text, smart_hashtags=specs[p].smart_hashtags)
+                ]
+                for platform in linked:
+                    _log_caption_rejected(platform, "unlisted_link")
+                    del result[platform]
+                if not result:
+                    raise CaptionReplyError("Every caption held an unlisted link", usage=usage)
             return result, None
 
         captions, _ = await _generate_once(None, _angle_directives(angles))
@@ -2221,7 +2311,7 @@ class AIService:
         captions, _ = await self._apply_similarity_gate(
             captions, None, history or {}, _generate_once, specs, angles=angles, history_angles=stored_angles
         )
-        return captions, usages, angles
+        return captions, usages, {p: a for p, a in angles.items() if p in captions}
 
     def _get_judge(self) -> Any:
         """Return the injected judge, building the default one on first use (PUB-105)."""
@@ -2240,6 +2330,7 @@ class AIService:
         voice_examples: list[str] | tuple[str, ...] | None,
         *,
         candidates: int,
+        platforms: list[str],
     ) -> tuple[dict[str, str], dict[str, str], list[AIUsage]]:
         """PUB-105 rule gate and selection over the generated candidates.
 
@@ -2247,8 +2338,9 @@ class AIService:
         ``VIEWER_FANTASY_RE``, or when the judge scores it 1; a judge call that
         raises, or a default-judge build that raises, counts as a pass. Passing
         candidates are ordered by similarity then index; with none passing, by
-        rejected platforms, similarity, index. Returns the chosen captions and
-        angles plus every non-None judge usage (AC9).
+        rejected platforms, similarity, index. A platform the candidate has no valid
+        caption for counts as rejected, and is filled from the next one that has it.
+        Returns the chosen captions and angles plus every non-None judge usage (AC9).
         """
         persona = self.generator.system_prompt
         voice = tuple(voice_examples or ())
@@ -2256,13 +2348,13 @@ class AIService:
         judge_usages: list[AIUsage] = []
 
         # Regex first; the judge sees only what passed it, and is built only if something did.
-        regex_rejected: list[int] = []
-        to_judge: list[list[str]] = []
+        regex_rejected: list[set[str]] = []
+        to_judge: list[dict[str, str]] = []
         for _, captions, _ in survivors:
-            passing = [text for text in captions.values() if text.strip() and not VIEWER_FANTASY_RE.search(text)]
-            regex_rejected.append(len(captions) - len(passing))
+            passing = {p: text for p, text in captions.items() if text.strip() and not VIEWER_FANTASY_RE.search(text)}
+            regex_rejected.append(set(captions) - set(passing))
             to_judge.append(passing)
-        counts["rejected_regex"] = sum(regex_rejected)
+        counts["rejected_regex"] = sum(len(rejected) for rejected in regex_rejected)
 
         judge: Any = None
         if any(to_judge):
@@ -2284,6 +2376,8 @@ class AIService:
                     else:
                         verdict = await judge.score(analysis, caption, persona, voice_examples=voice)
             except Exception as exc:
+                if isinstance(exc, AIServiceError) and exc.usage is not None:
+                    judge_usages.append(exc.usage)
                 counts["judge_failed"] += 1
                 log_json(logger, logging.WARNING, "caption_candidate_judge_failed", error_type=type(exc).__name__)
                 return False
@@ -2292,15 +2386,18 @@ class AIService:
                 return True
             return False
 
-        async def _gate(rejected: int, texts: list[str]) -> int:
-            """Number of rejected platform captions in one candidate."""
+        async def _gate(rejected: set[str], texts: dict[str, str]) -> set[str]:
+            """The platforms one candidate has no acceptable caption for."""
             if judge is None:
                 return rejected
-            verdicts = await asyncio.gather(*(_judge_one(text) for text in texts))
-            return rejected + sum(verdicts)
+            verdicts = await asyncio.gather(*(_judge_one(text) for text in texts.values()))
+            return rejected | {p for p, bad in zip(texts, verdicts, strict=True) if bad}
 
         rejections = await asyncio.gather(
-            *(_gate(rejected, texts) for rejected, texts in zip(regex_rejected, to_judge, strict=True))
+            *(
+                _gate(rejected | (set(platforms) - set(captions)), texts)
+                for rejected, texts, (_, captions, _) in zip(regex_rejected, to_judge, survivors, strict=True)
+            )
         )
 
         def _similarity(captions: dict[str, str]) -> float:
@@ -2314,16 +2411,28 @@ class AIService:
 
         ranked = sorted(
             zip(survivors, rejections, strict=True),
-            key=lambda item: (item[1] > 0, item[1], _similarity(item[0][1]), item[0][0]),
+            key=lambda item: (len(item[1]), _similarity(item[0][1]), item[0][0]),
         )
-        (chosen_index, chosen_captions, chosen_angles), _ = ranked[0]
+        (chosen_index, best_captions, best_angles), _ = ranked[0]
+        chosen_captions = {p: text for p, text in best_captions.items() if text.strip()}
+        chosen_angles = {p: a for p, a in best_angles.items() if p in chosen_captions}
+        for platform in platforms:
+            if platform in chosen_captions:
+                continue
+            # A caption that passed the gate first, a rejected one only when there is no other.
+            for (_, captions, angles), _ in sorted(ranked[1:], key=lambda item: platform in item[1]):  # noqa: B023
+                if captions.get(platform, "").strip():
+                    chosen_captions[platform] = captions[platform]
+                    if platform in angles:
+                        chosen_angles[platform] = angles[platform]
+                    break
         log_json(
             logger,
             logging.INFO,
             "caption_candidates_selected",
             candidates=candidates,
             generated=len(survivors),
-            passed=sum(1 for r in rejections if r == 0),
+            passed=sum(1 for r in rejections if not r),
             chosen=chosen_index,
             **counts,
         )
@@ -2380,9 +2489,10 @@ class AIService:
                 captions_retry, sd_retry = await generate_once(
                     clause, _angle_directives(retry_angles) if retry_angles is not None else None
                 )
-                captions, sd_caption = captions_retry, sd_retry or sd_caption
+                # A platform the regeneration has no valid caption for keeps its first draft.
+                captions, sd_caption = {**captions, **captions_retry}, sd_retry or sd_caption
                 if angles is not None and retry_angles is not None:
-                    angles.update(retry_angles)
+                    angles.update({p: a for p, a in retry_angles.items() if p in captions_retry})
                 similarities = _sims(captions)
                 regenerated = True
             except Exception:

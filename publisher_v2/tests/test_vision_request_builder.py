@@ -15,7 +15,7 @@ import json
 from typing import Any
 
 import pytest
-from caption_pipeline_fakes import FakeOpenAI, install_fake_openai, jpeg_bytes
+from caption_pipeline_fakes import FakeCompletion, FakeOpenAI, install_fake_openai, jpeg_bytes
 from catalog_fakes import vision_payload, vision_reply
 
 from publisher_v2.config.schema import OpenAIConfig
@@ -183,7 +183,7 @@ async def test_analyze_wrapper_returns_same_result_as_before_extraction(monkeypa
     """AC14: ``analyze()`` returns ``(analysis, usage)`` as before; it wraps ``analyze_detailed``.
 
     Both send the request the pure builders produce, and ``analyze()`` keeps its own one-step
-    fallback on an ``AIServiceError``.
+    fallback on an unusable reply.
     """
     from publisher_v2.services.ai import VisionAnalyzerOpenAI, build_vision_messages, build_vision_request
 
@@ -251,21 +251,22 @@ async def test_analyze_wrapper_returns_same_result_as_before_extraction(monkeypa
     )
     assert _plain(sent) == _plain(expected)
 
-    # analyze() still falls back once, at the fallback detail, on an AIServiceError.
+    # analyze() still falls back once, at the fallback detail, on an unusable reply.
     from catalog_fakes import openai_error
     from openai import BadRequestError
 
     fake2 = install_fake_openai(
         monkeypatch,
-        FakeOpenAI(script=[openai_error(BadRequestError, 400, "invalid_image", "bad image"), vision_reply()]),
+        FakeOpenAI(script=[FakeCompletion(""), vision_reply()]),
     )
     fb_analysis, _ = await VisionAnalyzerOpenAI(cfg).analyze(data)
     assert fb_analysis == analysis
     assert [c["messages"][1]["content"][0]["image_url"]["detail"] for c in fake2.calls] == ["high", "low"]
 
-    # And still raises when both passes fail.
-    install_fake_openai(
+    # A failed request raises without a second pass.
+    fake3 = install_fake_openai(
         monkeypatch, FakeOpenAI(script=[openai_error(BadRequestError, 400, "invalid_image", "bad image")])
     )
     with pytest.raises(AIServiceError):
         await VisionAnalyzerOpenAI(cfg).analyze(data)
+    assert len(fake3.calls) == 1

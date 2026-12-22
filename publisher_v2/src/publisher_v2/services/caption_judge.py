@@ -180,10 +180,16 @@ class CaptionJudge:
         except Exception as exc:
             # Type name only: SDK messages can carry a partly masked key.
             raise AIServiceError(f"caption judge call failed ({type(exc).__name__})") from None
+        # Read before parsing: a reply that cannot be used was still paid for.
+        usage = _extract_usage(response)
         try:
-            content = response.choices[0].message.content
-        except (AttributeError, IndexError, TypeError):
-            raise AIServiceError("caption judge reply has no content") from None
-        verdict = _parse_verdict(content)
+            try:
+                content = response.choices[0].message.content
+            except (AttributeError, IndexError, TypeError):
+                raise AIServiceError("caption judge reply has no content") from None
+            verdict = _parse_verdict(content)
+        except AIServiceError as exc:
+            exc.usage = usage
+            raise
         log_json(logger, logging.INFO, "caption_judge_scored", score=verdict.score, model=self.model)
-        return verdict, _extract_usage(response)
+        return verdict, usage

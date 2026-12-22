@@ -30,7 +30,13 @@ if TYPE_CHECKING:
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings
 from publisher_v2.config.schema import ApplicationConfig
 from publisher_v2.config.static_loader import get_static_config
-from publisher_v2.core.exceptions import AIServiceError, PublishStoreUnavailableError, StorageError, VisionReplyError
+from publisher_v2.core.exceptions import (
+    AIServiceError,
+    CaptionReplyError,
+    PublishStoreUnavailableError,
+    StorageError,
+    VisionReplyError,
+)
 from publisher_v2.core.models import CaptionSpec, ImageAnalysis, PublishResult, WorkflowResult
 from publisher_v2.services.ai import AIService
 from publisher_v2.services.flow_pick import PickOutcome, pick_order
@@ -42,6 +48,7 @@ if TYPE_CHECKING:
     from publisher_v2.services.storage_ops_meter import StorageOpsMeter
     from publisher_v2.services.usage_meter import UsageMeter
 
+from publisher_v2.utils.caption_links import configured_caption_text, has_unlisted_link
 from publisher_v2.utils.captions import (
     angle_history_depth,
     format_caption,
@@ -77,6 +84,9 @@ ALREADY_PUBLISHED_ERROR = "Already published: "
 
 # PublishResult.error for a platform whose publish copy could not be rendered.
 _VARIANT_FAILED = "variant render failed"
+
+# PublishResult.error for a platform the model wrote no usable caption for.
+NO_VALID_CAPTION = "no valid caption"
 
 
 class WorkflowOrchestrator:
@@ -697,6 +707,8 @@ class WorkflowOrchestrator:
             caption = ""
             sd_caption = None
             platform_captions: dict[str, str] = {}
+            # Platforms the model wrote no usable caption for: nothing is sent to them.
+            captionless: set[str] = set()
             # #147: per-platform operator captions win over the legacy single override.
             overrides = {p: c for p, c in (caption_overrides or {}).items() if c and c.strip()}
             if overrides:
@@ -824,11 +836,22 @@ class WorkflowOrchestrator:
                                 history=caption_history,
                                 voice_examples=voice_examples,
                                 history_angles=history_angles,
+                                # Nobody reviews these captions before they are sent.
+                                configured_text=configured_caption_text(self.config),
                             ),
                             timeout=max(0.05, ai_stage_deadline - now_monotonic()),
                         )
                     except TimeoutError as exc:
                         raise AIServiceError("ai stage timeout") from exc
+                    except CaptionReplyError as exc:
+                        # Every platform is reported failed below instead of aborting the run.
+                        platform_captions, sd_caption, angles = {}, None, {}
+                        caption_usages = [exc.usage] if exc.usage else []
+                    except AIServiceError as exc:
+                        if self._usage_meter and exc.usage:
+                            await self._usage_meter.emit(exc.usage)
+                        raise
+                    captionless = set(specs) - set(platform_captions)
                     # Set primary caption from first platform
                     caption = next(iter(platform_captions.values()), "")
                 else:
@@ -878,7 +901,8 @@ class WorkflowOrchestrator:
                     )
                 # PUB-051: the sidecar is written whenever captions were generated, even
                 # with no SD prompt (empty first line), so a partial retry can reuse them.
-                has_generated = bool(sd_caption or caption or platform_captions)
+                # With every caption rejected, the captions an earlier run stored are kept.
+                has_generated = bool(caption or platform_captions or (sd_caption and not captionless))
                 if has_generated and not self.config.content.debug and not dry_publish and not preview_mode:
                     from publisher_v2.services.sidecar import generate_and_upload_sidecar, read_existing_sd_line
 
@@ -928,6 +952,25 @@ class WorkflowOrchestrator:
                     reason="nothing left to publish" if skip_ai_stage else "FEATURE_ANALYZE_CAPTION=false",
                 )
 
+            # Last check before sending, on the exact text: covers every caption no operator supplied.
+            if not overrides and not (caption_override and caption_override.strip()):
+                configured = configured_caption_text(self.config)
+                smart = self.config.features.smart_hashtags_enabled
+                for p in publish_targets:
+                    name = p.platform_name
+                    text = platform_captions.get(name, caption)
+                    if name not in captionless and has_unlisted_link(name, text, configured, smart_hashtags=smart):
+                        captionless.add(name)
+                        log_json(
+                            self.logger,
+                            logging.WARNING,
+                            "caption_rejected",
+                            event="caption_rejected",
+                            platform=name,
+                            reason="unlisted_link",
+                            correlation_id=correlation_id,
+                        )
+
             # 5. Publish in parallel
             if self.config.features.publish_enabled:
                 if enabled_publishers and not self.config.content.debug and not dry_publish and not preview_mode:
@@ -940,7 +983,13 @@ class WorkflowOrchestrator:
                     # #83: render one variant per publisher we're actually about to
                     # call this run, up front, so no publisher ever mutates the
                     # shared temp file mid-gather.
-                    variant_paths = await self._render_publish_variants(tmp_path, publish_targets)
+                    # An unavailable platform does no I/O and reports its own reason.
+                    captioned = [
+                        p
+                        for p in publish_targets
+                        if p.platform_name not in captionless or isinstance(p, UnavailablePublisher)
+                    ]
+                    variant_paths = await self._render_publish_variants(tmp_path, captioned)
                     # #139: from here on every target gets an explicit mark, so the
                     # finally-release must not also touch them. Cleared after variant
                     # rendering: a failure in there still releases the leases.
@@ -971,8 +1020,9 @@ class WorkflowOrchestrator:
                     }
                     for pub in publish_targets:
                         if pub.platform_name not in results_by_platform:
-                            pr = PublishResult(success=False, platform=pub.platform_name, error=_VARIANT_FAILED)
-                            await self._mark_publish(lease_hash, pub.platform_name, "failed", error=_VARIANT_FAILED)
+                            reason = NO_VALID_CAPTION if pub.platform_name in captionless else _VARIANT_FAILED
+                            pr = PublishResult(success=False, platform=pub.platform_name, error=reason)
+                            await self._mark_publish(lease_hash, pub.platform_name, "failed", error=reason)
                             publish_results[pub.platform_name] = pr
                             continue
                         res = results_by_platform[pub.platform_name]
@@ -1004,6 +1054,10 @@ class WorkflowOrchestrator:
                         if isinstance(p, UnavailablePublisher):
                             # Does no I/O: reports the platform's fixed failure reason.
                             publish_results[p.platform_name] = await p.publish("", "")
+                        elif p.platform_name in captionless:
+                            publish_results[p.platform_name] = PublishResult(
+                                success=False, platform=p.platform_name, error=NO_VALID_CAPTION
+                            )
                         else:
                             publish_results[p.platform_name] = PublishResult(success=True, platform=p.platform_name)
                     if enabled_publishers:
@@ -1590,6 +1644,11 @@ class WorkflowOrchestrator:
         generated = view.get("caption_generated") or {}
         captions = {p: generated[p] for p in platforms if isinstance(generated.get(p), str) and generated[p].strip()}
         if len(captions) != len(platforms):
+            return None
+        # A stored caption may never have been reviewed: one with an unknown link is written again.
+        configured = configured_caption_text(self.config)
+        smart = self.config.features.smart_hashtags_enabled
+        if any(has_unlisted_link(p, text, configured, smart_hashtags=smart) for p, text in captions.items()):
             return None
         analysis = self._analysis_from_sidecar_meta(view.get("metadata") or {})
         return captions, analysis, dict(view.get("caption_angles") or {})

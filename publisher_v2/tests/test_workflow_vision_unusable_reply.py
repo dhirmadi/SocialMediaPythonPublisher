@@ -229,7 +229,7 @@ async def test_transient_vision_failure_with_every_caption_still_fails(fake_open
             caption_overrides={"telegram": TELEGRAM_OVERRIDE, "email": EMAIL_OVERRIDE},
         )
 
-    assert len(rig.openai.vision_calls) == 2, "primary and fallback pass"
+    assert len(rig.openai.vision_calls) == 1, "a failed request gets no fallback pass"
     assert rig.published == []
 
 

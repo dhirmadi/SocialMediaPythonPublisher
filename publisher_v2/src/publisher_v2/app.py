@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from publisher_v2.config.loader import load_application_config
 from publisher_v2.config.runtime_settings import load_runtime_settings
 from publisher_v2.core.exceptions import StorageError
-from publisher_v2.core.workflow import WorkflowOrchestrator
+from publisher_v2.core.workflow import NO_VALID_CAPTION, WorkflowOrchestrator
 from publisher_v2.services.ai import AIService, CaptionGeneratorOpenAI, VisionAnalyzerOpenAI
 from publisher_v2.services.publishers import build_publishers
 from publisher_v2.services.storage_factory import create_storage
@@ -254,6 +254,9 @@ async def main_async() -> int:
             if pub.is_enabled():
                 # Use AI-generated per-platform caption if available, else fall back to generic
                 raw_caption = result.platform_captions.get(pub.platform_name, result.caption)
+                outcome = result.publish_results.get(pub.platform_name)
+                if outcome is not None and outcome.error == NO_VALID_CAPTION:
+                    raw_caption = ""  # nothing would be sent; do not show another platform's text
                 platform_captions[pub.platform_name] = format_caption(
                     pub.platform_name,
                     raw_caption,

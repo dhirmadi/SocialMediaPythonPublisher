@@ -8,7 +8,6 @@ import pytest
 from caption_pipeline_fakes import BaseDummyAnalyzer
 
 from publisher_v2.config.schema import OpenAIConfig
-from publisher_v2.core.exceptions import AIServiceError
 from publisher_v2.core.models import CaptionSpec, ImageAnalysis
 from publisher_v2.services.ai import AIService, CaptionGeneratorOpenAI
 
@@ -104,8 +103,8 @@ class TestGenerateMulti:
         assert result["email"].endswith("…")
 
     @pytest.mark.asyncio
-    async def test_missing_platform_key_raises_error(self, fake_openai) -> None:
-        """AC3: Missing platform key in LLM response raises AIServiceError."""
+    async def test_missing_platform_key_is_left_out(self, fake_openai) -> None:
+        """A platform missing from the reply is left out; the captions that are there are kept."""
         response = json.dumps(
             {
                 "telegram": "t",
@@ -115,8 +114,8 @@ class TestGenerateMulti:
         fake_openai(script=[response])
 
         gen = CaptionGeneratorOpenAI(_default_config())
-        with pytest.raises(AIServiceError, match="Missing platform.*instagram"):
-            await gen.generate_multi(_make_analysis(), _make_specs())
+        result, _usage = await gen.generate_multi(_make_analysis(), _make_specs())
+        assert result == {"telegram": "t"}
 
     @pytest.mark.asyncio
     async def test_uses_json_response_format(self, fake_openai) -> None:

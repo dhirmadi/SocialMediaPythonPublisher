@@ -526,10 +526,10 @@ async def test_sync_empty_or_refused_result_retried_once_at_fallback_settings(
     assert (rows["filtered.jpg"].status, rows["filtered.jpg"].error_category) == ("empty_reply", "empty_description")
 
 
-async def test_sync_ai_error_after_analyzer_fallback_is_not_retried(
+async def test_sync_ai_request_error_is_one_call(
     db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """AC5b: an ``AIServiceError`` (after the analyzer's own fallback) triggers no further call."""
+    """AC5b: a failed request (a permanent 400) triggers no fallback pass and no further call."""
     s3 = CatalogS3()
     s3.add("Photos/broken.jpg", image("red"))
     s3.add("Photos/fine.jpg", image("blue"))
@@ -540,8 +540,7 @@ async def test_sync_ai_error_after_analyzer_fallback_is_not_retried(
     run = await _run("sync", s3, db)
 
     assert [c for c in detailed if c[0] == "red"] == [("red", False)], "one analyze_detailed call, never retried"
-    # The analyzer's own fallback made the second (and last) OpenAI call for that image.
-    assert _calls_by_colour(fake)["red"] == [PRIMARY_DETAIL, FALLBACK_DETAIL]
+    assert _calls_by_colour(fake)["red"] == [PRIMARY_DETAIL]
     rows = rows_by_name(await catalog_rows(db))
     assert rows["broken.jpg"].status == "failed"
     assert rows["broken.jpg"].attempts == 1
