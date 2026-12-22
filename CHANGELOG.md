@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - PUB-123: JSON Log Lines and One ID per Request
+- **Log format:** every line the app writes after startup is one JSON object (`timestamp`, `level`, `logger`, `message`, the event's fields, `correlation_id`, `traceback`). Anything that parses the old `time - name - LEVEL - {json}` layout needs adjusting
+- **Request ID:** taken from a safe `X-Request-ID` or generated, returned in `X-Correlation-ID`, and carried into the workflow, caption history and orchestrator calls
+- **Request line:** one `http_request` line per request (method, route template, status, duration) replaces uvicorn's access line; successful health checks are not logged
+- **Errors and logins:** unexpected errors carry a traceback without exception text; login events show the email address masked
+- **Dependency:** `fastapi>=0.165.0`
+
+### Changed - PUB-116: Validate AI Output and AI Settings Before They Are Used
+- **Captions per platform:** missing, empty and non-text captions are rejected for that platform only; it is reported as `no valid caption`, nothing is sent there and the image is not archived
+- **Links:** on publishes without an operator-supplied caption, a caption with a URL, domain, email address or @mention that is not in the tenant's configured text is not published
+- **Vision fallback:** runs only when the model's reply is unusable, not after a failed request; `vision_fallback_enabled` accepts text booleans
+- **Usage:** tokens of unusable replies are metered, and every caption attempt takes a rate-limiter slot
+
+### Fixed - Email Attachments Keep the Original Filename (#420)
+- **Attachment name:** the image attached to an email has the original file's name; the extension follows the format that is sent
+
+### Security - PUB-111: Strip Location and Device Metadata From Everything That Leaves the System
+- **Publish copies:** every platform gets a re-encoded, upright copy without EXIF, XMP, IPTC or text chunks (ICC profile kept); if that fails, the platform is reported failed and the source file is not sent
+- **Original link:** `temp_url` is returned to admin sessions only and is `null` otherwise; the Full Size button is hidden without it
+- **Thumbnails:** upright, and rendered for every PNG mode
+- **Upload:** images above the pixel limit get 415
+
+### Security - PUB-114: Revocation Takes Effect Within a Stated Bound
+- **Runtime config:** a 404 or "not bound" answer drops the cached entry; an expired entry is served only while the orchestrator is unreachable, for at most 3600 s
+- **Admin session:** counts as admin only while its email address is on the current allowlist
+- **Caption history:** retention keeps its minimum per platform
+- **CLI:** `--tenant` selects the tenant; with a database that holds other tenants' rows it is required (exit code 2)
+
 ### Security - PUB-115: Web Request Hardening: Authenticate Before Parsing, Bound Every Body
 - **Auth before body:** publish, voice-profile and library move run their auth checks (unchanged order and status codes) before the JSON body is read, so anonymous invalid JSON gets 401/403 instead of 422
 - **Body cap:** request bodies are capped at 1 MiB (upload keeps its own limit), by declared `Content-Length` and while streaming; oversize bodies get 413 before auth, CSRF and tenant lookup
