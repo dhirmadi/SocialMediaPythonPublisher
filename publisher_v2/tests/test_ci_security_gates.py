@@ -248,14 +248,14 @@ def test_every_nightly_action_is_pinned_by_sha() -> None:
             )
 
 
-def test_dependabot_config_groups_weekly_pip_and_actions_updates() -> None:
-    """AC5: weekly, grouped minor/patch updates for both pip and github-actions."""
+def test_dependabot_config_groups_weekly_uv_and_actions_updates() -> None:
+    """AC5: weekly, grouped minor/patch updates for both uv and github-actions."""
     document = _parse(DEPENDABOT_CONFIG)
 
     updates = document.get("updates") or []
     by_ecosystem = {entry.get("package-ecosystem"): entry for entry in updates}
 
-    for ecosystem in ("pip", "github-actions"):
+    for ecosystem in ("uv", "github-actions"):
         assert ecosystem in by_ecosystem, f"{DEPENDABOT_CONFIG} does not declare the `{ecosystem}` ecosystem"
         entry = by_ecosystem[ecosystem]
 
@@ -270,8 +270,8 @@ def test_dependabot_config_groups_weekly_pip_and_actions_updates() -> None:
             f"{DEPENDABOT_CONFIG}: `{ecosystem}` groups {sorted(update_types)}, not minor and patch"
         )
 
-    # These apply to *every* declared ecosystem, including any added later (the
-    # `uv` entry, for instance) — a neutered entry is as bad as a missing one.
+    # These apply to *every* declared ecosystem, including any added later — a
+    # neutered entry is as bad as a missing one.
     for entry in updates:
         ecosystem = entry.get("package-ecosystem")
 
@@ -1046,8 +1046,52 @@ def test_dependabot_covers_the_composite_action() -> None:
     assert "directory" not in actions, f"{DEPENDABOT_CONFIG}: `github-actions` covers only {actions['directory']!r}"
     assert set(actions.get("directories") or []) == expected, actions.get("directories")
 
-    for ecosystem in ("pip", "uv"):
-        assert entries[ecosystem].get("directory") == "/", f"{DEPENDABOT_CONFIG}: the `{ecosystem}` entry changed"
+    assert entries["uv"].get("directory") == "/", f"{DEPENDABOT_CONFIG}: the `uv` entry changed"
+
+
+# Dependabot ecosystems that read Python manifests, declared here or not.
+_PYTHON_ECOSYSTEMS = {"pip", "uv", "poetry", "pipenv", "pip-compile", "conda"}
+
+
+def _glob_matches(pattern: str, path: str) -> bool:
+    """`exclude-paths` semantics: `**` crosses directories, `*` and `?` do not."""
+    tokens = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+    parts = re.split(r"(\*\*/|\*\*|\*|\?)", pattern)
+    return re.fullmatch("".join(tokens.get(part, re.escape(part)) for part in parts), path) is not None
+
+
+def test_dependabot_excludes_the_archived_v1_tree() -> None:
+    """PUB-079: no Python updater proposes changes to code_v1/, and all still see the live manifests."""
+    entries = [
+        entry
+        for entry in _parse(DEPENDABOT_CONFIG).get("updates") or []
+        if entry.get("package-ecosystem") in _PYTHON_ECOSYSTEMS
+    ]
+    assert entries, f"{DEPENDABOT_CONFIG} declares no Python ecosystem, so the live tree gets no updates"
+
+    # Files at any depth, whether or not they exist today: the whole tree is archived.
+    archived = ("code_v1/requirements.txt", "code_v1/pyproject.toml", "code_v1/a/b/requirements.txt")
+    live = ("pyproject.toml", "uv.lock")
+    for path in (archived[0], *live):
+        assert (REPO_ROOT / path).exists(), f"{path} is gone; update the paths this test checks"
+
+    problems: list[str] = []
+    for entry in entries:
+        ecosystem = entry["package-ecosystem"]
+        patterns = entry.get("exclude-paths") or []
+        for path in archived:
+            if not any(_glob_matches(pattern, path) for pattern in patterns):
+                problems.append(f"`{ecosystem}` does not exclude {path} (exclude-paths: {patterns})")
+        for path in live:
+            problems += [f"`{ecosystem}` excludes {path} with `{p}`" for p in patterns if _glob_matches(p, path)]
+    assert not problems, f"{DEPENDABOT_CONFIG}:\n" + "\n".join(problems)
+
+
+def test_dependabot_declares_no_pip_entry() -> None:
+    """PUB-079: `uv` updates pyproject.toml and uv.lock; a `pip` entry only repeats it or reads code_v1/."""
+    ecosystems = [entry.get("package-ecosystem") for entry in _parse(DEPENDABOT_CONFIG).get("updates") or []]
+    assert "pip" not in ecosystems, f"{DEPENDABOT_CONFIG} still declares `pip`: {ecosystems}"
+    assert "PUB-072" not in _read(DEPENDABOT_CONFIG), f"{DEPENDABOT_CONFIG} still defers the `pip` question"
 
 
 def test_report_links_point_to_this_repository() -> None:
