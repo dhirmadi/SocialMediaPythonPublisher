@@ -9,6 +9,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from admin_identity import ADMIN_ALLOWLIST_ENV, ADMIN_EMAIL
 from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 
@@ -19,6 +20,9 @@ from publisher_v2.web.auth import (
     mint_admin_cookie_value,
     require_admin,
 )
+
+# Standalone Auth0 env (same shape as the route auth matrix's AUTH0 dict).
+AUTH0_ENV = {"AUTH0_DOMAIN": "test.auth0.com", "AUTH0_CLIENT_ID": "cid", "AUTH0_CLIENT_SECRET": "csecret"}
 
 
 def _request_with_state(
@@ -59,8 +63,10 @@ def _request_with_state(
 )
 def test_cookie_minted_for_tenant_a(monkeypatch: pytest.MonkeyPatch, tenant, host, accepted) -> None:
     monkeypatch.setenv("WEB_SESSION_SECRET", "test-secret")
-    cookie = mint_admin_cookie_value(tenant="a", host="a.example.test", mode="auth0")
-    request = _request_with_state(cookie, tenant=tenant, host=host)
+    cookie = mint_admin_cookie_value(tenant="a", host="a.example.test", mode="auth0", email=ADMIN_EMAIL)
+    # The tenant's admin allowlist holds the cookie's email, so only the tenant binding differs.
+    tenant_config = SimpleNamespace(auth0=SimpleNamespace(admin_emails_list=[ADMIN_EMAIL]))
+    request = _request_with_state(cookie, tenant=tenant, host=host, config=tenant_config)
     assert is_admin_request(request) is accepted
 
 
@@ -74,7 +80,10 @@ def test_legacy_cookie_without_tenant_claim_rejected(monkeypatch: pytest.MonkeyP
 
 def test_standalone_mode_binds_to_host_header(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WEB_SESSION_SECRET", "test-secret")
-    cookie = mint_admin_cookie_value(host="testserver")
+    # Standalone Auth0 from env, with the cookie's email on the allowlist, so only the host differs.
+    for name, value in (AUTH0_ENV | ADMIN_ALLOWLIST_ENV).items():
+        monkeypatch.setenv(name, value)
+    cookie = mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL)
     assert is_admin_request(_request_with_state(cookie, header_host="testserver")) is True
     assert is_admin_request(_request_with_state(cookie, header_host="evil.example")) is False
 
@@ -84,7 +93,7 @@ def test_require_admin_403_when_tenant_auth_disabled(monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("WEB_SESSION_SECRET", "test-secret")
     monkeypatch.delenv("AUTH0_DOMAIN", raising=False)
     monkeypatch.delenv("AUTH0_CLIENT_ID", raising=False)
-    cookie = mint_admin_cookie_value(tenant="a", host="a.example.test", mode="auth0")
+    cookie = mint_admin_cookie_value(tenant="a", host="a.example.test", mode="auth0", email=ADMIN_EMAIL)
     tenant_config = SimpleNamespace(auth0=None)
     request = _request_with_state(cookie, tenant="a", host="a.example.test", config=tenant_config)
     with pytest.raises(HTTPException) as exc_info:
@@ -120,7 +129,8 @@ def test_cross_tenant_replay_returns_403_end_to_end(monkeypatch: pytest.MonkeyPa
         from publisher_v2.config.schema import ContentConfig, FeaturesConfig
 
         return SimpleNamespace(
-            auth0=SimpleNamespace(domain="t.auth0.com"),
+            # The tenant's admin allowlist holds the cookie's email, so only the tenant differs.
+            auth0=SimpleNamespace(domain="t.auth0.com", admin_emails=ADMIN_EMAIL, admin_emails_list=[ADMIN_EMAIL]),
             content=ContentConfig(),
             features=FeaturesConfig(),
         )
@@ -136,7 +146,7 @@ def test_cross_tenant_replay_returns_403_end_to_end(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr("publisher_v2.web.middleware.get_config_source", lambda: _FakeOrchestratorSource())
     monkeypatch.setattr("publisher_v2.web.middleware._tenant_service_factory", lambda _settings=None: _FakeFactory())
 
-    cookie = mint_admin_cookie_value(tenant="a", host="a.example.test", mode="auth0")
+    cookie = mint_admin_cookie_value(tenant="a", host="a.example.test", mode="auth0", email=ADMIN_EMAIL)
 
     client_a = TestClient(app, base_url="http://a.example.test")
     client_a.cookies.set(ADMIN_COOKIE_NAME, cookie)

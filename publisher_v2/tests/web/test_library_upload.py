@@ -15,6 +15,7 @@ import time
 import tracemalloc
 
 import pytest
+from admin_identity import ADMIN_EMAIL
 from PIL import Image
 
 from publisher_v2.web.routers import library
@@ -41,7 +42,7 @@ async def test_unauthenticated_upload_reads_no_body(library_upload) -> None:
 async def test_rate_limited_upload_reads_no_body(library_upload) -> None:
     from publisher_v2.web.auth import mint_admin_cookie_value
 
-    cookie = mint_admin_cookie_value(host="testserver")
+    cookie = mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL)
     # The admin cookie value is the rate-limit key; fill its window.
     library._upload_rate_limit[cookie] = [time.time()] * library._RATE_LIMIT_MAX
     body = library_upload.body(library_upload.png(10, 10), pad_to=1024 * 1024)
@@ -77,7 +78,7 @@ async def test_upload_rate_limit_429_after_ten_uploads(library_upload) -> None:
     """PUB-031 AC11: ten uploads per admin session per minute; the eleventh is refused unread."""
     from publisher_v2.web.auth import mint_admin_cookie_value
 
-    cookie = mint_admin_cookie_value(host="testserver")
+    cookie = mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL)
     for i in range(library._RATE_LIMIT_MAX):
         body = library_upload.body(library_upload.png(4, 4), filename=f"img{i}.png")
         res = await library_upload.post(body, cookie=cookie)
@@ -192,7 +193,7 @@ async def test_client_disconnect_mid_upload_is_not_a_500(library_upload) -> None
 
     from .conftest import UPLOAD_BOUNDARY
 
-    cookie = mint_admin_cookie_value(host="testserver")
+    cookie = mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL)
     first = f'--{UPLOAD_BOUNDARY}\r\nContent-Disposition: form-data; name="file"; filename="a.png"\r\n\r\n'.encode()
     messages = iter(
         [

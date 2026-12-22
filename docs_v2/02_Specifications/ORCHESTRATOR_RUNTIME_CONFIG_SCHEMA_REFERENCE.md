@@ -72,7 +72,8 @@ Publisher expects the orchestrator to return this envelope:
 ### 3.1 Caching semantics (important for GUI + operator expectations)
 
 - `ttl_seconds` controls Publisher’s in-memory cache lifetime per host.
-- Publisher may serve **stale cached config** when orchestrator is temporarily unavailable.
+- Publisher may serve **stale cached config** only while the orchestrator is unreachable, and for at most **3600 seconds** past the cached entry's expiry. Past that limit, requests for the host fail until the orchestrator answers again.
+- When the orchestrator answers **404** (unknown or unbound host), Publisher drops the cached config for that host and does not serve it again.
 
 ---
 

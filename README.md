@@ -118,6 +118,9 @@ PYTHONPATH=publisher_v2/src uv run python publisher_v2/src/publisher_v2/app.py -
 
 # Dry run — full pipeline, skips actual platform calls and archiving
 PYTHONPATH=publisher_v2/src uv run python publisher_v2/src/publisher_v2/app.py --dry-publish
+
+# Run for a named tenant (required when the database holds rows for other tenants)
+PYTHONPATH=publisher_v2/src uv run python publisher_v2/src/publisher_v2/app.py --tenant my-tenant
 ```
 
 Preview mode shows: image details (temp link, SHA256), vision analysis (description, mood, tags, safety rating), final caption with character count, per-platform formatting, and for Email/FetLife the subject preview and caption placement.

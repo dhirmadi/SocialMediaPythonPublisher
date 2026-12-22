@@ -27,6 +27,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import dropbox
 import httpx
 import pytest
+from admin_identity import ADMIN_EMAIL
 from botocore.exceptions import ClientError
 from caption_pipeline_fakes import FakeOpenAI, install_fake_openai
 from dropbox.exceptions import ApiError
@@ -70,7 +71,7 @@ async def admin_asgi_client() -> AsyncIterator[Callable[..., httpx.AsyncClient]]
             transport=httpx.ASGITransport(app=app),
             base_url="http://testserver",
             headers={"X-Requested-With": "XMLHttpRequest"},
-            cookies={ADMIN_COOKIE_NAME: mint_admin_cookie_value(host="testserver")} if admin else {},
+            cookies={ADMIN_COOKIE_NAME: mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL)} if admin else {},
         )
         clients.append(client)
         return client
@@ -86,6 +87,7 @@ def managed_admin_client(monkeypatch: pytest.MonkeyPatch, env_first_config: None
     monkeypatch.setenv("WEB_AUTH_TOKEN", "test-token")
     monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
     monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+    monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
     monkeypatch.setenv("AUTH0_CLIENT_SECRET", "cs")
     monkeypatch.setenv("WEB_SESSION_SECRET", "test-secret")
     monkeypatch.setenv("WEB_SECURE_COOKIES", "false")
@@ -295,6 +297,7 @@ def real_app_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[Cal
             "WEB_SECURE_COOKIES": "false",
             "AUTH0_DOMAIN": "test.auth0.com",
             "AUTH0_CLIENT_ID": "cid",
+            "ADMIN_LOGIN_EMAILS": ADMIN_EMAIL,
             "AUTH0_CLIENT_SECRET": "csecret",  # pragma: allowlist secret
             "FEATURE_PUBLISH": "true",
             "FEATURE_ANALYZE_CAPTION": "true",
@@ -345,6 +348,7 @@ MANAGED_ENV: dict[str, str] = {
     "WEB_SECURE_COOKIES": "false",
     "AUTH0_DOMAIN": "test.auth0.com",
     "AUTH0_CLIENT_ID": "cid",
+    "ADMIN_LOGIN_EMAILS": ADMIN_EMAIL,
     "AUTH0_CLIENT_SECRET": "csecret",  # pragma: allowlist secret
     "FEATURE_LIBRARY": "true",
 }
@@ -616,7 +620,7 @@ class _UploadHarness:
         from publisher_v2.web.auth import ADMIN_COOKIE_NAME, mint_admin_cookie_value
 
         if cookie is None and admin:
-            cookie = mint_admin_cookie_value(host="testserver")
+            cookie = mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL)
         cookies = {ADMIN_COOKIE_NAME: cookie} if cookie else {"other": "1"}
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://testserver", cookies=cookies
@@ -679,6 +683,8 @@ def managed_app(
     monkeypatch.setenv("WEB_AUTH_TOKEN", "test-token")
     monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
     monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+    monkeypatch.setenv("AUTH0_CLIENT_SECRET", "cs")
+    monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
     monkeypatch.setenv("WEB_SESSION_SECRET", "test-secret")
     monkeypatch.setenv("WEB_SECURE_COOKIES", "false")
     monkeypatch.setenv("WEB_DEBUG", "true")
@@ -707,7 +713,7 @@ def admin_cookies() -> dict[str, str]:
     """A signed admin cookie for the test client's host."""
     from publisher_v2.web.auth import ADMIN_COOKIE_NAME, mint_admin_cookie_value
 
-    return {ADMIN_COOKIE_NAME: mint_admin_cookie_value(host="testserver")}
+    return {ADMIN_COOKIE_NAME: mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL)}
 
 
 # ---------------------------------------------------------------------------------------------

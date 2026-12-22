@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from admin_identity import ADMIN_EMAIL
 from caption_pipeline_fakes import make_app_config
 from fastapi.testclient import TestClient
 
@@ -37,6 +38,8 @@ def make_client(monkeypatch: pytest.MonkeyPatch):
         if admin_configured:
             monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
             monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+            monkeypatch.setenv("AUTH0_CLIENT_SECRET", "cs")
+            monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
         else:
             monkeypatch.delenv("AUTH0_DOMAIN", raising=False)
             monkeypatch.delenv("AUTH0_CLIENT_ID", raising=False)
@@ -83,7 +86,7 @@ def test_random_allows_admin_when_auto_view_disabled(make_client, monkeypatch) -
     client = make_client(auto_view=False, admin_configured=True)
 
     # Become admin (#137: Auth0 callback stand-in).
-    client.cookies.set("pv2_admin", mint_admin_cookie_value(host="testserver", mode="auth0"))
+    client.cookies.set("pv2_admin", mint_admin_cookie_value(host="testserver", mode="auth0", email=ADMIN_EMAIL))
 
     # Stub get_random_image to avoid real Dropbox calls.
     svc = get_service()

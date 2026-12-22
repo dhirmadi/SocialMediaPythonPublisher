@@ -24,6 +24,7 @@ from typing import Any
 
 import pytest
 import uvicorn
+from admin_identity import ADMIN_EMAIL
 from caption_pipeline_fakes import FakeOpenAI, install_fake_openai
 from PIL import Image
 from playwright.sync_api import Dialog, Page, Request, expect
@@ -128,7 +129,7 @@ def open_admin_page(live_app: LiveApp, page: Page, on_dialog: Callable[[Dialog],
         [
             {
                 "name": ADMIN_COOKIE_NAME,
-                "value": mint_admin_cookie_value(host=live_app.host),
+                "value": mint_admin_cookie_value(host=live_app.host, email=ADMIN_EMAIL),
                 "url": live_app.base_url,
             }
         ]

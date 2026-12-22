@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from admin_identity import ADMIN_EMAIL
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
@@ -92,9 +93,10 @@ def client_factory(monkeypatch: pytest.MonkeyPatch):
         if admin:
             monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
             monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+            monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
             monkeypatch.setenv("AUTH0_CLIENT_SECRET", "csecret")
             monkeypatch.setenv("WEB_SECURE_COOKIES", "false")
-            client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver"))
+            client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL))
             # Browser-shaped: CSRF requires it on cookie-authenticated POSTs.
             client.headers.update({"X-Requested-With": "XMLHttpRequest"})
         clients.append(client)

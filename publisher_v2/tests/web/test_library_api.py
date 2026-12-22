@@ -6,6 +6,7 @@ from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from admin_identity import ADMIN_EMAIL
 from fastapi.testclient import TestClient
 
 # ---------------------------------------------------------------------------
@@ -21,6 +22,8 @@ def dropbox_app(monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, 
     monkeypatch.setenv("WEB_AUTH_TOKEN", "test-token")
     monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
     monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
+    monkeypatch.setenv("AUTH0_CLIENT_SECRET", "cs")
+    monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
     monkeypatch.setenv("WEB_SESSION_SECRET", "test-secret")
     monkeypatch.setenv("WEB_SECURE_COOKIES", "false")
     monkeypatch.setenv("WEB_DEBUG", "true")
