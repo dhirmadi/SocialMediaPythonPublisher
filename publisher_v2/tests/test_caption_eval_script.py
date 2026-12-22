@@ -34,6 +34,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -231,6 +232,48 @@ def test_offline_mode_exits_nonzero_and_names_metric_on_threshold_regression(
     assert code != 0, "a metric over its bar must fail the build"
     output = capsys.readouterr()
     assert "tells_lexicon_hit_rate" in output.out + output.err, "the offending metric must be named"
+
+
+def test_offline_exit_codes_separate_a_missed_bar_from_other_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exit 3 means a missed bar and nothing else; a crash exits 1, like any uncaught Python error."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    snapshot = tmp_path / "snapshot.json"
+    _write_snapshot(snapshot, {"telegram": "There is something about the rope.", "email": "A cold floor."})
+    _write_permissive_thresholds(tmp_path / "pass.json")
+    bars = json.loads((tmp_path / "pass.json").read_text())
+    missed = bars | {"tells_lexicon_hit_rate": {"direction": "max", "value": 0.0}}
+    (tmp_path / "missed.json").write_text(json.dumps(missed))
+    for name, source in (("ungated", bars), ("missed-and-ungated", missed)):
+        (tmp_path / f"{name}.json").write_text(json.dumps({k: v for k, v in source.items() if k != "distinct_1"}))
+
+    mod = _module()
+
+    def _exit_code(thresholds: str, snapshot_path: Path = snapshot) -> int:
+        argv = ["--offline", "--fixtures", str(FIXTURES), "--snapshot", str(snapshot_path)]
+        try:
+            return int(mod.main([*argv, "--thresholds", str(tmp_path / f"{thresholds}.json")]))
+        except Exception:  # noqa: BLE001 — what the interpreter does with an uncaught error
+            return 1
+
+    codes = {name: _exit_code(name) for name in ("pass", "ungated", "missed", "missed-and-ungated")}
+    codes["crash"] = _exit_code("pass", tmp_path / "absent.json")
+    with patch("publisher_v2.services.ai.CaptionGeneratorOpenAI._build_multi_prompt", side_effect=RuntimeError("no")):
+        codes["render failure"] = _exit_code("missed")
+
+    assert codes == {
+        "pass": 0,
+        "ungated": 1,
+        "missed": 3,
+        "missed-and-ungated": 3,
+        "crash": 1,
+        "render failure": 2,
+    }
+    documented = f"{mod.__doc__}\n{mod.run_offline.__doc__}"
+    assert re.search(r"(?:exit|return|code)[^.]*\b3\b|\b3\b[^.]*(?:bar|quality)", documented, re.IGNORECASE), (
+        "the script does not document exit code 3"
+    )
 
 
 def test_offline_mode_fails_when_a_threshold_bar_is_malformed_or_inverted(

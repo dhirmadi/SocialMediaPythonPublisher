@@ -23,14 +23,15 @@ from packaging.version import Version
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-# The two files PUB-055's Problem section is about. code-quality.yml and
-# caption-eval-nightly.yml are explicitly out of scope for this item.
+# The two files PUB-055's Problem section is about. code-quality.yml is
+# explicitly out of scope for this item.
 SECURITY_WORKFLOWS = (
     ".github/workflows/security-scan.yml",
     ".github/workflows/secret-scan.yml",
 )
 
 DEPENDABOT_CONFIG = ".github/dependabot.yml"
+NIGHTLY_WORKFLOW = ".github/workflows/caption-eval-nightly.yml"
 
 _USES_LINE = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)")
 _SHA_PINNED = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+@[0-9a-f]{40}$")
@@ -114,17 +115,6 @@ def test_no_security_step_swallows_a_failure() -> None:
                 f"{relative_path}: step `{label}` still uses a `safety` action"
             )
 
-    # The GitGuardian presence guard is an `if:`, not a `continue-on-error:` —
-    # it must survive the checks above rather than be removed to satisfy them.
-    guarded = [
-        step for _job, step in _steps(_parse(SECURITY_WORKFLOWS[0])) if "ggshield" in (step.get("uses") or "").lower()
-    ]
-    assert guarded, "the GitGuardian step disappeared from security-scan.yml"
-    for step in guarded:
-        assert "GITGUARDIAN_API_KEY" in str(step.get("if", "")), (
-            "the GitGuardian step must be guarded on GITGUARDIAN_API_KEY being present, not run unconditionally"
-        )
-
 
 def _parsed_uses(document: dict[str, Any]) -> list[tuple[str, str]]:
     """Every `uses:` in the document, found by parsing rather than by line scanning.
@@ -176,6 +166,55 @@ def _local_action_refs(relative_paths: list[str]) -> set[str]:
     }
 
 
+def _assert_pinned_by_sha(relative_path: str, is_workflow: bool) -> None:
+    """Every external `uses:` in the file is a commit SHA with a version comment beside it."""
+    lines = _read(relative_path).splitlines()
+    pinned_count = 0
+
+    # Parser-driven pass: catches refs a line regex cannot see.
+    parsed = _parsed_uses(_parse(relative_path))
+    if is_workflow:
+        assert parsed, f"{relative_path}: no `uses:` found by the parser — this test would pass vacuously"
+    for job_name, ref in parsed:
+        if _LOCAL_ACTION_REF.match(ref):
+            continue
+        assert _SHA_PINNED.match(ref), (
+            f"{relative_path}: job `{job_name}` uses `{ref}`, not `<owner>/<repo>@<40-hex-char sha>`"
+        )
+
+    for index, line in enumerate(lines):
+        if line.lstrip().startswith("#"):
+            continue
+        match = _USES_LINE.match(line)
+        if not match:
+            continue
+
+        pinned_count += 1
+        ref = match.group(1)
+        if _LOCAL_ACTION_REF.match(ref):
+            continue
+        assert _SHA_PINNED.match(ref), (
+            f"{relative_path}:{index + 1} uses `{ref}`, not `<owner>/<repo>@<40-hex-char sha>`"
+        )
+
+        trailing = line.split(ref, 1)[1]
+        following = lines[index + 1].strip() if index + 1 < len(lines) else ""
+        comment = trailing if "#" in trailing else (following if following.startswith("#") else "")
+        assert "#" in comment and re.search(r"\d", comment), (
+            f"{relative_path}:{index + 1} pins `{ref}` without a version comment on the same or next line"
+        )
+
+    if is_workflow:
+        assert pinned_count, f"{relative_path}: no `uses:` step found — this test would pass vacuously"
+
+    # The two passes must agree: a step written in flow style would be
+    # checked for its SHA above but would never reach the comment check.
+    assert pinned_count == len(parsed), (
+        f"{relative_path}: the parser found {len(parsed)} `uses:` refs but the line scan found "
+        f"{pinned_count} — a step is written in a form that escapes the version-comment check"
+    )
+
+
 def test_every_action_in_the_security_workflows_is_pinned_by_sha() -> None:
     """AC4: every `uses:` is a 40-hex-char commit SHA with a version comment.
 
@@ -194,52 +233,19 @@ def test_every_action_in_the_security_workflows_is_pinned_by_sha() -> None:
         )
 
     for relative_path in [*SECURITY_WORKFLOWS, *action_files]:
-        is_workflow = relative_path in SECURITY_WORKFLOWS
-        lines = _read(relative_path).splitlines()
-        pinned_count = 0
+        _assert_pinned_by_sha(relative_path, is_workflow=relative_path in SECURITY_WORKFLOWS)
 
-        # Parser-driven pass: catches refs a line regex cannot see.
-        parsed = _parsed_uses(_parse(relative_path))
-        if is_workflow:
-            assert parsed, f"{relative_path}: no `uses:` found by the parser — this test would pass vacuously"
-        for job_name, ref in parsed:
-            if _LOCAL_ACTION_REF.match(ref):
-                continue
-            assert _SHA_PINNED.match(ref), (
-                f"{relative_path}: job `{job_name}` uses `{ref}`, not `<owner>/<repo>@<40-hex-char sha>`"
+
+def test_every_nightly_action_is_pinned_by_sha() -> None:
+    """The nightly follows the same rule: a commit SHA with the full version in a comment."""
+    _assert_pinned_by_sha(NIGHTLY_WORKFLOW, is_workflow=True)
+
+    for line in _uncommented(_read(NIGHTLY_WORKFLOW)).splitlines():
+        match = _USES_LINE.match(line)
+        if match and not _LOCAL_ACTION_REF.match(match.group(1)):
+            assert re.search(r"#\s*v\d+\.\d+\.\d+\b", line), (
+                f"{NIGHTLY_WORKFLOW}: no full version beside `{line.strip()}`"
             )
-
-        for index, line in enumerate(lines):
-            if line.lstrip().startswith("#"):
-                continue
-            match = _USES_LINE.match(line)
-            if not match:
-                continue
-
-            pinned_count += 1
-            ref = match.group(1)
-            if _LOCAL_ACTION_REF.match(ref):
-                continue
-            assert _SHA_PINNED.match(ref), (
-                f"{relative_path}:{index + 1} uses `{ref}`, not `<owner>/<repo>@<40-hex-char sha>`"
-            )
-
-            trailing = line.split(ref, 1)[1]
-            following = lines[index + 1].strip() if index + 1 < len(lines) else ""
-            comment = trailing if "#" in trailing else (following if following.startswith("#") else "")
-            assert "#" in comment and re.search(r"\d", comment), (
-                f"{relative_path}:{index + 1} pins `{ref}` without a version comment on the same or next line"
-            )
-
-        if is_workflow:
-            assert pinned_count, f"{relative_path}: no `uses:` step found — this test would pass vacuously"
-
-        # The two passes must agree: a step written in flow style would be
-        # checked for its SHA above but would never reach the comment check.
-        assert pinned_count == len(parsed), (
-            f"{relative_path}: the parser found {len(parsed)} `uses:` refs but the line scan found "
-            f"{pinned_count} — a step is written in a form that escapes the version-comment check"
-        )
 
 
 def test_dependabot_config_groups_weekly_pip_and_actions_updates() -> None:
@@ -960,3 +966,112 @@ def test_pub088_pyproject_authlib_floor_covers_advisories() -> None:
     assert low_bounds, f"authlib specifier '{specifier}' has no >=, == or ~= lower bound"
     for spec in low_bounds:
         assert Version(spec.version) >= floor, f"authlib bound '{spec}' is below the advisory floor {floor}"
+
+
+# --- No job that is green without scanning; pinned uv; report links that reach us ---
+
+ISSUE_TEMPLATE_CONFIG = ".github/ISSUE_TEMPLATE/config.yml"
+REPOSITORY_URL = "https://github.com/dhirmadi/SocialMediaPythonPublisher"
+
+
+def _secret_env(*scopes: dict[str, Any]) -> set[str]:
+    """Names of the env variables in these scopes that are filled from a secret."""
+    return {
+        name
+        for scope in scopes
+        for name, value in (scope.get("env") or {}).items()
+        if re.search(r"\bsecrets\b", str(value))
+    }
+
+
+def test_no_job_scans_only_when_a_secret_exists() -> None:
+    """A step skipped for want of a secret leaves its job green although it checked nothing.
+
+    This replaces the assertion that the GitGuardian step had such a guard: this repository has no key
+    for it, so that job never scanned. The GitGuardian app and TruffleHog scan pull requests.
+    """
+    problems: list[str] = []
+    for relative_path in _workflow_paths():
+        document = _parse(relative_path)
+        for job_name, job in _jobs(document).items():
+            for step in [{"if": job.get("if", ""), "name": "the whole job"}, *_job_steps(job)]:
+                condition = str(step.get("if", ""))
+                names = _secret_env(document, job, step)
+                if re.search(r"\bsecrets\b", condition) or any(
+                    re.search(rf"\benv\.{re.escape(name)}\b", condition) for name in names
+                ):
+                    problems.append(f"{relative_path}::{job_name}: `{_step_label(step)}` runs only if a secret is set")
+
+    if "secret-scanning" in _jobs(_parse(SECURITY_WORKFLOWS[0])):
+        problems.append(f"{SECURITY_WORKFLOWS[0]} still has the `secret-scanning` job")
+
+    security_doc = _read(SECURITY_DOC)
+    for stale in ("ggshield", "GITGUARDIAN_API_KEY"):
+        if stale in security_doc:
+            problems.append(f"{SECURITY_DOC} still describes the skipped step ({stale})")
+    if "GitGuardian GitHub App" not in " ".join(security_doc.split()):
+        problems.append(f"{SECURITY_DOC} no longer names the GitGuardian GitHub App, which does scan pull requests")
+
+    assert not problems, "\n".join(problems)
+
+
+def test_setup_action_installs_an_exact_uv_version() -> None:
+    """One uv version for every CI run, installed by a setup-uv release that runs on Node.js 24."""
+    steps = [step for step in (_parse(SETUP_ACTION).get("runs") or {}).get("steps") or [] if isinstance(step, dict)]
+    setup_uv = [step for step in steps if _uses(step).startswith("astral-sh/setup-uv@")]
+    assert len(setup_uv) == 1, f"{SETUP_ACTION} has {len(setup_uv)} setup-uv steps, expected one"
+
+    version = (setup_uv[0].get("with") or {}).get("version")
+    assert isinstance(version, str) and re.fullmatch(r"\d+\.\d+\.\d+", version), (
+        f"{SETUP_ACTION} installs uv {version!r}; without an exact version each run takes the newest one"
+    )
+
+    # The Node.js version is in the action's own repository, so the release is what can be checked here.
+    release = re.search(r"astral-sh/setup-uv@[0-9a-f]{40}\s+#\s*v(\d+)\.\d+\.\d+", _read(SETUP_ACTION))
+    assert release, f"{SETUP_ACTION}: setup-uv has no full version comment beside its SHA"
+    assert int(release.group(1)) >= 10, (
+        f"{SETUP_ACTION}: setup-uv v{release.group(1)} may run on the retired Node.js 20"
+    )
+
+
+def test_dependabot_covers_the_composite_action() -> None:
+    """`/` covers the workflows and a root action.yml only, so each composite action needs its own entry."""
+    updates = _parse(DEPENDABOT_CONFIG).get("updates") or []
+    entries = {entry["package-ecosystem"]: entry for entry in updates}
+    assert len(entries) == len(updates), f"{DEPENDABOT_CONFIG} declares an ecosystem twice"
+
+    actions = entries["github-actions"]
+    expected = {"/"} | {f"/{Path(path).parent.as_posix()}" for path in _local_action_files()}
+    assert "/.github/actions/setup" in expected, "the setup action moved — this test would pass vacuously"
+    assert "directory" not in actions, f"{DEPENDABOT_CONFIG}: `github-actions` covers only {actions['directory']!r}"
+    assert set(actions.get("directories") or []) == expected, actions.get("directories")
+
+    for ecosystem in ("pip", "uv"):
+        assert entries[ecosystem].get("directory") == "/", f"{DEPENDABOT_CONFIG}: the `{ecosystem}` entry changed"
+
+
+def test_report_links_point_to_this_repository() -> None:
+    """A vulnerability report must reach this repository's private form, not a placeholder."""
+    problems: list[str] = []
+    for relative_path in (SECURITY_DOC, ISSUE_TEMPLATE_CONFIG):
+        text = _read(relative_path)
+        if "yourusername" in text:
+            problems.append(f"{relative_path} still links to `yourusername`")
+        for address in re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", text):
+            problems.append(f"{relative_path} gives the email address {address}")
+
+        links = re.findall(r"https://github\.com/[^\s)>\"']+", text)
+        if f"{REPOSITORY_URL}/security/advisories/new" not in links:
+            problems.append(f"{relative_path} does not link to this repository's advisory form")
+        for link in links:
+            if not link.startswith(f"{REPOSITORY_URL}/"):
+                problems.append(f"{relative_path} links to another repository: {link}")
+            file_link = re.match(rf"{re.escape(REPOSITORY_URL)}/(?:blob|tree)/main/([^#?]+)", link)
+            if file_link and not (REPO_ROOT / file_link.group(1)).exists():
+                problems.append(f"{relative_path} links to {file_link.group(1)}, which does not exist")
+
+    names = [link["name"] for link in _parse(ISSUE_TEMPLATE_CONFIG).get("contact_links") or []]
+    if not any("Documentation" in name for name in names):
+        problems.append(f"{ISSUE_TEMPLATE_CONFIG} has no documentation link: {names}")
+
+    assert not problems, "\n".join(problems)

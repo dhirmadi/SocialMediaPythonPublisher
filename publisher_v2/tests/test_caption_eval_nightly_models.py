@@ -574,7 +574,7 @@ def test_nightly_workflow_uploads_the_report_on_every_uncancelled_run() -> None:
 
 
 def test_nightly_workflow_passes_only_the_api_key_and_no_model() -> None:
-    """AC18 (pin): one secret, no model, unchanged permissions."""
+    """AC18 (pin): one secret, no model, and read access only, because the nightly just reports."""
     document = _nightly_workflow()
     job = _regenerate_job(document)
 
@@ -590,7 +590,8 @@ def test_nightly_workflow_passes_only_the_api_key_and_no_model() -> None:
     for scope, env in (("workflow", document.get("env") or {}), ("job", job.get("env") or {})):
         assert "OPENAI_SETTINGS" not in env, f"the {scope} env sets OPENAI_SETTINGS"
 
-    assert job.get("permissions") == {"contents": "write", "pull-requests": "write"}, job.get("permissions")
+    permissions = job.get("permissions", document.get("permissions"))
+    assert permissions == {"contents": "read"}, permissions
 
 
 # --- Phase B: the committed baseline (AC19-AC21) ------------------------------

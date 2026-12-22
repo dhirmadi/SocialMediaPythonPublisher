@@ -8,18 +8,21 @@ Seven modes, one script:
     through the real ``CaptionGeneratorOpenAI._build_multi_prompt`` as a
     rendering-regression smoke check, scores the committed ``snapshot.json``
     with ``publisher_v2.utils.caption_metrics``, prints the score table, and
-    exits non-zero when any metric crosses its bar in ``caption_eval_thresholds
-    .json``. It makes zero network calls, needs no API key, and touches no
-    storage, publisher, state or cache — it only reads files.
+    checks every metric against its bar in ``caption_eval_thresholds.json``.
+    Exit codes: 0 when every metric is within its bar; 3 when a bar was missed,
+    even if another metric has no bar; 1 when no bar was missed but a metric has
+    none, and for any crash; 2 when a prompt does not render. It makes zero
+    network calls, needs no API key, and touches no storage, publisher, state or
+    cache — it only reads files.
 
 ``--nightly`` (the budgeted mode)
     Regenerates ``snapshot.json`` for the twenty fixture analyses with the real
     caption generator (``OPENAI_API_KEY`` from the environment, as every other
     script here reads it), scores it, and writes ``snapshot.json`` plus a
     ``report.md`` holding the score table and the diff against the committed
-    snapshot into ``--out``. It writes files and nothing else: opening a change
-    request from those files is the scheduled workflow's job, not this script's.
-    This script holds no forge credentials and calls no forge API.
+    snapshot into ``--out``. It writes files and nothing else; the scheduled
+    workflow uploads them as an artifact. This script holds no forge credentials
+    and calls no forge API.
 
     It captions only the history platforms that have their own entry in the
     static ``platform_captions`` registry (``generic`` does not count), so a
@@ -628,7 +631,11 @@ def format_angle_distribution(snapshot: dict[str, Any]) -> str:
 
 
 def run_offline(fixtures: Path, snapshot_path: Path, thresholds_path: Path) -> int:
-    """Render check plus threshold check over a committed snapshot. Zero network calls."""
+    """Render check plus threshold check over a committed snapshot. Zero network calls.
+
+    Returns 3 for a missed bar and for nothing else, so the nightly can tell it
+    from a crash, which exits 1; the module docstring lists every code.
+    """
     try:
         render_prompts(fixtures)
     except Exception as exc:
@@ -646,7 +653,8 @@ def run_offline(fixtures: Path, snapshot_path: Path, thresholds_path: Path) -> i
         print("NO BAR (metric ungated by the thresholds file): " + ", ".join(sorted(ungated)))  # noqa: T201
     if crossed:
         print("REGRESSION: " + ", ".join(sorted(crossed)))  # noqa: T201
-    if crossed or ungated:
+        return 3
+    if ungated:
         return 1
     print("all metrics within their bars")  # noqa: T201
     return 0

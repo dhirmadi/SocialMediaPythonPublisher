@@ -37,11 +37,7 @@ Please **do not** create a public GitHub issue for security vulnerabilities.
 
 ### 2. Report Privately
 
-Use one of these methods to report security issues:
-
-- **Preferred**: Use GitHub's [Security Advisories](https://github.com/yourusername/SocialMediaPythonPublisher/security/advisories/new)
-- **Alternative**: Email security concerns to your-email@example.com
-- **Subject**: `[SECURITY] Brief description of issue`
+Use GitHub's [private vulnerability report form](https://github.com/dhirmadi/SocialMediaPythonPublisher/security/advisories/new).
 
 ### 3. Information to Include
 
@@ -127,9 +123,7 @@ Please provide:
      that reports verified findings only) and detect-secrets (all files, in the `pre-commit` job
      of `code-quality.yml`; locally, `uv run pre-commit run detect-secrets --all-files`). Pull
      requests are also scanned by the GitGuardian GitHub App, which reports the "GitGuardian
-     Security Checks" PR check. The ggshield step in `security-scan.yml` runs only when a
-     `GITGUARDIAN_API_KEY` Actions secret exists; this repository has none, so that step is
-     skipped.
+     Security Checks" PR check.
 
    **Accepting an advisory (the ignore list).** If an advisory has no fix or does not apply,
    add an `[[ignore]]` entry to `.github/pip-audit-ignore.toml`. Every entry needs an `id`, a
@@ -237,8 +231,7 @@ uv lock --upgrade && uv sync
 ## Contact
 
 For security concerns, contact:
-- **Security Email**: your-email@example.com
-- **GitHub Security**: Use private security advisories
+- **GitHub Security**: Use the [private vulnerability report form](https://github.com/dhirmadi/SocialMediaPythonPublisher/security/advisories/new)
 - **Response Time**: Within 48 hours
 
 ---
