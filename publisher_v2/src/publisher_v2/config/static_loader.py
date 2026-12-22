@@ -338,22 +338,27 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     failing to start.
     """
     if not path.exists():
-        logger.warning("Static config file missing", extra={"path": str(path)})
+        log_json(logger, logging.WARNING, "Static config file missing", path=str(path))
         return {}
     try:
         with path.open("r", encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
             if not isinstance(data, dict):
-                logger.warning(
+                log_json(
+                    logger,
+                    logging.WARNING,
                     "Static config file did not contain a mapping; ignoring",
-                    extra={"path": str(path)},
+                    path=str(path),
                 )
                 return {}
             return data
     except Exception as exc:
-        logger.warning(
+        log_json(
+            logger,
+            logging.WARNING,
             "Failed to load static config file",
-            extra={"path": str(path), "error_type": type(exc).__name__},
+            path=str(path),
+            error_type=type(exc).__name__,
         )
         return {}
 

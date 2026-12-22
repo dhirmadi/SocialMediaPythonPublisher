@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from botocore.exceptions import ClientError
+from json_lines import configured_root, events
 
 from publisher_v2.utils.logging import describe_error
 
@@ -263,7 +264,9 @@ def test_service_error_logs_describe_error_and_returns_500_ref(
     error.__cause__ = _UpstreamError(429, "rate_limit_exceeded")
     response = Response()
     telemetry = RequestTelemetry(correlation_id="cid-route", start_time=now_monotonic())
-    caplog.set_level(logging.DEBUG)
+    _handler, stream = configured_root(logging.DEBUG)
+    # ``setup_logging`` replaced the root handlers; caplog still supplies the records checked below.
+    logging.getLogger().addHandler(caplog.handler)
 
     with pytest.raises(HTTPException) as raised:
         raise_for_service_error(error, "analyze", response, telemetry)
@@ -280,7 +283,18 @@ def test_service_error_logs_describe_error_and_returns_500_ref(
     assert payload["error_type"] == "RuntimeError"
     assert payload["correlation_id"] == "cid-route"
     assert isinstance(payload["analyze_ms"], int)
-    _assert_marker_absent(caplog, capsys)
+    # The record carries ``exc_info``, which caplog's own formatter prints with the message. The line
+    # that counts is the configured handler's, so that output is checked instead of ``caplog.text``.
+    output = stream.getvalue()
+    assert MARKER not in output
+    [line] = events(output, "analyze_error")
+    assert {"RuntimeError", "_UpstreamError status=429 code=rate_limit_exceeded"} <= set(line["traceback"].splitlines())
+    for record in caplog.records:
+        assert MARKER not in record.getMessage()
+        assert MARKER not in repr(record.args)
+    captured = capsys.readouterr()
+    assert MARKER not in captured.out
+    assert MARKER not in captured.err
 
 
 def test_service_error_not_found_message_still_maps_to_404(
@@ -417,13 +431,14 @@ def test_static_config_parse_failure_logs_error_type_only(
 
     load_static_config(str(tmp_path))
 
-    failures = [r for r in caplog.records if r.getMessage() == "Failed to load static config file"]
+    failures = [r for r in caplog.records if "Failed to load static config file" in r.getMessage()]
     assert len(failures) == 1, caplog.text
-    record = failures[0]
-    assert record.levelno == logging.WARNING
-    assert record.__dict__.get("error_type") == expected_type
-    assert "error" not in record.__dict__
-    assert record.__dict__.get("path") == str(tmp_path / "ai_prompts.yaml")
+    assert failures[0].levelno == logging.WARNING
+    payload = json.loads(failures[0].getMessage())
+    assert payload["message"] == "Failed to load static config file"
+    assert payload["error_type"] == expected_type
+    assert "error" not in payload
+    assert payload["path"] == str(tmp_path / "ai_prompts.yaml")
     for rec in caplog.records:
         assert MARKER not in repr(vars(rec))
     _assert_marker_absent(caplog, capsys)

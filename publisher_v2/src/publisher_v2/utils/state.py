@@ -23,6 +23,8 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 
+from publisher_v2.utils.logging import log_json
+
 logger = logging.getLogger("publisher_v2.state")
 
 
@@ -82,7 +84,7 @@ def _load_state_locked() -> dict[str, object]:
     if not isinstance(data, dict):
         # Legacy V1 list-format was removed per code-review. Treat anything
         # non-dict as corrupt.
-        logger.warning("posted_state_unexpected_shape", extra={"type": type(data).__name__})
+        log_json(logger, logging.WARNING, "posted_state_unexpected_shape", type=type(data).__name__)
         return {}
 
     state: dict[str, object] = {}

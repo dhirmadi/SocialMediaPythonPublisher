@@ -53,7 +53,7 @@ from publisher_v2.utils.captions import (
     angle_history_depth,
     format_caption,
 )
-from publisher_v2.utils.logging import elapsed_ms, log_json, now_monotonic
+from publisher_v2.utils.logging import correlation_id_var, current_correlation_id, elapsed_ms, log_json, now_monotonic
 from publisher_v2.utils.state import (
     load_posted_content_hashes,
     load_posted_hashes,
@@ -390,6 +390,9 @@ class WorkflowOrchestrator:
         next run can re-lease them — unless the run held them past the lease TTL, in which
         case another run may already own them and the release is left to the TTL (#139).
 
+        The run uses the current request's ID; outside a request it makes one, which all lines
+        logged during the run carry.
+
         Args:
             select_filename: Publish this specific image instead of picking the next one.
             dry_publish: Run every step but skip the actual platform calls and state writes.
@@ -409,7 +412,30 @@ class WorkflowOrchestrator:
             AIServiceError: Vision or caption generation failed or timed out.
             StorageError: The image or its sidecar could not be read or written.
         """
+        correlation_id = current_correlation_id()
+        if correlation_id is not None:
+            return await self._execute(
+                correlation_id, select_filename, dry_publish, preview_mode, caption_override, caption_overrides
+            )
         correlation_id = str(uuid.uuid4())
+        token = correlation_id_var.set(correlation_id)
+        try:
+            return await self._execute(
+                correlation_id, select_filename, dry_publish, preview_mode, caption_override, caption_overrides
+            )
+        finally:
+            correlation_id_var.reset(token)
+
+    async def _execute(
+        self,
+        correlation_id: str,
+        select_filename: str | None,
+        dry_publish: bool,
+        preview_mode: bool,
+        caption_override: str | None,
+        caption_overrides: dict[str, str] | None,
+    ) -> WorkflowResult:
+        """The run itself, under ``correlation_id``; see ``execute``."""
         caption = ""
         overrides: dict[str, str] = {}
         tmp_path = ""
@@ -1787,10 +1813,10 @@ class WorkflowOrchestrator:
             raise StorageError("Delete feature is disabled via FEATURE_DELETE toggle")
 
         if preview_mode or dry_run:
-            self.logger.info(f"[DRY RUN] Would delete image: {filename}")
+            log_json(self.logger, logging.INFO, "workflow_delete_preview", image=filename)
             return
 
-        self.logger.info(f"Deleting image permanently: {filename}")
+        log_json(self.logger, logging.INFO, "workflow_delete_start", image=filename)
         await self.storage.delete_file_with_sidecar(
             self.config.storage_paths.image_folder,
             filename,

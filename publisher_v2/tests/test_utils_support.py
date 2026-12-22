@@ -73,7 +73,7 @@ def test_logging_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
     assert handler.messages
     entry = json.loads(handler.messages[-1])
     assert entry["message"] == "publisher_publish"
-    assert entry["token"] == token_text
+    assert entry["token"] == "[REDACTED]"
 
     monkeypatch.setattr("publisher_v2.utils.logging.elapsed_ms", lambda start: 42)
     utils_logging.log_publisher_publish(logger, "email", utils_logging.now_monotonic(), success=True)

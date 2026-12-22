@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import logging
 from collections.abc import Coroutine
 from datetime import UTC, datetime
@@ -28,14 +29,15 @@ def _spawn_if_loop[T](coro: Coroutine[Any, Any, T]) -> asyncio.Task[T] | None:
     """Schedule ``coro`` on the running loop and return its task.
 
     With no running loop (sync/CLI context) the coroutine is closed unscheduled
-    and ``None`` is returned. Shared by the usage and storage-ops meters.
+    and ``None`` is returned. Shared by the usage and storage-ops meters. The task gets an
+    empty context: it outlives the request that started it and must not log under its ID.
     """
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         coro.close()
         return None
-    return loop.create_task(coro)
+    return loop.create_task(coro, context=contextvars.Context())
 
 
 class UsageMeter:

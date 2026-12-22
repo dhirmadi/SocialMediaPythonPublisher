@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from json_lines import configured_root, events
 
 from publisher_v2.config.schema import Auth0Config
 from publisher_v2.utils.logging import describe_error
@@ -85,7 +86,9 @@ def test_auth_callback_exception_logs_describe_error(
     error = _UpstreamError(400, "invalid_grant")
     oauth.auth0.authorize_access_token.side_effect = error
     app.dependency_overrides[get_request_service] = lambda request=None: service
-    caplog.set_level(logging.DEBUG)
+    _handler, stream = configured_root(logging.DEBUG)
+    # ``setup_logging`` replaced the root handlers; caplog still supplies the records checked below.
+    logging.getLogger().addHandler(caplog.handler)
     try:
         response = client.get("/auth/callback?code=123&state=xyz", follow_redirects=False)
     finally:
@@ -104,7 +107,9 @@ def test_auth_callback_exception_logs_describe_error(
     for record in caplog.records:
         assert MARKER not in record.getMessage()
         assert MARKER not in repr(record.args)
-    assert MARKER not in caplog.text
+    # caplog's own formatter prints the text of ``exc_info``; the line that counts is the handler's.
+    assert len(events(stream.getvalue(), "auth_callback_exception")) == 1
+    assert MARKER not in stream.getvalue()
     captured = capsys.readouterr()
     assert MARKER not in captured.out
     assert MARKER not in captured.err

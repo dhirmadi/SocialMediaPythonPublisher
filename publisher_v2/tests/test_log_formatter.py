@@ -2,8 +2,9 @@
 
 ``setup_logging`` installs one root handler and adopts the ``uvicorn`` / ``uvicorn.access``
 handlers. Every test here formats through those real handlers with their streams swapped for
-``io.StringIO`` after setup. Exception messages carry the marker ``ZQXLOGMARK``; a formatted line
-names the exception class (plus status and code) and never repeats the message.
+``io.StringIO`` after setup, and reads the output as one JSON object per line. Exception messages
+carry the marker ``ZQXLOGMARK``; a line's ``traceback`` names the exception class (plus status and
+code) and never repeats the message.
 """
 
 from __future__ import annotations
@@ -13,10 +14,15 @@ import io
 import logging
 import logging.config
 import re
+import runpy
 import time
 from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 import pytest
+from json_lines import configured_root as _configured_root
+from json_lines import only_line, parse_lines
 
 # Joined at runtime so repository scanners do not read fixtures as live values.
 FAKE_VALUE = "v1" + "ZQX"
@@ -72,20 +78,6 @@ def _logger() -> logging.Logger:
     return logging.getLogger(LOGGER_NAME)
 
 
-def _configured_root() -> tuple[logging.Handler, io.StringIO]:
-    """Run ``setup_logging`` and point the single root handler at a fresh buffer."""
-    from publisher_v2.utils.logging import setup_logging
-
-    setup_logging()
-    root = logging.getLogger()
-    assert len(root.handlers) == 1
-    handler = root.handlers[0]
-    assert isinstance(handler, logging.StreamHandler)
-    stream = io.StringIO()
-    handler.setStream(stream)
-    return handler, stream
-
-
 def _uvicorn_config() -> dict:
     from uvicorn.config import LOGGING_CONFIG
 
@@ -113,8 +105,14 @@ def _uvicorn_setup() -> dict[str, io.StringIO]:
     return streams
 
 
-def _has_line(output: str, text: str) -> bool:
-    return text in output.splitlines()
+def _entry(output: str) -> dict[str, Any]:
+    """The one JSON line of ``output``, which must not hold ``MARKER`` anywhere."""
+    assert MARKER not in output
+    return only_line(output)
+
+
+def _has_line(text: str, line: str) -> bool:
+    return line in text.splitlines()
 
 
 def _has_class_line(output: str, name: str) -> bool:
@@ -128,11 +126,11 @@ def _has_class_line(output: str, name: str) -> bool:
 
 
 def _assert_chained_output(output: str) -> None:
-    assert _has_line(output, "Inner"), output
-    assert _has_line(output, "Outer"), output
-    assert CAUSE_SEPARATOR in output
-    assert '  File "' in output
-    assert MARKER not in output
+    rendered = _entry(output)["traceback"]
+    assert _has_line(rendered, "Inner"), output
+    assert _has_line(rendered, "Outer"), output
+    assert CAUSE_SEPARATOR in rendered
+    assert '  File "' in rendered
 
 
 def test_chained_cause_traceback_shows_frames_and_class_names_only() -> None:
@@ -168,9 +166,8 @@ def test_exception_line_shows_class_status_and_code() -> None:
     except RateLimited:
         _logger().warning("x", exc_info=True)
 
-    output = stream.getvalue()
+    output = _entry(stream.getvalue())["traceback"]
     assert _has_line(output, "RateLimited status=429 code=rate_limit_exceeded"), output
-    assert MARKER not in output
 
 
 def test_implicit_context_traceback_keeps_separator_and_class_names() -> None:
@@ -185,11 +182,10 @@ def test_implicit_context_traceback_keeps_separator_and_class_names() -> None:
     except Second:
         _logger().warning("x", exc_info=True)
 
-    output = stream.getvalue()
+    output = _entry(stream.getvalue())["traceback"]
     assert CONTEXT_SEPARATOR in output
     assert _has_line(output, "First"), output
     assert _has_line(output, "Second"), output
-    assert MARKER not in output
 
 
 def test_exception_group_members_render_as_class_names() -> None:
@@ -201,11 +197,10 @@ def test_exception_group_members_render_as_class_names() -> None:
     except ExceptionGroup:
         _logger().warning("x", exc_info=True)
 
-    output = stream.getvalue()
+    output = _entry(stream.getvalue())["traceback"]
     assert _has_class_line(output, "ExceptionGroup"), output
     assert _has_class_line(output, "ValueError"), output
     assert _has_class_line(output, "KeyError"), output
-    assert MARKER not in output
 
 
 def test_exception_notes_are_omitted() -> None:
@@ -219,9 +214,8 @@ def test_exception_notes_are_omitted() -> None:
     except ValueError:
         _logger().warning("x", exc_info=True)
 
-    output = stream.getvalue()
+    output = _entry(stream.getvalue())["traceback"]
     assert _has_line(output, "ValueError"), output
-    assert MARKER not in output
 
 
 def test_precomputed_exc_text_is_not_reused() -> None:
@@ -236,9 +230,7 @@ def test_precomputed_exc_text_is_not_reused() -> None:
 
     handler.handle(record)
 
-    output = stream.getvalue()
-    assert output, "nothing was written"
-    assert MARKER not in output
+    assert _has_line(_entry(stream.getvalue())["traceback"], "Outer")
 
 
 def test_describe_exception_does_not_walk_causes() -> None:
@@ -320,8 +312,8 @@ def _assert_value_masked(message: str) -> None:
     _logger().warning(message)
 
     output = stream.getvalue()
-    assert message.replace(FAKE_VALUE, "[REDACTED]") in output, output
     assert FAKE_VALUE not in output
+    assert only_line(output)["message"] == message.replace(FAKE_VALUE, "[REDACTED]")
 
 
 @pytest.mark.parametrize("message", KEY_VALUE_CASES)
@@ -339,8 +331,8 @@ def test_header_url_and_signature_values_are_masked(message: str) -> None:
     _logger().warning(message)
 
     output = stream.getvalue()
-    assert f"{prefix}[REDACTED]{suffix}" in output, output
     assert FAKE_VALUE not in output
+    assert only_line(output)["message"] == f"{prefix}[REDACTED]{suffix}"
 
 
 @pytest.mark.parametrize("message", PASS_THROUGH_CASES)
@@ -350,7 +342,7 @@ def test_counter_and_url_keys_pass_through_unchanged(message: str) -> None:
 
     _logger().warning(message)
 
-    assert stream.getvalue().endswith(f" - WARNING - {message}\n"), stream.getvalue()
+    assert only_line(stream.getvalue())["message"] == message
 
 
 def test_masking_is_idempotent() -> None:
@@ -373,9 +365,7 @@ def _timed(action: Callable[[], object]) -> float:
 
 def test_masking_handles_long_digit_runs_quickly() -> None:
     """Masking time grows linearly with input length, also for long digit runs."""
-    from uvicorn.logging import AccessFormatter
-
-    from publisher_v2.utils.logging import RedactingFormatter, SanitizingFilter, sanitize
+    from publisher_v2.utils.logging import sanitize
 
     digits = "1" * 100_000
     assert "a" * 30 not in sanitize("123456789:" + "a" * 30)
@@ -384,17 +374,13 @@ def test_masking_handles_long_digit_runs_quickly() -> None:
         elapsed = _timed(lambda text=text: sanitize(text))
         assert elapsed < 0.5, f"{len(text)} characters took {elapsed:.2f}s"
 
-    stream = io.StringIO()
-    handler = logging.StreamHandler(stream)
-    fmt = _uvicorn_config()["formatters"]["access"]["fmt"]
-    handler.setFormatter(RedactingFormatter(AccessFormatter(fmt=fmt, use_colors=False), access=True))
-    handler.addFilter(SanitizingFilter())
+    handler, stream = _configured_root()
     record = _access_record("/x?" + digits, 200)
 
     elapsed = _timed(lambda: handler.handle(record))
 
-    assert elapsed < 0.5, f"access line took {elapsed:.2f}s"
-    assert '"GET /x HTTP/1.1" 200' in stream.getvalue()
+    assert elapsed < 0.5, f"formatted line took {elapsed:.2f}s"
+    assert only_line(stream.getvalue())["message"] == f'1.2.3.4:0 - "GET /x?{digits} HTTP/1.1" 200'
 
 
 # ---------------------------------------------------------------------------------------------
@@ -408,9 +394,7 @@ def test_exception_argument_renders_as_class_name() -> None:
 
     _logger().error("failed: %s", ValueError(MARKER))
 
-    output = stream.getvalue()
-    assert "failed: ValueError" in output
-    assert MARKER not in output
+    assert _entry(stream.getvalue())["message"] == "failed: ValueError"
 
 
 @pytest.mark.parametrize(
@@ -428,10 +412,9 @@ def test_nested_exception_arguments_render_as_class_names(fmt: str, args: tuple[
 
     _logger().error(fmt, *args)
 
-    output = stream.getvalue()
-    assert "failed: " in output
-    assert "ValueError" in output, output
-    assert MARKER not in output
+    message = _entry(stream.getvalue())["message"]
+    assert message.startswith("failed: ")
+    assert "ValueError" in message
 
 
 def test_embedded_exception_repr_is_removed() -> None:
@@ -449,33 +432,25 @@ def test_embedded_exception_repr_is_removed() -> None:
 
     _logger().error(message, exc_info=(type(error), error, error.__traceback__))
 
-    output = stream.getvalue()
-    assert "Task exception was never retrieved" in output
-    assert MARKER not in output
-
-
-def _first_line(stream: io.StringIO) -> str:
-    return stream.getvalue().splitlines()[0]
-
-
-_LINE_PREFIX = r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} - " + re.escape(LOGGER_NAME) + " - ERROR - "
+    assert _entry(stream.getvalue())["message"].startswith("Task exception was never retrieved\nfuture: <Task")
 
 
 def test_short_exception_text_leaves_message_unchanged() -> None:
     """Exception text shorter than four characters is left alone; four or more is removed from the message."""
     _handler, stream = _configured_root()
     _logger().error("code 1 at 10:11", exc_info=KeyError(1))
-    assert re.fullmatch(_LINE_PREFIX + re.escape("code 1 at 10:11"), _first_line(stream)), stream.getvalue()
+    assert only_line(stream.getvalue())["message"] == "code 1 at 10:11"
 
     _handler, stream = _configured_root()
     _logger().error("failed qzx here", exc_info=ValueError("qzx"))
-    assert re.fullmatch(_LINE_PREFIX + re.escape("failed qzx here"), _first_line(stream)), stream.getvalue()
+    assert only_line(stream.getvalue())["message"] == "failed qzx here"
 
     _handler, stream = _configured_root()
     _logger().error("failed qzxw here", exc_info=ValueError("qzxw"))
-    first = _first_line(stream)
-    assert re.match(_LINE_PREFIX, first), stream.getvalue()
     assert "qzxw" not in stream.getvalue()
+    entry = only_line(stream.getvalue())
+    assert entry["level"] == "ERROR"
+    assert entry["message"].startswith("failed ") and entry["message"].endswith(" here")
 
 
 def test_log_json_fields_are_masked_in_formatted_line() -> None:
@@ -487,42 +462,40 @@ def test_log_json_fields_are_masked_in_formatted_line() -> None:
     log_json(_logger(), logging.INFO, "evt", detail="client_secret=" + FAKE_VALUE)  # pragma: allowlist secret
 
     output = stream.getvalue()
-    assert "client_secret=[REDACTED]" in output, output
     assert FAKE_VALUE not in output
+    assert only_line(output)["detail"] == "client_secret=[REDACTED]"
 
 
-def test_plain_record_matches_default_formatter_output() -> None:
-    """A record with nothing to mask formats exactly as the default root format does."""
+def test_plain_record_has_only_the_standard_fields() -> None:
+    """A record with nothing to mask is written as timestamp, level, logger and message."""
     handler, stream = _configured_root()
     record = _logger().makeRecord(LOGGER_NAME, logging.INFO, __file__, 10, "plain line %s", ("value",), None)
-    expected = logging.Formatter(ROOT_FORMAT).format(copy.copy(record))
 
     handler.handle(record)
 
-    assert stream.getvalue() == expected + "\n"
+    entry = only_line(stream.getvalue())
+    assert set(entry) == {"timestamp", "level", "logger", "message"}
+    assert (entry["level"], entry["logger"], entry["message"]) == ("INFO", LOGGER_NAME, "plain line value")
 
 
 class _FormatFailure(Exception):
-    """Raised by the failing inner formatter."""
+    """Raised while an argument is turned into text."""
 
 
-class _FailingFormatter(logging.Formatter):
-    def format(self, record: logging.LogRecord) -> str:
-        raise _FormatFailure(record.getMessage())
+class _Unprintable:
+    def __str__(self) -> str:
+        raise _FormatFailure(MARKER)
 
 
 def test_formatter_failure_writes_fixed_line(capsys: pytest.CaptureFixture[str]) -> None:
-    """When the inner formatter fails, the handler writes a fixed line and nothing goes to stderr."""
-    from publisher_v2.utils.logging import RedactingFormatter
+    """When a record cannot be formatted, the handler writes a fixed line and nothing goes to stderr."""
+    _handler, stream = _configured_root()
 
-    handler, stream = _configured_root()
-    handler.setFormatter(RedactingFormatter(_FailingFormatter()))
+    _logger().error("value %s", _Unprintable())
 
-    _logger().error("value %s", MARKER)
-
-    output = stream.getvalue()
-    assert "log format error: _FormatFailure" in output, output
-    assert MARKER not in output
+    entry = _entry(stream.getvalue())
+    assert entry["message"] == "log format error"
+    assert entry["error"] == "_FormatFailure"
     captured = capsys.readouterr()
     assert MARKER not in captured.err
     assert MARKER not in captured.out
@@ -553,39 +526,22 @@ def test_uvicorn_error_handler_renders_class_names_only() -> None:
 
     logging.getLogger("uvicorn.error").error("Exception in ASGI application\n", exc_info=error)
 
-    output = streams["uvicorn"].getvalue()
-    assert "Exception in ASGI application" in output
-    assert _has_line(output, "Inner"), output
-    assert _has_line(output, "Outer"), output
-    assert MARKER not in output
+    entry = _entry(streams["uvicorn"].getvalue())
+    assert "Exception in ASGI application" in entry["message"]
+    assert _has_line(entry["traceback"], "Inner"), entry
+    assert _has_line(entry["traceback"], "Outer"), entry
 
 
-def test_access_line_drops_query_string() -> None:
-    """The access line keeps method, path, version and status and drops the query string."""
+def test_access_record_below_warning_is_not_written() -> None:
+    """uvicorn's per-request access record is dropped; a warning on the same logger is one JSON line."""
     streams = _uvicorn_setup()
+    access = logging.getLogger("uvicorn.access")
 
-    logging.getLogger("uvicorn.access").info(
-        '%s - "%s %s HTTP/%s" %d', "1.2.3.4:0", "GET", f"/x?q={MARKER}", "1.1", 303
-    )
+    access.info('%s - "%s %s HTTP/%s" %d', "1.2.3.4:0", "GET", f"/x?q={MARKER}", "1.1", 303)
+    access.warning("access warning")
 
-    output = streams["uvicorn.access"].getvalue()
-    assert '"GET /x HTTP/1.1" 303' in output, output
-    assert MARKER not in output
-
-
-def test_access_line_without_query_matches_uvicorn_default() -> None:
-    """An access line with no query string is formatted exactly as uvicorn's own formatter does."""
-    from uvicorn.logging import AccessFormatter
-
-    streams = _uvicorn_setup()
-    record = _access_record("/api/images/random", 200)
-    fmt = _uvicorn_config()["formatters"]["access"]["fmt"]
-    expected = AccessFormatter(fmt=fmt, use_colors=False).format(copy.copy(record))
-
-    for handler in logging.getLogger("uvicorn.access").handlers:
-        handler.handle(record)
-
-    assert streams["uvicorn.access"].getvalue() == expected + "\n"
+    entry = _entry(streams["uvicorn.access"].getvalue())
+    assert (entry["level"], entry["logger"], entry["message"]) == ("WARNING", "uvicorn.access", "access warning")
 
 
 def _uvicorn_handler_state() -> list[tuple[str, int, list[int], list[bool]]]:
@@ -632,7 +588,7 @@ def test_record_is_written_once_after_repeated_setup() -> None:
 
     _logger().warning("single line")
 
-    assert stream.getvalue().count("single line") == 1
+    assert only_line(stream.getvalue())["message"] == "single line"
     assert len(logging.getLogger().handlers) == 1
 
 
@@ -661,11 +617,10 @@ def test_suppressed_context_is_not_rendered() -> None:
     except Shown:
         _logger().warning("x", exc_info=True)
 
-    output = stream.getvalue()
+    output = _entry(stream.getvalue())["traceback"]
     assert _has_line(output, "Shown"), output
     assert not _has_line(output, "Hidden"), output
     assert CONTEXT_SEPARATOR not in output
-    assert MARKER not in output
 
 
 class CycleA(Exception):
@@ -685,66 +640,62 @@ def test_cyclic_context_renders_once() -> None:
 
     _logger().warning("x", exc_info=first)
 
-    lines = stream.getvalue().splitlines()
+    lines = _entry(stream.getvalue())["traceback"].splitlines()
     assert lines.count("CycleA") == 1, lines
     assert lines.count("CycleB") == 1, lines
-    assert MARKER not in stream.getvalue()
 
 
-def test_non_access_formatter_keeps_query_string() -> None:
-    """Without access mode an access-shaped record keeps its query string."""
-    from uvicorn.logging import AccessFormatter
+def test_uvicorn_colour_message_is_not_rendered() -> None:
+    """uvicorn's coloured copy of a message, passed as an extra attribute, stays out of the line."""
+    streams = _uvicorn_setup()
 
-    from publisher_v2.utils.logging import RedactingFormatter
-
-    fmt = _uvicorn_config()["formatters"]["access"]["fmt"]
-    formatter = RedactingFormatter(AccessFormatter(fmt=fmt, use_colors=False))
-
-    assert '"GET /x?q=1 HTTP/1.1" 200' in formatter.format(_access_record("/x?q=1", 200))
-
-
-def test_coloured_uvicorn_exception_line_shows_class_names_only() -> None:
-    """With colours on, the level prefix keeps its colour and exception lines are class names."""
-    from uvicorn.logging import DefaultFormatter
-
-    from publisher_v2.utils.logging import RedactingFormatter
-
-    formatter = RedactingFormatter(DefaultFormatter("%(levelprefix)s %(message)s", use_colors=True))
-    error = _chained()
-    record = _logger().makeRecord(
-        "uvicorn.error", logging.ERROR, __file__, 1, "Exception in ASGI application", (), (Outer, error, None)
+    logging.getLogger("uvicorn.error").info(
+        "Started server process [%d]", 7, extra={"color_message": "\x1b[36mStarted\x1b[0m " + MARKER + " [%d]"}
     )
 
-    output = formatter.format(record)
-
-    first = output.splitlines()[0]
-    assert "\x1b[" in first and "ERROR" in first, repr(first)
-    assert _has_line(output, "Inner"), output
-    assert _has_line(output, "Outer"), output
-    assert MARKER not in output
+    entry = _entry(streams["uvicorn"].getvalue())
+    assert set(entry) == {"timestamp", "level", "logger", "message"}
+    assert (entry["logger"], entry["message"]) == ("uvicorn.error", "Started server process [7]")
 
 
-def test_stack_info_lines_are_pattern_masked() -> None:
-    """A record with ``stack_info`` is masked and keeps its stack."""
+def test_stack_info_lines_are_pattern_masked(tmp_path: Path) -> None:
+    """A record with ``stack_info`` is masked and keeps its stack.
+
+    So are source lines quoted in ``stack`` and ``traceback``, the logger's name and field names.
+    """
     _handler, stream = _configured_root()
 
     _logger().error("client_secret=" + FAKE_VALUE, stack_info=True)  # pragma: allowlist secret
 
     output = stream.getvalue()
-    assert "client_secret=[REDACTED]" in output, output
-    assert "Stack (most recent call last):" in output
     assert FAKE_VALUE not in output
+    entry = only_line(output)
+    assert entry["message"] == "client_secret=[REDACTED]"
+    assert entry["stack"].startswith("Stack (most recent call last):")
 
+    from publisher_v2.utils.logging import log_json
 
-def test_repeated_setup_does_not_wrap_twice() -> None:
-    """After a second setup no formatter wraps another of its own kind."""
-    from publisher_v2.utils.logging import RedactingFormatter, setup_logging
+    pair, masked = "client_" + "secret=" + FAKE_VALUE, "client_secret=[REDACTED]"
+    source = tmp_path / "quoted.py"
+    source.write_text(
+        f"def log(logger):\n    logger.error('x', stack_info=True)  # {pair}\n"
+        f"def fail():\n    raise ValueError('plain')  # {pair}\n",
+        encoding="utf-8",
+    )
+    module = runpy.run_path(str(source))
+    _handler, stream = _configured_root()
+    module["log"](_logger())
+    try:
+        module["fail"]()
+    except ValueError:
+        _logger().exception("x")
+    logging.getLogger(f"named {pair}").error("x")
+    log_json(_logger(), logging.ERROR, "x", **{pair: 1, "nested": {pair: 2}})
 
-    _uvicorn_setup()
-    setup_logging()
-
-    handlers = [h for name in ("", "uvicorn", "uvicorn.access") for h in logging.getLogger(name).handlers]
-    assert handlers
-    for handler in handlers:
-        assert isinstance(handler.formatter, RedactingFormatter), handler
-        assert not isinstance(getattr(handler.formatter, "inner", None), RedactingFormatter), handler
+    output = stream.getvalue()
+    assert FAKE_VALUE not in output
+    stack, failed, named, keyed = parse_lines(output)
+    assert f"logger.error('x', stack_info=True)  # {masked}" in stack["stack"]
+    assert f"raise ValueError('plain')  # {masked}" in failed["traceback"]
+    assert named["logger"] == f"named {masked}"
+    assert (keyed[masked], keyed["nested"]) == (1, {masked: 2})

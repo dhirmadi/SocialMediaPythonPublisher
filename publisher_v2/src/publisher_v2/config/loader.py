@@ -40,6 +40,7 @@ from publisher_v2.config.schema import (
     WebConfig,
 )
 from publisher_v2.core.exceptions import ConfigurationError
+from publisher_v2.utils.logging import log_json
 
 logger = logging.getLogger(__name__)
 
@@ -399,7 +400,7 @@ def _load_publishers_from_env(
             email_enabled = True
 
         else:
-            logger.warning(f"Unknown publisher type '{entry_type}' in PUBLISHERS - skipping")
+            log_json(logger, logging.WARNING, "publisher_type_unknown", type=entry_type)
 
     platforms = PlatformsConfig(
         telegram_enabled=telegram_enabled,

@@ -11,6 +11,7 @@ need no real waiting.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import dataclasses
 import logging
 import time
@@ -69,7 +70,8 @@ class CatalogSyncScheduler:
             if state.running:
                 state.follow_up = True
             return
-        task = asyncio.get_running_loop().create_task(self._loop(state))
+        # An empty context: the sync outlives the request that asked for it and must not log under its ID.
+        task = asyncio.get_running_loop().create_task(self._loop(state), context=contextvars.Context())
         state.task = task
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
