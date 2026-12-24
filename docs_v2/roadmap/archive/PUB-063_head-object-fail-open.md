@@ -6,8 +6,10 @@
 | **Category** | Foundation |
 | **Priority** | P1 |
 | **Effort** | S |
-| **Status** | In Progress |
+| **Status** | Done |
 | **Dependencies** | PUB-048 (lands before PUB-056) |
+
+**Verified:** PR #428, merge `2f90626`; 3,566 tests passed, 96% coverage, 31 browser tests passed. Staging v332: new upload 200, same name again 409. Production v88 (2026-12-24).
 
 > Numbering note: PUB-062 is claimed by an in-flight spec branch (`spec/pub-062-drain-request-timeout`), so this item takes 063.
 
@@ -87,7 +89,7 @@ A caller that needs to know whether an object exists can tell the difference bet
 
 ## Related
 
-- [PUB-048: Auth and Library Uniformity](archive/PUB-048_auth-and-library-uniformity.md) — added the two write guards; its Risks section records this fail-open as accepted pending this item
+- [PUB-048: Auth and Library Uniformity](PUB-048_auth-and-library-uniformity.md) — added the two write guards; its Risks section records this fail-open as accepted pending this item
 - #142 — made presence the migration tool's resume gate, which is why `head_object` swallows
 - [#168](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/168): **not closed by this item** — this spec fixes only the web write guards and leaves `head_object`'s contract unchanged; #168 is owned by PUB-053 (the `head_object` item of #202)
 
@@ -101,3 +103,4 @@ A caller that needs to know whether an object exists can tell the difference bet
 - 2026-12-05 — Owner decision: this item lands before PUB-056, because the data-loss risk exists today. Adds a temporary `DropboxStorage` stub.
 - 2026-12-05 — Second independent review: AC1 and AC8 tightened against a still fail-open or retrying implementation; log fields and catch scope pinned; migration tool residual accepted.
 - 2026-12-23 — Re-checked against `81594eb` before implementation: problem unchanged; `safe_error_code` for the logged code (PUB-113); `sidecar_exists` (PUB-131) delegates to the new method; `BotoCoreError` named explicitly.
+- 2026-12-24 — Shipped in PR #428; Status Done, archived. The upload guard was confirmed on staging. The move guard is covered by automated tests only: the admin page has no move action.
