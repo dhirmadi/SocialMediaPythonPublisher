@@ -82,7 +82,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-060 | Foundation | [Test and Docs Hygiene](PUB-060_test-and-docs-hygiene.md) | P2 | M | PUB-059 | Proposal |
 | PUB-061 | Foundation | [Storage-Ops Drain Deadline — Stop Under-Billing a Slow-but-Alive Orchestrator](archive/PUB-061_storage-ops-drain-deadline.md) | P2 | XS | PUB-047 | Done |
 | PUB-062 | Foundation | [Drain-Only Request Timeout — Deliver Batches a Slow Orchestrator Can Still Answer](PUB-062_drain-request-timeout.md) | P2 | XS | PUB-061 | Not Started |
-| PUB-063 | Foundation | [Distinguish "absent" from "could not tell" in head_object](PUB-063_head-object-fail-open.md) | P1 | S | PUB-048 | In Progress |
+| PUB-063 | Foundation | [Distinguish "absent" from "could not tell" in head_object](archive/PUB-063_head-object-fail-open.md) | P1 | S | PUB-048 | Done |
 | PUB-064 | AI | [Make the Caption Harness Exercise the Voice Path](PUB-064_harness-voice-path-coverage.md) | P1 | S | PUB-049, PUB-050 | Proposal |
 | PUB-065 | Ops | [Dependency Security Upgrades](archive/PUB-065_dependency-security-upgrades.md) | P1 | S | Blocks PUB-055 | Done |
 | PUB-066 | Ops | [Unblock Dependabot's Python Updaters](archive/PUB-066_dependabot-python-updaters.md) | P1 | XS | PUB-055 | Done |
@@ -130,7 +130,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-132 | AI | [Reject an Unusable Vision Reply Instead of Treating It as an Empty Analysis](archive/PUB-132_vision-unusable-reply.md) | P2 | S | — | Done |
 | PUB-134 | AI | [Point the Nightly Caption Eval at What Production Writes](archive/PUB-134_nightly-eval-production-model.md) | P1 | M | PUB-129, PUB-089 (Done), PUB-080 (Done) | Done |
 | PUB-135 | Observability | [Log the Exception Class, Never Its Text](archive/PUB-135_exception-text-in-logs.md) | P2 | S | — | Done |
-| PUB-136 | Web UI | [Show Why an Upload Failed](PUB-136_upload-failure-reason.md) | P2 | S | PUB-063 | In Progress |
+| PUB-136 | Web UI | [Show Why an Upload Failed](archive/PUB-136_upload-failure-reason.md) | P2 | S | PUB-063 | Done |
 | PUB-113 | Observability | [Secrets Never Reach the Logs](archive/PUB-113_secrets-never-reach-logs.md) | P1 | L | PUB-135 (Done) | Done |
 | PUB-108 | Publishing | [A Credential Failure Must Not Silently Drop a Platform](archive/PUB-108_credential-failure-must-not-drop-platform.md) | P0 | S | — | Done |
 | PUB-112 | Publishing | [Verify the SMTP Server's Certificate](archive/PUB-112_smtp-tls-verification.md) | P1 | S | — | Done |
@@ -168,12 +168,12 @@ specs — [PUB-078](PUB-078_ci-security-gate-cleanup-batch.md) and
 PUB-067/068/069/072/073/075/076 (see each file's `Superseded` note; no scope was added or removed).
 
 **Lanes 1-3 have zero file overlap and can run fully concurrently, starting now** (PUB-083 in lane 2
-must land before PUB-053 in lane 3). Lane 4 (PUB-079) shipped on 2026-12-22. Lane 5 (PUB-078) is
+must land before PUB-053 in lane 3). Lane 4 (PUB-079) shipped on 2026-12-22, lane 1 (PUB-063) on 2026-12-24. Lane 5 (PUB-078) is
 deferred — pick it up after stabilization or when convenient.
 
 | Lane | ID | Item | Priority | Effort | Why here |
 |------|----|------|----------|--------|----------|
-| 1 (solo) | [PUB-063](PUB-063_head-object-fail-open.md) | `head_object` fail-open write guards | P1 | S | Active data-loss risk today: a transient 403/503 reads as "object absent" and an upload/move guard overwrites or destroys an existing image. Cheapest, highest-urgency fix in the whole roadmap. |
+| 1 (solo) | [PUB-063](archive/PUB-063_head-object-fail-open.md) | `head_object` fail-open write guards | P1 | S | ✅ Done 2026-12-24 — a transient 403/503 read as "object absent", so an upload/move guard could overwrite an existing image; both now answer 503. |
 | 2 (solo, small) | [PUB-083](PUB-083_tenant-factory-shutdown-race.md) | Close the tenant factory shutdown race | P2 | S | Small, self-contained prerequisite for PUB-053's #197 factory-lock work. Gives #197/#201 an invariant to keep. |
 | 3 (solo, internally parallel) | [PUB-053](PUB-053_shared-dyno-isolation.md) | Shared-dyno isolation (host lookups, thumbnails, rate limits, executors, keys) | P1 | L | The largest security batch: cross-tenant amplification, decode bombs, shared rate-limit buckets, hung Instagram threads starving storage, per-purpose key derivation. Already decomposed into 6 sub-issues (#196-#203) that are themselves parallelizable across engineers/agents. Closes #168-#170 too. Requires PUB-083 first. |
 | 5 (deferred) | [PUB-078](PUB-078_ci-security-gate-cleanup-batch.md) | CI security-gate cleanup (SHA-pin `code-quality.yml`, bandit's alembic gap, pip-audit version drift) | P2 | S | Defense-in-depth, not urgent. Three XS/S fixes finishing what PUB-055 started. No incident or active risk; pick up after stabilization or when convenient. |

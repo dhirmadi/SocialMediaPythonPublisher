@@ -6,8 +6,10 @@
 | **Category** | Web UI |
 | **Priority** | P2 |
 | **Effort** | S |
-| **Status** | In Progress |
-| **Dependencies** | PUB-063 (its 503 message is only useful when it is visible) |
+| **Status** | Done |
+| **Dependencies** | PUB-063 (Done; its 503 message is only useful when it is visible) |
+
+**Verified:** PR #429, merge `b71dc46`; 3,566 tests passed, 39 browser tests passed. Confirmed by the owner on staging v333. Production v88 (2026-12-24).
 
 ## Problem
 
@@ -48,3 +50,4 @@ An admin sees why each upload failed, in plain words, and is offered Retry only 
 ## Change Log
 
 - 2026-12-24 — Created from owner feedback on staging; owner approved the build.
+- 2026-12-24 — Shipped in PR #429; Status Done, archived.
