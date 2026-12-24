@@ -15,15 +15,17 @@ import unicodedata
 from pathlib import PurePosixPath
 from typing import Any
 
+from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from publisher_v2.config.library_folders import resolve_folder
 from publisher_v2.config.runtime_settings import RuntimeSettings
 from publisher_v2.config.schema import StoragePathConfig
+from publisher_v2.core.exceptions import StorageError
 from publisher_v2.services.catalog_hooks import CatalogHooks
 from publisher_v2.services.storage_protocol import ObjectStorageProtocol
-from publisher_v2.utils.logging import log_json
+from publisher_v2.utils.logging import log_json, safe_error_code
 from publisher_v2.utils.memory_io import reader_over
 from publisher_v2.web.auth import require_admin, require_auth
 from publisher_v2.web.catalog_sync import request_catalog_sync
@@ -469,6 +471,25 @@ def _catalog_hooks(service: Any) -> CatalogHooks | None:
     return hooks if isinstance(hooks, CatalogHooks) else None
 
 
+async def _object_exists_or_503(storage: ObjectStorageProtocol, key: str, operation: str) -> bool:
+    """Whether ``key`` exists, for a write guard; 503 when the store cannot say (PUB-063).
+
+    The S3 error code goes to the log only, never into the response.
+    """
+    try:
+        return await storage.object_exists(key)
+    except StorageError as exc:
+        cause = exc.__cause__ or exc
+        fields = {"operation": operation, "error_type": type(cause).__name__}
+        if isinstance(cause, ClientError):
+            fields["code"] = safe_error_code(cause.response.get("Error", {}).get("Code")) or "unknown"
+        log_json(logger, logging.WARNING, "library_existence_check_failed", **fields)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not confirm whether the file exists. Please retry.",
+        ) from None
+
+
 async def _upload_to_storage(
     service: WebImageService, filename: str, data: bytes | bytearray, content_type: str, overwrite: bool = False
 ) -> dict[str, Any]:
@@ -478,7 +499,7 @@ async def _upload_to_storage(
     storage: ObjectStorageProtocol = service.storage  # type: ignore[assignment]
     # PUB-048 AC9: a silent overwrite of an existing image is data loss. The
     # check-then-write is a known, accepted TOCTOU race (see the roadmap item).
-    if not overwrite and await storage.head_object(key) is not None:
+    if not overwrite and await _object_exists_or_503(storage, key, "upload"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"File already exists: {filename}. Retry with ?overwrite=true to replace it.",
@@ -558,7 +579,7 @@ async def _move_in_storage(
     # PUB-048 AC11: move_object copies then deletes, so moving onto an existing
     # name destroys the destination object. Refuse before any copy or delete.
     # No overwrite escape hatch (deliberate): delete the destination first.
-    if await storage.head_object(dst_key) is not None:
+    if await _object_exists_or_503(storage, dst_key, "move"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"File already exists in {target_folder}: {filename}. Delete it first to replace it.",

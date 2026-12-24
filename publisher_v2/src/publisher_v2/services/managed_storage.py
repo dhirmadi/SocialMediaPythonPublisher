@@ -21,7 +21,7 @@ from typing import Any, cast
 
 import boto3
 from botocore.config import Config as BotoConfig
-from botocore.exceptions import ClientError, EndpointConnectionError
+from botocore.exceptions import BotoCoreError, ClientError, EndpointConnectionError
 from botocore.exceptions import ConnectionError as BotoConnectionError
 from PIL import ExifTags, Image, ImageOps
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
@@ -682,16 +682,17 @@ class ManagedStorage:
 
         return await asyncio.to_thread(_head)
 
-    async def sidecar_exists(self, folder: str, filename: str) -> bool:
-        """True when the ``.txt`` sidecar for ``filename`` in ``folder`` exists (PUB-131). One head_object.
+    async def object_exists(self, key: str) -> bool:
+        """True when ``key`` exists, False when the store says it does not (PUB-063). One counted head_object.
 
-        Unlike ``head_object``, only a 404 means "absent": any other answer (403, 503) raises, so a
-        caller that writes only where no sidecar exists never mistakes a fault for absence.
+        Unlike ``head_object``, only a 404 means "absent": any other answer (403, throttling) and any
+        transport fault raises, so a write guard never mistakes a fault for absence. Not wrapped in the
+        retry layer: the operator retries. botocore may still resend a failed request once by itself.
 
         Raises:
-            StorageError: The HEAD failed with anything but 404.
+            StorageError: The store did not say whether the object exists. The text names only the
+                class of the cause, never the key or the S3 message.
         """
-        key = self._sidecar_key(folder, filename)
 
         def _head() -> bool:
             self._count_ops()
@@ -705,8 +706,20 @@ class ManagedStorage:
 
         try:
             return await asyncio.to_thread(_head)
-        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
-            raise StorageError(f"Failed to check the sidecar for {filename}: {exc}") from exc
+        # BotoCoreError, not the connection errors the other methods catch: ReadTimeoutError is neither.
+        except (ClientError, BotoCoreError) as exc:
+            raise StorageError(f"Failed to check whether the object exists: {type(exc).__name__}") from exc
+
+    async def sidecar_exists(self, folder: str, filename: str) -> bool:
+        """True when the ``.txt`` sidecar for ``filename`` in ``folder`` exists (PUB-131). One head_object.
+
+        Follows ``object_exists``: only a 404 means "absent", so a caller that writes only where no
+        sidecar exists never mistakes a fault for absence.
+
+        Raises:
+            StorageError: The store did not say whether the sidecar exists.
+        """
+        return await self.object_exists(self._sidecar_key(folder, filename))
 
     async def exists(self, key: str) -> bool:
         """True when the object is present (#142). One head_object, counted."""

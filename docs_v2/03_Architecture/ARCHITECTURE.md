@@ -147,14 +147,16 @@ Admin Library API (PUB-031, managed storage only):
 - `POST /api/library/upload` → LibraryUploadResponse (multipart upload; MIME allowlist, 20 MB limit, rate limited).
   Query param `overwrite` (bool, default false). 415 when the name's suffix is not `.jpg`/`.jpeg`/`.png`
   — checked before the image decode, so JPEG bytes cannot be written under a sidecar `.txt` name;
-  409 when the name already exists and `overwrite` is not set (PUB-048 AC8/AC9)
+  409 when the name already exists and `overwrite` is not set (PUB-048 AC8/AC9);
+  503 when storage cannot say whether the name exists and `overwrite` is not set — nothing is written, retry (PUB-063)
 - `DELETE /api/library/objects/{filename}` → LibraryDeleteResponse (delete image + sidecar). 404 unless the
   name has an image suffix **and** is in the root listing — a raw sidecar key cannot be deleted (PUB-048 AC10)
 - `POST /api/library/objects/{filename}/move` → LibraryMoveResponse (move to keep/remove/archive/root).
   Body field `source_folder` (same four values, default `root`) selects the source prefix; the sidecar follows it.
   400 when the resolved source and target keys are equal, 409 when the destination name already exists
   (no overwrite flag — delete the destination first), 404 when a non-root source object is missing or is not
-  an image key. Every refusal happens before any copy or delete (PUB-048 AC6/AC7/AC11)
+  an image key, 503 when storage cannot say whether the destination name exists (PUB-063).
+  Every refusal happens before any copy or delete (PUB-048 AC6/AC7/AC11)
 
 Migration CLI (PUB-031, standalone tool):
 - `uv run python -m publisher_v2.tools.migrate_storage --source-folder <path> --target-prefix <prefix>`
@@ -167,10 +169,11 @@ Migration CLI (PUB-031, standalone tool):
   hash arm never fired. The tool reaches storage only through
   `ObjectStorageProtocol` (`exists`/`head_object`/`put_object`), so every call is
   metered. A `head_object` that fails for any reason other than absence — a 403,
-  a throttle — still *reports* absent, so the object is re-copied (overwriting,
-  never losing data); what changed is that the fault is no longer silent:
-  `head_object_failed` is logged, and `migration_presence_unknown` when the
-  presence check itself raises.
+  a throttle — still *reports* absent, so the object is re-copied. That overwrites
+  whatever the target holds, so a newer image or sidecar there is replaced by the
+  Dropbox copy: do not re-run the tool against a bucket the tenant already writes
+  to. What changed is that the fault is no longer silent: `head_object_failed` is
+  logged, and `migration_presence_unknown` when the presence check itself raises.
 
 ## 4. Execution Model
 - Async entrypoint; wrap blocking SDK methods with `asyncio.to_thread`.

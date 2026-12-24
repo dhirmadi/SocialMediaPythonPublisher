@@ -444,6 +444,10 @@ class DropboxStorage:
         """Raise StorageNotSupportedError: object head is managed-storage-only (#96)."""
         raise StorageNotSupportedError("DropboxStorage does not support object-level head")
 
+    async def object_exists(self, key: str) -> bool:
+        """Raise StorageNotSupportedError: object existence checks are managed-storage-only."""
+        raise StorageNotSupportedError("DropboxStorage does not support object-level existence checks")
+
     async def exists(self, key: str) -> bool:
         """Raise StorageNotSupportedError: object existence checks are managed-storage-only (#96)."""
         raise StorageNotSupportedError("DropboxStorage does not support object-level existence checks")
