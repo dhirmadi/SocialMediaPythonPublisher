@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 import uvicorn
 from admin_identity import ADMIN_EMAIL
+from botocore.exceptions import ClientError
 from caption_pipeline_fakes import FakeOpenAI, install_fake_openai
 from PIL import Image
 from playwright.sync_api import Dialog, Page, Request, expect
@@ -175,13 +176,17 @@ _S3_HOLD_TIMEOUT_S = 30.0
 
 
 @contextmanager
-def held_uploads(live_app: LiveApp) -> Iterator[threading.Event]:
-    """Hold every S3 put open until the yielded event is set (set on exit), keeping the queue mid-upload."""
+def held_uploads(live_app: LiveApp, only: str | None = None) -> Iterator[threading.Event]:
+    """Hold S3 puts open until the yielded event is set (set on exit), keeping the queue mid-upload.
+
+    Every put is held, or just the one for the image named ``only``.
+    """
     release = threading.Event()
     real_put = live_app.s3.put_object
 
     def held_put(**kwargs: Any) -> dict[str, Any]:
-        release.wait(timeout=_S3_HOLD_TIMEOUT_S)
+        if only is None or kwargs["Key"] == image_key(only):
+            release.wait(timeout=_S3_HOLD_TIMEOUT_S)
         return real_put(**kwargs)
 
     live_app.s3.put_object = held_put  # type: ignore[method-assign]
@@ -189,3 +194,29 @@ def held_uploads(live_app: LiveApp) -> Iterator[threading.Event]:
         yield release
     finally:
         release.set()
+
+
+def upload_files(page: Page, *names: str) -> None:
+    """Pick ``names`` in the grid's upload input (each a small real JPEG, unlike the seeded ones)."""
+    page.locator("#grid-upload-input").set_input_files(
+        files=[{"name": name, "mimeType": "image/jpeg", "buffer": jpeg_bytes((10, 200, 10))} for name in names]
+    )
+
+
+def fail_existence_check(live_app: LiveApp, name: str, times: int | None = None) -> None:
+    """Make S3 refuse ``head_object`` for ``name`` with a 403, ``times`` times or (None) always.
+
+    The upload route then cannot tell whether the file exists and answers a real, retryable 503
+    (PUB-063). Nothing is stored.
+    """
+    real_head = live_app.s3.head_object
+    faults = 0
+
+    def _head(**kwargs: Any) -> dict[str, Any]:
+        nonlocal faults
+        if kwargs["Key"] == image_key(name) and (times is None or faults < times):
+            faults += 1
+            raise ClientError({"Error": {"Code": "403", "Message": "Forbidden"}}, "HeadObject")
+        return real_head(**kwargs)
+
+    live_app.s3.head_object = _head  # type: ignore[method-assign]

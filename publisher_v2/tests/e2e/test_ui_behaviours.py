@@ -20,12 +20,14 @@ from playwright.sync_api import Error as PlaywrightError
 from .conftest import (
     SEED_IMAGES,
     LiveApp,
+    fail_existence_check,
     held_uploads,
     image_key,
     jpeg_bytes,
     open_admin_page,
     open_grid,
     record_requests,
+    upload_files,
 )
 
 pytestmark = pytest.mark.e2e
@@ -43,13 +45,6 @@ _EVENT_TIMEOUT_MS = 5_000
 
 def _query(request: Request) -> dict[str, list[str]]:
     return parse_qs(urlsplit(request.url).query)
-
-
-def _upload(page: Page, *names: str) -> None:
-    """Pick ``names`` in the grid's upload input (each a small real JPEG)."""
-    page.locator("#grid-upload-input").set_input_files(
-        files=[{"name": name, "mimeType": "image/jpeg", "buffer": jpeg_bytes((10, 200, 10))} for name in names]
-    )
 
 
 def _current_filename(page: Page) -> str:
@@ -187,7 +182,7 @@ def test_page_size_control_is_locked_while_uploading(admin_page: Page, live_app:
 
     with held_uploads(live_app):
         with page.expect_request(lambda r: r.method == "POST" and r.url.endswith(UPLOAD_URL)):
-            _upload(page, "delta.jpg")
+            upload_files(page, "delta.jpg")
         expect(page.locator("#upload-queue-status")).to_be_visible()
         expect(page_size).to_be_disabled()
 
@@ -222,7 +217,7 @@ def test_rate_limited_upload_waits_and_retries(live_app: LiveApp, page: Page) ->
     page.route(f"**{UPLOAD_URL}", _limit_first)
     open_grid(page)
     with page.expect_response(lambda r: r.url.endswith(UPLOAD_URL) and r.status == 429):
-        _upload(page, "delta.jpg")
+        upload_files(page, "delta.jpg")
 
     row = page.locator("#upload-queue-list .upload-queue-item")
     expect(row).to_have_count(1)
@@ -249,7 +244,8 @@ def test_enqueuing_clears_finished_queue_entries(live_app: LiveApp, page: Page) 
     next pick, keeping its Retry button. The owner ruled that a defect: completed and failed entries
     are both cleared, and the summary counts only the new batch.
 
-    The failure is the real app's: alpha.jpg already exists, so its upload is refused with 409.
+    The failure is the real app's: alpha.jpg already exists, so its upload is refused with 409. Since
+    PUB-136 such a row offers no Retry, because retrying can never succeed.
     A batch with a failure never auto-hides, so the queue is still on screen for the second pick.
     The second batch succeeds, which arms the auto-hide timer; the page clock is paused before that
     pick so the timer cannot empty the queue under the assertions, then jumped to show it firing.
@@ -263,14 +259,15 @@ def test_enqueuing_clears_finished_queue_entries(live_app: LiveApp, page: Page) 
     dismiss = page.locator("#upload-queue-dismiss")
     open_grid(page)
 
-    _upload(page, "delta.jpg", "alpha.jpg")
+    upload_files(page, "delta.jpg", "alpha.jpg")
     expect(summary).to_have_text("1/2 done, 1 failed")
     expect(names).to_have_text(["delta.jpg", "alpha.jpg"])
-    expect(page.get_by_role("button", name="Retry for alpha.jpg")).to_be_visible()
+    expect(page.locator("#upload-queue-list .uq-failed .uq-name")).to_have_text(["alpha.jpg"])
+    expect(page.get_by_role("button", name=re.compile(r"^Retry for "))).to_have_count(0)
 
     page.clock.pause_at(page.evaluate("Date.now()") + 1)
     with page.expect_response(lambda r: r.url.endswith(UPLOAD_URL) and r.ok):
-        _upload(page, "echo.jpg")
+        upload_files(page, "echo.jpg")
 
     expect(names).to_have_text(["echo.jpg"])
     expect(page.get_by_role("button", name=re.compile(r"^Retry for "))).to_have_count(0)
@@ -300,10 +297,10 @@ def test_enqueuing_mid_upload_keeps_in_flight_entries(live_app: LiveApp, page: P
 
     with held_uploads(live_app) as release:
         with page.expect_request(lambda r: r.method == "POST" and r.url.endswith(UPLOAD_URL)):
-            _upload(page, "delta.jpg")
+            upload_files(page, "delta.jpg")
         expect(rows.nth(0)).to_have_class(re.compile(r"\buq-uploading\b"))
 
-        _upload(page, "echo.jpg")
+        upload_files(page, "echo.jpg")
 
         expect(names).to_have_text(["delta.jpg", "echo.jpg"])
         expect(rows.nth(0)).to_have_class(re.compile(r"\buq-uploading\b"))
@@ -351,12 +348,12 @@ def test_enqueuing_mid_upload_after_a_failure_sends_every_file(
     page.clock.pause_at(page.evaluate("Date.now()") + 1)
 
     with held_uploads(live_app) as release:
-        _upload(page, "alpha.jpg", "delta.jpg")
+        upload_files(page, "alpha.jpg", "delta.jpg")
         expect(names).to_have_text(["alpha.jpg", "delta.jpg"])
         expect(rows.nth(0)).to_have_class(re.compile(r"\buq-failed\b"))
         expect(rows.nth(1)).to_have_class(re.compile(r"\buq-uploading\b"))
 
-        _upload(page, "echo.jpg")
+        upload_files(page, "echo.jpg")
 
         expect(names).to_have_text(["delta.jpg", "echo.jpg"])
         expect(rows.nth(0)).to_have_class(re.compile(r"\buq-uploading\b"))
@@ -411,14 +408,14 @@ def test_auto_hide_never_drops_a_batch_enqueued_after_a_clean_one(
     open_grid(page)
     page.clock.pause_at(page.evaluate("Date.now()") + 1)
 
-    _upload(page, "delta.jpg")
+    upload_files(page, "delta.jpg")
     expect(summary).to_have_text("1/1 done")
     expect(dismiss).to_be_visible()  # the final render; the auto-hide timer is armed right after it
     assert len(uploads) == 1
 
     with held_uploads(live_app) as release:
         with page.expect_request(lambda r: r.method == "POST" and r.url.endswith(UPLOAD_URL)):
-            _upload(page, "echo.jpg", "foxtrot.jpg")
+            upload_files(page, "echo.jpg", "foxtrot.jpg")
         expect(names).to_have_text(["echo.jpg", "foxtrot.jpg"])
         expect(rows.nth(0)).to_have_class(re.compile(r"\buq-uploading\b"))
 
@@ -468,10 +465,13 @@ def test_auto_hide_never_drops_a_batch_picked_during_the_grid_refresh(live_app: 
     and its Retry button.
 
     delta.jpg uploads cleanly; its grid refresh (the library listing) is held in the browser
-    (``page.route``). echo.jpg (S3 put held, ``held_uploads``) and alpha.jpg (the real app's 409: it
-    already exists) are picked, then the listing is released: the first loop finishes (delta.jpg's
-    tile appears) while echo.jpg still uploads. echo.jpg is then released and alpha.jpg fails. The page
-    clock is paused throughout and jumped past the delay at the end.
+    (``page.route``). echo.jpg (S3 put held, ``held_uploads``) and alpha.jpg (its upload fails) are
+    picked, then the listing is released: the first loop finishes (delta.jpg's tile appears) while
+    echo.jpg still uploads. echo.jpg is then released and alpha.jpg fails. The page clock is paused
+    throughout and jumped past the delay at the end.
+
+    alpha.jpg's failure is a real 503, S3 refusing the existence check (``fail_existence_check``), not a
+    409 for an existing file: since PUB-136 a 409 row has no Retry button, and this flow clicks it.
     """
     page.clock.install()
     page = open_admin_page(live_app, page)
@@ -484,6 +484,7 @@ def test_auto_hide_never_drops_a_batch_picked_during_the_grid_refresh(live_app: 
     retry_alpha = page.get_by_role("button", name="Retry for alpha.jpg")
     open_grid(page)
     page.clock.pause_at(page.evaluate("Date.now()") + 1)
+    fail_existence_check(live_app, "alpha.jpg")
 
     hold_next_listing: list[bool] = []
     held: list[Route] = []
@@ -498,14 +499,14 @@ def test_auto_hide_never_drops_a_batch_picked_during_the_grid_refresh(live_app: 
     page.route(re.compile(r"/api/library/objects(\?|$)"), _hold_listing)
     hold_next_listing.append(True)
     with page.expect_request(lambda r: r.method == "GET" and LIBRARY_LIST.search(r.url.split("?", 1)[0]) is not None):
-        _upload(page, "delta.jpg")
+        upload_files(page, "delta.jpg")
     expect(summary).to_have_text("1/1 done")
     _wait_for_held(page, held)
     assert len(uploads) == 1
 
     with held_uploads(live_app) as release:
         with page.expect_request(lambda r: r.method == "POST" and r.url.endswith(UPLOAD_URL)):
-            _upload(page, "echo.jpg", "alpha.jpg")
+            upload_files(page, "echo.jpg", "alpha.jpg")
         expect(names).to_have_text(["echo.jpg", "alpha.jpg"])
         expect(rows.nth(0)).to_have_class(re.compile(r"\buq-uploading\b"))
 
@@ -514,7 +515,7 @@ def test_auto_hide_never_drops_a_batch_picked_during_the_grid_refresh(live_app: 
         expect(page.locator('#grid-container [data-filename="delta.jpg"]')).to_be_visible()
         expect(rows.nth(0)).to_have_class(re.compile(r"\buq-uploading\b"))
 
-        with page.expect_response(lambda r: r.url.endswith(UPLOAD_URL) and r.status == 409):
+        with page.expect_response(lambda r: r.url.endswith(UPLOAD_URL) and r.status == 503):
             release.set()
 
     expect(summary).to_have_text("1/2 done, 1 failed")
@@ -530,7 +531,7 @@ def test_auto_hide_never_drops_a_batch_picked_during_the_grid_refresh(live_app: 
     expect(retry_alpha).to_be_visible()
     failed_toasts = page.get_by_text("1 upload(s) failed: alpha.jpg")
     toasts_before = failed_toasts.count()
-    with page.expect_response(lambda r: r.url.endswith(UPLOAD_URL) and r.status == 409, timeout=_EVENT_TIMEOUT_MS):
+    with page.expect_response(lambda r: r.url.endswith(UPLOAD_URL) and r.status == 503, timeout=_EVENT_TIMEOUT_MS):
         retry_alpha.click()
     expect(failed_toasts).to_have_count(toasts_before + 1)  # the retry's batch has finished
     expect(summary).to_have_text("1/2 done, 1 failed")
@@ -545,9 +546,11 @@ def test_auto_hide_never_drops_a_batch_after_two_overlapping_clean_ones(live_app
     (``page.route``). Batch B (echo.jpg) is picked and finishes completely, its own refresh included,
     so it arms its auto-hide. A's refresh is then let through and A arms its auto-hide too. If A's
     timer replaces the only stored handle, B's timer is orphaned: batch C (foxtrot.jpg, plus alpha.jpg,
-    refused with the real app's 409 because it already exists) cancels only A's timer, C finishes with
-    a failure, and B's timer then empties the queue and hides the panel, losing alpha.jpg's failed row
-    and its Retry button.
+    whose upload fails) cancels only A's timer, C finishes with a failure, and B's timer then empties
+    the queue and hides the panel, losing alpha.jpg's failed row and its Retry button.
+
+    alpha.jpg's failure is a real 503, S3 refusing the existence check (``fail_existence_check``), not a
+    409 for an existing file: since PUB-136 a 409 row has no Retry button, and this flow clicks it.
 
     A's held listing is answered with the real app's response captured when the request was made
     (``route.fetch``), before echo.jpg existed: the late response shows no echo.jpg tile, so the
@@ -565,6 +568,7 @@ def test_auto_hide_never_drops_a_batch_after_two_overlapping_clean_ones(live_app
     echo_tile = page.locator('#grid-container [data-filename="echo.jpg"]')
     open_grid(page)
     page.clock.pause_at(page.evaluate("Date.now()") + 1)
+    fail_existence_check(live_app, "alpha.jpg")
 
     hold_next_listing: list[bool] = []
     held: list[Route] = []
@@ -583,12 +587,12 @@ def test_auto_hide_never_drops_a_batch_after_two_overlapping_clean_ones(live_app
     # Batch A: delta.jpg uploads cleanly; its grid refresh is held.
     hold_next_listing.append(True)
     with page.expect_request(lambda r: r.method == "GET" and LIBRARY_LIST.search(r.url.split("?", 1)[0]) is not None):
-        _upload(page, "delta.jpg")
+        upload_files(page, "delta.jpg")
     expect(summary).to_have_text("1/1 done")
     _wait_for_held(page, held)
 
     # Batch B: echo.jpg finishes completely, its own grid refresh included, and arms its auto-hide.
-    _upload(page, "echo.jpg")
+    upload_files(page, "echo.jpg")
     expect(echo_tile).to_be_visible()
     expect(names).to_have_text(["echo.jpg"])
     expect(summary).to_have_text("1/1 done")
@@ -601,8 +605,8 @@ def test_auto_hide_never_drops_a_batch_after_two_overlapping_clean_ones(live_app
     assert len(uploads) == 2
 
     # Batch C, picked within both delays, finishes with a failure.
-    with page.expect_response(lambda r: r.url.endswith(UPLOAD_URL) and r.status == 409):
-        _upload(page, "foxtrot.jpg", "alpha.jpg")
+    with page.expect_response(lambda r: r.url.endswith(UPLOAD_URL) and r.status == 503):
+        upload_files(page, "foxtrot.jpg", "alpha.jpg")
     expect(page.get_by_text("1 upload(s) failed: alpha.jpg")).to_have_count(1)
     expect(summary).to_have_text("1/2 done, 1 failed")
     expect(dismiss).to_be_visible()  # batch C's final render
@@ -616,7 +620,7 @@ def test_auto_hide_never_drops_a_batch_after_two_overlapping_clean_ones(live_app
     expect(retry_alpha).to_be_visible()
     failed_toasts = page.get_by_text("1 upload(s) failed: alpha.jpg")
     toasts_before = failed_toasts.count()
-    with page.expect_response(lambda r: r.url.endswith(UPLOAD_URL) and r.status == 409, timeout=_EVENT_TIMEOUT_MS):
+    with page.expect_response(lambda r: r.url.endswith(UPLOAD_URL) and r.status == 503, timeout=_EVENT_TIMEOUT_MS):
         retry_alpha.click()
     expect(failed_toasts).to_have_count(toasts_before + 1)  # the retry's batch has finished
     expect(summary).to_have_text("1/2 done, 1 failed")
@@ -632,10 +636,13 @@ def test_picking_only_rejected_files_leaves_the_queue_untouched(live_app: LiveAp
 
     Part 1: delta.jpg uploads cleanly, arming the auto-hide; a GIF-only pick must leave delta.jpg's
     row in place and the auto-hide still due on its original delay. Part 2: echo.jpg uploads
-    cleanly (arming a new auto-hide), then alpha.jpg is picked within that delay and fails (the real
-    app's 409: it already exists). That real pick cancels echo.jpg's auto-hide, so the panel stays
+    cleanly (arming a new auto-hide), then alpha.jpg is picked within that delay and fails.
+    That real pick cancels echo.jpg's auto-hide, so the panel stays
     past its delay; a second GIF-only pick must leave alpha.jpg's failed row and a working Retry.
     The page clock is paused throughout and jumped to fire the timers.
+
+    alpha.jpg's failure is a real 503, S3 refusing the existence check (``fail_existence_check``), not a
+    409 for an existing file: since PUB-136 a 409 row has no Retry button, and this flow clicks it.
     """
     page.clock.install()
     page = open_admin_page(live_app, page)
@@ -648,13 +655,14 @@ def test_picking_only_rejected_files_leaves_the_queue_untouched(live_app: LiveAp
     input_el = page.locator("#grid-upload-input")
     open_grid(page)
     page.clock.pause_at(page.evaluate("Date.now()") + 1)
+    fail_existence_check(live_app, "alpha.jpg")
 
     def _pick_gif(name: str) -> None:
         input_el.set_input_files(files=[{"name": name, "mimeType": "image/gif", "buffer": b"GIF89a"}])
         expect(page.get_by_text(f"Skipped {name}: only JPEG/PNG allowed")).to_be_visible()
 
     # Part 1: a clean batch, then a GIF-only pick within its auto-hide delay.
-    _upload(page, "delta.jpg")
+    upload_files(page, "delta.jpg")
     expect(summary).to_have_text("1/1 done")
     expect(dismiss).to_be_visible()  # the final render; the auto-hide timer is armed right after it
 
@@ -670,11 +678,11 @@ def test_picking_only_rejected_files_leaves_the_queue_untouched(live_app: LiveAp
     expect(queue).to_be_hidden()  # delta.jpg's own auto-hide, not cancelled by the GIF
 
     # Part 2: a clean batch, a failing one picked within its delay, then a GIF-only pick.
-    _upload(page, "echo.jpg")
+    upload_files(page, "echo.jpg")
     expect(summary).to_have_text("1/1 done")
     expect(dismiss).to_be_visible()  # echo.jpg's auto-hide is armed now
-    with page.expect_response(lambda r: r.url.endswith(UPLOAD_URL) and r.status == 409):
-        _upload(page, "alpha.jpg")
+    with page.expect_response(lambda r: r.url.endswith(UPLOAD_URL) and r.status == 503):
+        upload_files(page, "alpha.jpg")
     expect(page.get_by_text("1 upload(s) failed: alpha.jpg")).to_have_count(1)
     expect(dismiss).to_be_visible()  # alpha.jpg's batch has finished
     expect(names).to_have_text(["alpha.jpg"])
@@ -691,7 +699,7 @@ def test_picking_only_rejected_files_leaves_the_queue_untouched(live_app: LiveAp
 
     failed_toasts = page.get_by_text("1 upload(s) failed: alpha.jpg")
     toasts_before = failed_toasts.count()
-    with page.expect_response(lambda r: r.url.endswith(UPLOAD_URL) and r.status == 409, timeout=_EVENT_TIMEOUT_MS):
+    with page.expect_response(lambda r: r.url.endswith(UPLOAD_URL) and r.status == 503, timeout=_EVENT_TIMEOUT_MS):
         retry_alpha.click()
     expect(failed_toasts).to_have_count(toasts_before + 1)  # the retry's batch has finished
     expect(dismiss).to_be_visible()
@@ -759,7 +767,7 @@ def test_leaving_the_page_while_uploading_is_guarded(live_app: LiveApp, page: Pa
     open_grid(page)  # a real click: Chromium only raises beforeunload after a user gesture
     with held_uploads(live_app):
         with page.expect_request(lambda r: r.method == "POST" and r.url.endswith(UPLOAD_URL)):
-            _upload(page, "delta.jpg")
+            upload_files(page, "delta.jpg")
         expect(page.locator("#upload-queue-status")).to_be_visible()
 
         with page.expect_event("dialog", timeout=_EVENT_TIMEOUT_MS) as prompt:
@@ -801,7 +809,7 @@ def test_selecting_a_grid_item_while_uploading_asks_first(live_app: LiveApp, pag
     opens = record_requests(page, "GET", re.compile(r"/api/images/bravo\.jpg$"))
     with held_uploads(live_app):
         with page.expect_request(lambda r: r.method == "POST" and r.url.endswith(UPLOAD_URL)):
-            _upload(page, "delta.jpg")
+            upload_files(page, "delta.jpg")
         expect(page.locator("#upload-queue-status")).to_be_visible()
         bravo = page.locator('#grid-container [data-filename="bravo.jpg"]')
 
