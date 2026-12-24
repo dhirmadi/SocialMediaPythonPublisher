@@ -544,12 +544,22 @@
       0%, 100% { opacity: 1; }
       50% { opacity: 0.4; }
     }
-    .upload-queue-item .uq-name {
+    .upload-queue-item .uq-text {
       flex: 1;
+      min-width: 0;
+    }
+    .upload-queue-item .uq-name {
+      display: block;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
       color: #e5e5e5;
+    }
+    .upload-queue-item .uq-reason {
+      display: block;
+      margin-top: 0.15rem;
+      overflow-wrap: anywhere;
+      color: #d1d5db;
     }
     .upload-queue-item .uq-progress {
       flex: 0 0 60px;
@@ -1855,9 +1865,11 @@
     const AUTO_HIDE_DELAY_MS = 5000;
     const RATE_LIMIT_BUFFER_MS = 500;
 
-    let uploadQueue = [];          // [{file, name, status, progress, retries, error}]
+    let uploadQueue = [];          // [{file, name, status, progress, retries, error, noRetry}]
     let uploadTimestamps = [];     // timestamps of completed uploads for rate limiting
     let uploadQueueProcessing = false;
+    const UPLOAD_EXISTS_MESSAGE =
+      "A photo with this name already exists. Rename your file, or delete the existing photo first.";
     let uploadAutoHideTimer = null; // PUB-085 AC6: pending auto-hide, cancelled by a new batch
     let activeProgressBarEl = null; // direct reference for O(1) progress updates
 
@@ -1938,6 +1950,7 @@
           progress: 0,
           retries: 0,
           error: null,
+          noRetry: false,     // true when a retry can never succeed (the file already exists)
         });
       }
       // A pick the client rejects entirely changes nothing (the "Skipped" toasts above say why).
@@ -1980,13 +1993,22 @@
         if (entry.status === "done") done++;
         if (entry.status === "failed") failed++;
 
+        const textEl = document.createElement("span");
+        textEl.className = "uq-text";
         const nameEl = document.createElement("span");
         nameEl.className = "uq-name";
         nameEl.textContent = entry.status === "waiting"
           ? entry.name + " (rate limited\u2026)"
           : entry.name;
-        nameEl.title = entry.error || entry.name;
-        row.appendChild(nameEl);
+        nameEl.title = entry.name;
+        textEl.appendChild(nameEl);
+        if (entry.status === "failed" && entry.error) {
+          const reasonEl = document.createElement("span");
+          reasonEl.className = "uq-reason";
+          reasonEl.textContent = entry.error;
+          textEl.appendChild(reasonEl);
+        }
+        row.appendChild(textEl);
 
         if (entry.status === "uploading" && entry.progress != null) {
           const prog = document.createElement("span");
@@ -1999,7 +2021,7 @@
           activeProgressBarEl = bar;
         }
 
-        if (entry.status === "failed" && onRetry) {
+        if (entry.status === "failed" && onRetry && !entry.noRetry) {
           const retryBtn = document.createElement("button");
           retryBtn.type = "button";
           retryBtn.className = "uq-retry-btn";
@@ -2047,6 +2069,7 @@
       entry.progress = 0;
       entry.retries = 0;
       entry.error = null;
+      entry.noRetry = false;
       renderUploadQueue();
       if (!uploadQueueProcessing) processUploadQueue();
     }
@@ -2067,6 +2090,12 @@
           uploadTimestamps = uploadTimestamps.filter(t => Date.now() - t < CLIENT_RATE_LIMIT_WINDOW);
         }
       }
+    }
+
+    // The server's `detail` when it is usable text, else null (validation errors send a list).
+    function textDetail(body) {
+      const detail = body && body.detail;
+      return typeof detail === "string" && detail.trim() ? detail : null;
     }
 
     async function uploadSingleFile(entry) {
@@ -2100,12 +2129,15 @@
           if (xhr.status >= 200 && xhr.status < 300) {
             resolve();
           } else {
-            let detail = `Upload failed (${xhr.status})`;
+            let body = null;
             try {
-              const err = JSON.parse(xhr.responseText || "{}");
-              if (err.detail) detail = err.detail;
-            } catch (_) { /* ignore */ }
-            reject({ is429: false, message: detail });
+              body = JSON.parse(xhr.responseText);
+            } catch (_) { /* not JSON */ }
+            reject({
+              is429: false,
+              status: xhr.status,
+              message: textDetail(body) || `Upload failed (${xhr.status})`,
+            });
           }
         };
         xhr.onerror = () => reject({ is429: false, message: "Network error" });
@@ -2133,7 +2165,9 @@
             await new Promise(r => setTimeout(r, backoff));
           } else {
             entry.status = "failed";
-            entry.error = err.message || "Upload failed";
+            // Upload's only 409 is "already exists"; the server's text names an option this page lacks.
+            entry.noRetry = err.status === 409;
+            entry.error = entry.noRetry ? UPLOAD_EXISTS_MESSAGE : (err.message || "Upload failed");
             try { renderUploadQueue(); } catch (_) { /* error boundary */ }
             return;
           }
@@ -2185,8 +2219,8 @@
       try {
         const res = await fetch(`/api/library/objects/${encodeURIComponent(name)}`, { method: "DELETE" });
         if (res.ok) return { ok: true, error: null };
-        const err = await res.json().catch(() => ({}));
-        return { ok: false, error: err.detail || `Delete failed (${res.status})` };
+        const body = await res.json().catch(() => null);
+        return { ok: false, error: textDetail(body) || `Delete failed (${res.status})` };
       } catch (err) {
         return { ok: false, error: err.message || "Network error" };
       }
