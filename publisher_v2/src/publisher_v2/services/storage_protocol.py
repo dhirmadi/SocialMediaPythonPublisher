@@ -225,6 +225,17 @@ class ObjectStorageProtocol(Protocol):
         """
         ...
 
+    async def object_exists(self, key: str) -> bool:
+        """True when the object exists, False only when the store says it does not.
+
+        Use this instead of ``head_object`` or ``exists`` to guard a write: a
+        fault (403, throttling, timeout) raises ``StorageError`` rather than
+        reading as absent. Costs one metered request, outside the retry layer.
+        Raises ``StorageNotSupportedError`` on backends without object-level
+        access.
+        """
+        ...
+
     async def exists(self, key: str) -> bool:
         """True when the object is present (#142: resume without reading metadata shapes).
 
