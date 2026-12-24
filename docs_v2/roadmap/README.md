@@ -131,6 +131,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-134 | AI | [Point the Nightly Caption Eval at What Production Writes](archive/PUB-134_nightly-eval-production-model.md) | P1 | M | PUB-129, PUB-089 (Done), PUB-080 (Done) | Done |
 | PUB-135 | Observability | [Log the Exception Class, Never Its Text](archive/PUB-135_exception-text-in-logs.md) | P2 | S | — | Done |
 | PUB-136 | Web UI | [Show Why an Upload Failed](archive/PUB-136_upload-failure-reason.md) | P2 | S | PUB-063 | Done |
+| PUB-137 | AI | [Store List Replies in Text Fields as Plain Text](PUB-137_list-values-in-text-fields.md) | P3 | S | — | In Progress |
 | PUB-113 | Observability | [Secrets Never Reach the Logs](archive/PUB-113_secrets-never-reach-logs.md) | P1 | L | PUB-135 (Done) | Done |
 | PUB-108 | Publishing | [A Credential Failure Must Not Silently Drop a Platform](archive/PUB-108_credential-failure-must-not-drop-platform.md) | P0 | S | — | Done |
 | PUB-112 | Publishing | [Verify the SMTP Server's Certificate](archive/PUB-112_smtp-tls-verification.md) | P1 | S | — | Done |

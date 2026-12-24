@@ -5,7 +5,7 @@ import json
 import logging
 from typing import Any
 
-from publisher_v2.utils.captions import CONTENT_ANGLES, ENCODED_STRING_MARKER
+from publisher_v2.utils.captions import _PHASE2_TEXT_FIELDS, CONTENT_ANGLES, ENCODED_STRING_MARKER
 from publisher_v2.utils.logging import log_json
 
 logger = logging.getLogger("publisher_v2.services.sidecar_parser")
@@ -37,6 +37,20 @@ def _decode_json_encoded_string(raw_value: str) -> tuple[bool, str | None]:
 # text merely looks like a dict into one, and `caption` must stay a string.
 _MAPPING_KEYS = frozenset({"caption_generated"})
 
+# PUB-137: these keys hold plain text, but an array in the vision reply used to
+# be written as a Python list.
+_TEXT_KEYS = frozenset(key for _field, key in _PHASE2_TEXT_FIELDS)
+
+
+def _python_literal(raw_value: str, opening: str, closing: str) -> object:
+    """The Python literal between the given brackets, or None. ``ast.literal_eval`` evaluates no code."""
+    if not (raw_value.startswith(opening) and raw_value.endswith(closing)):
+        return None
+    try:
+        return ast.literal_eval(raw_value)
+    except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+        return None
+
 
 def _recover_python_repr_mapping(raw_value: str) -> dict[str, str] | None:
     """Recover a dict the pre-#134 builder wrote with ``str()`` instead of JSON.
@@ -44,21 +58,24 @@ def _recover_python_repr_mapping(raw_value: str) -> dict[str, str] | None:
     Those sidecars are already on disk; the fix stops new ones being written
     but does not repair them, and every read logged a warning and dropped the
     per-platform captions. The content is a Python literal, so it is
-    recoverable. ``ast.literal_eval`` evaluates no code, and the result is
-    accepted only when it is a plain str-to-str mapping — the shape the builder
-    could have produced — so nothing exotic is admitted.
+    recoverable. The result is accepted only when it is a plain str-to-str
+    mapping — the shape the builder could have produced — so nothing exotic is
+    admitted.
     """
-    if not (raw_value.startswith("{") and raw_value.endswith("}")):
-        return None
-    try:
-        recovered = ast.literal_eval(raw_value)
-    except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
-        return None
+    recovered = _python_literal(raw_value, "{", "}")
     if not isinstance(recovered, dict):
         return None
     if not all(isinstance(k, str) and isinstance(v, str) for k, v in recovered.items()):
         return None
     return recovered
+
+
+def _recover_python_repr_list(raw_value: str) -> str | None:
+    """Join a Python list of strings into the text it stands for; None for anything else or when nothing is left."""
+    recovered = _python_literal(raw_value, "[", "]")
+    if not isinstance(recovered, list) or not all(isinstance(item, str) for item in recovered):
+        return None
+    return ", ".join(item.strip() for item in recovered if item.strip()) or None
 
 
 def parse_sidecar_text(text: str, source: str | None = None) -> tuple[str | None, dict[str, Any] | None]:
@@ -68,11 +85,13 @@ def parse_sidecar_text(text: str, source: str | None = None) -> tuple[str | None
     then ``# key: value`` lines. Values are read back as follows.
 
     - ``[`` or ``{`` prefix: decoded as JSON. A value that fails to decode is
-      kept as raw text and logged — except for ``caption_generated``, which the
-      pre-#134 builder wrote with ``str()``; that Python repr is recovered with
-      ``ast.literal_eval`` when it is a plain str-to-str mapping, and the
-      recovery is logged too, because the file on disk is still in the old
-      shape.
+      kept as raw text and logged, with two exceptions. A phase-2 text key
+      holding a Python list of strings (PUB-137) is read as the items joined
+      with ``, `` and not logged, because nothing was lost.
+      ``caption_generated`` was written with ``str()`` by the pre-#134
+      builder; that Python repr is recovered with ``ast.literal_eval`` when it
+      is a plain str-to-str mapping, and the recovery is logged too, because
+      the file on disk is still in the old shape.
     - ``!json `` prefix: a string the builder had to encode — because it spans
       lines, or because it starts with the marker itself, which keeps the
       format total. A marked value that will not decode, or that decodes to
@@ -133,8 +152,11 @@ def parse_sidecar_text(text: str, source: str | None = None) -> tuple[str | None
             try:
                 value = json.loads(raw_value)
             except json.JSONDecodeError:
+                joined = _recover_python_repr_list(raw_value) if key in _TEXT_KEYS else None
                 recovered = _recover_python_repr_mapping(raw_value) if key in _MAPPING_KEYS else None
-                if recovered is not None:
+                if joined is not None:
+                    value = joined
+                elif recovered is not None:
                     # Repaired, but still reported: the file on disk is in the
                     # old broken shape until something rewrites it.
                     log_json(

@@ -503,8 +503,11 @@ def build_vision_request(model: str, messages: list[Any], cap: int) -> dict[str,
 
 
 def _opt_str(v: object) -> str | None:
+    """A reply value as stripped text, or None when nothing is left; an array becomes its items joined with ', '."""
     if v is None:
         return None
+    if isinstance(v, list):
+        return ", ".join(str(i).strip() for i in v if i is not None and str(i).strip()) or None
     s = str(v).strip()
     return s or None
 
@@ -517,11 +520,10 @@ def parse_vision_payload(content: str) -> tuple[ImageAnalysis, CatalogLabels, li
     """
     parsed = json.loads(content)
     data: dict[str, Any] = parsed if isinstance(parsed, dict) else {}
-    description, mood = data.get("description"), data.get("mood")
     analysis = ImageAnalysis(
         # PUB-132: a null description or mood is empty, not the text "None".
-        description="" if description is None else str(description).strip(),
-        mood="" if mood is None else str(mood).strip(),
+        description=_opt_str(data.get("description")) or "",
+        mood=_opt_str(data.get("mood")) or "",
         tags=[str(t) for t in (data.get("tags") or [])],
         nsfw=bool(data.get("nsfw", False)),
         safety_labels=[str(s) for s in (data.get("safety_labels") or [])],
