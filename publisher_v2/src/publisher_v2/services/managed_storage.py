@@ -1,7 +1,8 @@
 """ManagedStorage — S3-compatible storage adapter implementing StorageProtocol.
 
 Targets Cloudflare R2 but works with any S3-compatible backend (AWS S3, MinIO).
-All boto3 calls are wrapped in asyncio.to_thread for non-blocking execution.
+Every S3 call runs in a thread through ``_call``/``_run``; the two existence checks
+(``head_object``, ``object_exists``) keep their own error contract.
 """
 
 from __future__ import annotations
@@ -16,12 +17,13 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
 import boto3
 from botocore.config import Config as BotoConfig
-from botocore.exceptions import BotoCoreError, ClientError, EndpointConnectionError
+from botocore.exceptions import BotoCoreError, ClientError, HTTPClientError, IncompleteReadError
 from botocore.exceptions import ConnectionError as BotoConnectionError
 from PIL import ExifTags, Image, ImageOps
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
@@ -38,9 +40,8 @@ logger = logging.getLogger("publisher_v2.services.managed_storage")
 # Beyond this many keys the generation counter is pruned of entries that no
 # longer guard a cached thumbnail (#140).
 _THUMB_GENERATION_MAX_KEYS = 4096
-# Same for the single-flight lock map and the recorded-ETag map.
+# Same for the single-flight lock map.
 _THUMB_LOCK_MAX_KEYS = 4096
-_LAST_GET_ETAG_MAX_KEYS = 256
 # PUB-091 #345 / PUB-093: the boto connection pool is never smaller than the configured
 # web thread pool (WEB_IO_THREADS), which runs that many boto calls at once. A smaller
 # urllib3 pool (boto's default is 10) discards and reopens connections under load
@@ -49,9 +50,8 @@ _BOTO_MAX_POOL_CONNECTIONS = 32
 # PUB-091 #345: one render gate per event loop, shared by every ManagedStorage
 # instance (every tenant), so the cap bounds the process, not each tenant.
 _RENDER_GATE: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
-# PUB-092: the ETag the calling task's last download_image GET returned. The per-key
-# ``_last_get_etags`` map is shared by every size of a photo, so two sizes rendering at
-# once could read each other's entry; the store key must name the bytes just downloaded.
+# PUB-092: the ETag the calling task's last download_image GET returned: the store key must
+# name the bytes just downloaded. Set in the task, never inside the thread, whose context is a copy.
 _DOWNLOAD_ETAG: contextvars.ContextVar[str | None] = contextvars.ContextVar("pv2_download_etag", default=None)
 
 # Map protocol ThumbnailSize values to (width, height) for Pillow resize
@@ -96,26 +96,22 @@ def _is_missing_key_error(exc: ClientError) -> bool:
 
 
 def _is_transient_s3_error(exc: BaseException) -> bool:
-    """Return True for transient S3 errors that should be retried.
+    """True for faults worth another attempt: 5xx, throttling (429) and transport errors.
 
-    #183: every decorated method wraps its boto call in
-    ``except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
-    raise StorageError(...) from exc`` *inside* the coroutine tenacity decorates, so this
-    predicate is handed the ``StorageError`` wrapper, never the botocore exception. Unwrap
-    ``__cause__`` first, or the retry layer never fires.
+    ``_call`` raises ``StorageError``, so the botocore error is its ``__cause__`` (#183).
     """
     if isinstance(exc, StorageError):
         cause = exc.__cause__
         if cause is None or cause is exc:
             return False
         return _is_transient_s3_error(cause)
-    if isinstance(exc, BotoConnectionError | EndpointConnectionError):
+    # HTTPClientError covers read timeouts and dropped connections, which are no BotoConnectionError.
+    if isinstance(exc, BotoConnectionError | HTTPClientError | IncompleteReadError):
         return True
     if isinstance(exc, ClientError):
         code = exc.response.get("Error", {}).get("Code", "")
         status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
-        # Retry on 5xx and throttling
-        if status >= 500 or code in ("SlowDown", "ServiceUnavailable", "InternalError"):
+        if status >= 500 or status == 429 or code in ("SlowDown", "ServiceUnavailable", "InternalError"):
             return True
     return False
 
@@ -128,9 +124,7 @@ def _managed_wait(retry_state) -> float:  # type: ignore[no-untyped-def]
     return float(_EXPONENTIAL_WAIT(retry_state))
 
 
-# #93: tenacity is the single retry layer — boto's own retries are disabled in __init__ —
-# and #183 made the predicate unwrap StorageError, so this decorator now actually fires.
-# One shared instance replaces the ten identical per-method decorators; the wait is called
+# #93: tenacity is the single retry layer; __init__ turns boto's own off. The wait is called
 # through a module-level name so tests can monkeypatch it to 0.0.
 _managed_retry = retry(
     reraise=True,
@@ -138,6 +132,20 @@ _managed_retry = retry(
     wait=lambda retry_state: _managed_wait(retry_state),
     retry=retry_if_exception(_is_transient_s3_error),
 )
+
+
+async def _call[T](fn: Callable[[], T], what: str) -> T:
+    """Run ``fn`` in a thread, once; an S3 or transport error becomes ``StorageError("<what>: ...")``."""
+    try:
+        return await asyncio.to_thread(fn)
+    except (ClientError, BotoCoreError) as exc:
+        raise StorageError(f"{what}: {exc}") from exc
+
+
+@_managed_retry
+async def _run[T](fn: Callable[[], T], what: str) -> T:
+    """``_call`` with retries. ``fn`` makes one S3 call and counts it, so each attempt is metered."""
+    return await _call(fn, what)
 
 
 # #140: (endpoint, bucket, key, size) → (thumbnail bytes, stored_at, etag)
@@ -166,8 +174,9 @@ class ManagedStorage:
         boto_config = BotoConfig(
             connect_timeout=30,
             read_timeout=60,
-            # #93: tenacity is the single retry layer (mirrors #84/#88).
-            retries={"max_attempts": 1, "mode": "standard"},
+            # #93: tenacity is the single retry layer. Not "max_attempts": that counts
+            # resends, so 1 would still send each request twice.
+            retries={"total_max_attempts": 1, "mode": "standard"},
             max_pool_connections=max(_BOTO_MAX_POOL_CONNECTIONS, self._settings.io_threads),
         )
         self.client: Any = boto3.client(
@@ -192,10 +201,6 @@ class ManagedStorage:
         # #140: bumped on every write to a key; a thumbnail read that started
         # before the bump is dropped instead of cached.
         self._thumb_generation: OrderedDict[str, int] = OrderedDict()
-        # Key -> the ETag its last GET returned; popped by the thumbnail cache.
-        # Bounded: every download in the process writes here (workflow, analyze,
-        # the migration tool), while only a thumbnail regeneration reads.
-        self._last_get_etags: OrderedDict[str, str] = OrderedDict()
         # Per-key single-flight locks, with the loop each was created on.
         self._thumb_locks: OrderedDict[_ThumbKey, tuple[asyncio.AbstractEventLoop, asyncio.Lock]] = OrderedDict()
         self._thumb_cache_bytes = 0
@@ -236,23 +241,28 @@ class ManagedStorage:
             return ts
         return f"{fn}/{ts}"
 
-    @staticmethod
-    def _is_immediate_child_object_key(folder: str, key: str) -> bool:
-        """True if key is a direct object under folder (not in a nested sub-prefix).
+    async def _list_images(self, folder: str, what: str) -> list[tuple[str, str]]:
+        """``(filename, etag)`` of the images directly under ``folder``; a fault restarts the listing."""
 
-        Only files in the given folder count, excluding keys like
-        ``{folder}/archive/photo.jpg`` whose basename would collide with
-        ``{folder}/photo.jpg`` in a flat filename list.
-        """
-        prefix = f"{folder.strip('/')}/"
-        if not key.startswith(prefix):
-            return False
-        relative = key[len(prefix) :]
-        if not relative or relative.endswith("/"):
-            return False
-        return "/" not in relative
+        def _list() -> list[tuple[str, str]]:
+            out: list[tuple[str, str]] = []
+            paginator = self.client.get_paginator("list_objects_v2")
+            try:
+                # #184: Delimiter elides nested keys (archive/) server-side, so only
+                # immediate children are paged and billed.
+                for page in paginator.paginate(Bucket=self._bucket, Prefix=f"{folder.strip('/')}/", Delimiter="/"):
+                    self._count_ops()  # PUB-045: count each page as one R2 request
+                    for obj in page.get("Contents", []):
+                        fname = obj["Key"].rsplit("/", 1)[-1]
+                        if fname.lower().endswith(_IMAGE_EXTENSIONS):
+                            out.append((fname, (obj.get("ETag") or "").strip('"')))
+            except (ClientError, BotoCoreError):
+                self._count_ops()  # the page request that failed
+                raise
+            return out
 
-    @_managed_retry
+        return await _run(_list, what)
+
     async def list_images(self, folder: str) -> list[str]:
         """Return the image filenames directly under ``folder`` (no recursion).
 
@@ -262,30 +272,8 @@ class ManagedStorage:
         Raises:
             StorageError: The listing failed after retries.
         """
-        try:
+        return [name for name, _etag in await self._list_images(folder, "Failed to list images")]
 
-            def _list() -> list[str]:
-                prefix = f"{folder.strip('/')}/"
-                names: list[str] = []
-                paginator = self.client.get_paginator("list_objects_v2")
-                # #184: Delimiter elides nested keys (archive/) server-side, so only
-                # immediate children are paged and billed.
-                for page in paginator.paginate(Bucket=self._bucket, Prefix=prefix, Delimiter="/"):
-                    self._count_ops()  # PUB-045: count each page as one R2 request
-                    for obj in page.get("Contents", []):
-                        key: str = obj["Key"]
-                        if not ManagedStorage._is_immediate_child_object_key(folder, key):
-                            continue
-                        fname = key.rsplit("/", 1)[-1]
-                        if fname.lower().endswith(_IMAGE_EXTENSIONS):
-                            names.append(fname)
-                return names
-
-            return await asyncio.to_thread(_list)
-        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
-            raise StorageError(f"Failed to list images: {exc}") from exc
-
-    @_managed_retry
     async def list_images_with_hashes(self, folder: str) -> list[tuple[str, str]]:
         """Return ``(filename, etag)`` for the images directly under ``folder``.
 
@@ -295,71 +283,33 @@ class ManagedStorage:
         Raises:
             StorageError: The listing failed after retries.
         """
-        try:
+        return await self._list_images(folder, "Failed to list images with hashes")
 
-            def _list() -> list[tuple[str, str]]:
-                prefix = f"{folder.strip('/')}/"
-                out: list[tuple[str, str]] = []
-                paginator = self.client.get_paginator("list_objects_v2")
-                # #184: Delimiter elides nested keys (archive/) server-side, so only
-                # immediate children are paged and billed.
-                for page in paginator.paginate(Bucket=self._bucket, Prefix=prefix, Delimiter="/"):
-                    self._count_ops()  # PUB-045: count each page as one R2 request
-                    for obj in page.get("Contents", []):
-                        key: str = obj["Key"]
-                        if not ManagedStorage._is_immediate_child_object_key(folder, key):
-                            continue
-                        fname = key.rsplit("/", 1)[-1]
-                        if fname.lower().endswith(_IMAGE_EXTENSIONS):
-                            etag = (obj.get("ETag") or "").strip('"')
-                            out.append((fname, etag))
-                return out
-
-            return await asyncio.to_thread(_list)
-        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
-            raise StorageError(f"Failed to list images with hashes: {exc}") from exc
-
-    @_managed_retry
     async def download_image(self, folder: str, filename: str) -> bytes:
         """Download an image and return its bytes, verifying the advertised length.
 
-        The response ETag is recorded for the key so the thumbnail cache can label an
-        entry whose HEAD failed, at no extra request (#140).
+        The response ETag is left in ``_DOWNLOAD_ETAG`` for the calling task, so a
+        thumbnail render can label its result at no extra request.
 
         Raises:
-            StorageError: The download failed, or the body was shorter than ContentLength.
+            StorageError: The download failed after retries, or the body was shorter than ContentLength.
         """
-        key = self._key(folder, filename)
-        try:
 
-            def _download() -> tuple[bytes, str]:
-                self._count_ops()  # PUB-045: one count per get_object call (boto's internal retries are NOT counted)
-                resp = self.client.get_object(Bucket=self._bucket, Key=key)
-                expected_length = resp.get("ContentLength")
-                body = resp["Body"].read()
-                actual_length = len(body)
-                if expected_length is not None and actual_length != expected_length:
-                    raise StorageError(
-                        f"Incomplete download for {filename}: expected {expected_length} bytes, got {actual_length}"
-                    )
-                # #140: the GET response carries the ETag. Recording it here lets
-                # the thumbnail cache label an entry whose HEAD failed, instead of
-                # storing it unlabelled and re-downloading at every expiry for the
-                # rest of its life. No extra request.
-                etag = (resp.get("ETag") or "").strip('"')
-                self._last_get_etags[key] = etag
-                self._last_get_etags.move_to_end(key)
-                while len(self._last_get_etags) > _LAST_GET_ETAG_MAX_KEYS:
-                    self._last_get_etags.popitem(last=False)
-                return cast(bytes, body), etag
+        def _download() -> tuple[bytes, str]:
+            self._count_ops()
+            resp = self.client.get_object(Bucket=self._bucket, Key=self._key(folder, filename))
+            expected_length = resp.get("ContentLength")
+            body = cast(bytes, resp["Body"].read())
+            if expected_length is not None and len(body) != expected_length:
+                raise StorageError(
+                    f"Incomplete download for {filename}: expected {expected_length} bytes, got {len(body)}"
+                )
+            return body, (resp.get("ETag") or "").strip('"')
 
-            body, etag = await asyncio.to_thread(_download)
-            _DOWNLOAD_ETAG.set(etag)
-            return body
-        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
-            raise StorageError(f"Failed to download {filename}: {exc}") from exc
+        body, etag = await _run(_download, f"Failed to download {filename}")
+        _DOWNLOAD_ETAG.set(etag)
+        return body
 
-    @_managed_retry
     async def get_temporary_link(self, folder: str, filename: str) -> str:
         """Return a presigned GET URL for the object, valid for one hour.
 
@@ -368,42 +318,27 @@ class ManagedStorage:
         Raises:
             StorageError: The URL could not be generated.
         """
-        try:
 
-            def _link() -> str:
-                key = self._key(folder, filename)
-                return cast(
-                    str,
-                    self.client.generate_presigned_url(
-                        "get_object",
-                        Params={"Bucket": self._bucket, "Key": key},
-                        ExpiresIn=3600,
-                    ),
-                )
+        def _link() -> str:
+            params = {"Bucket": self._bucket, "Key": self._key(folder, filename)}
+            return cast(str, self.client.generate_presigned_url("get_object", Params=params, ExpiresIn=3600))
 
-            return await asyncio.to_thread(_link)
-        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
-            raise StorageError(f"Failed to get temporary link for {filename}: {exc}") from exc
+        return await _run(_link, f"Failed to get temporary link for {filename}")
 
-    @_managed_retry
     async def get_file_metadata(self, folder: str, filename: str) -> FileMetadata:
         """Return normalized file identity/version metadata (#96)."""
-        try:
 
-            def _meta() -> FileMetadata:
-                key = self._key(folder, filename)
-                self._count_ops()  # PUB-045: count head_object
-                resp = self.client.head_object(Bucket=self._bucket, Key=key)
-                etag = (resp.get("ETag") or "").strip('"') or None
-                modified = str(resp.get("LastModified") or "") or None
-                size = resp.get("ContentLength")
-                return FileMetadata(file_id=key, revision=etag, modified_at=modified, size=size)
+        def _meta() -> FileMetadata:
+            key = self._key(folder, filename)
+            self._count_ops()  # PUB-045: count head_object
+            resp = self.client.head_object(Bucket=self._bucket, Key=key)
+            etag = (resp.get("ETag") or "").strip('"') or None
+            modified = str(resp.get("LastModified") or "") or None
+            size = resp.get("ContentLength")
+            return FileMetadata(file_id=key, revision=etag, modified_at=modified, size=size)
 
-            return await asyncio.to_thread(_meta)
-        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
-            raise StorageError(f"Failed to get metadata for {filename}: {exc}") from exc
+        return await _run(_meta, f"Failed to get metadata for {filename}")
 
-    @_managed_retry
     async def write_sidecar_text(self, folder: str, filename: str, text: str, *, if_absent: bool = False) -> None:
         """Write the UTF-8 caption sidecar next to ``filename``, overwriting any existing one.
 
@@ -413,25 +348,20 @@ class ManagedStorage:
         Raises:
             StorageError: The upload failed after retries.
         """
-        try:
 
-            def _upload() -> None:
-                key = self._sidecar_key(folder, filename)
-                self._count_ops()  # PUB-045: count put_object
-                extra: dict[str, str] = {"IfNoneMatch": "*"} if if_absent else {}
-                self.client.put_object(
-                    Bucket=self._bucket,
-                    Key=key,
-                    Body=text.encode("utf-8"),
-                    ContentType="text/plain; charset=utf-8",
-                    **extra,
-                )
+        def _upload() -> None:
+            self._count_ops()  # PUB-045: count put_object
+            extra: dict[str, str] = {"IfNoneMatch": "*"} if if_absent else {}
+            self.client.put_object(
+                Bucket=self._bucket,
+                Key=self._sidecar_key(folder, filename),
+                Body=text.encode("utf-8"),
+                ContentType="text/plain; charset=utf-8",
+                **extra,
+            )
 
-            await asyncio.to_thread(_upload)
-        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
-            raise StorageError(f"Failed to upload sidecar for {filename}: {exc}") from exc
+        await _run(_upload, f"Failed to upload sidecar for {filename}")
 
-    @_managed_retry
     async def download_sidecar_if_exists(self, folder: str, filename: str) -> bytes | None:
         """Return the sidecar bytes for ``filename``, or None when there is no sidecar.
 
@@ -440,133 +370,103 @@ class ManagedStorage:
         Raises:
             StorageError: The download failed for any reason other than absence.
         """
+
+        def _download() -> bytes | None:
+            self._count_ops()  # PUB-045: count request even on 404 (R2 bills it)
+            try:
+                resp = self.client.get_object(Bucket=self._bucket, Key=self._sidecar_key(folder, filename))
+            except ClientError as exc:
+                if _is_missing_key_error(exc):
+                    return None
+                raise
+            return cast(bytes, resp["Body"].read())
+
+        return await _run(_download, f"Failed to download sidecar for {filename}")
+
+    async def _delete_key(self, key: str, what: str) -> None:
+        def _delete() -> None:
+            self._count_ops()
+            self.client.delete_object(Bucket=self._bucket, Key=key)
+
+        await _run(_delete, what)
+
+    async def _copy_key(self, src_key: str, dst_key: str, what: str) -> None:
+        def _copy() -> None:
+            self._count_ops()  # PUB-045: R2 bills a copy even when the source is missing
+            self.client.copy_object(
+                Bucket=self._bucket, Key=dst_key, CopySource={"Bucket": self._bucket, "Key": src_key}
+            )
+
+        await _run(_copy, what)
+
+    async def _move_keys(self, pairs: list[tuple[str, str]], what: str) -> None:
+        """Move (source, destination) pairs, the image first and its sidecar, if any, second.
+
+        Everything is copied before anything is deleted, and the image is deleted last, so a
+        failed copy leaves the source complete. Only a not-found answer means "no sidecar".
+        The image's thumbnails are invalidated even on failure: a partly applied move would
+        otherwise leave a stale one on the destination (#140).
+        """
+        image, *sidecars = pairs
+        copied = [image[0]]
         try:
-
-            def _download() -> bytes | None:
-                key = self._sidecar_key(folder, filename)
-                self._count_ops()  # PUB-045: count request even on 404 (R2 bills it)
+            await self._copy_key(*image, what)
+            for src_key, dst_key in sidecars:
                 try:
-                    resp = self.client.get_object(Bucket=self._bucket, Key=key)
-                    return cast(bytes, resp["Body"].read())
-                except ClientError as inner_exc:
-                    code = inner_exc.response.get("Error", {}).get("Code", "")
-                    if code in ("NoSuchKey", "404"):
-                        return None
-                    raise
+                    await self._copy_key(src_key, dst_key, what)
+                except StorageError as exc:
+                    if not (isinstance(exc.__cause__, ClientError) and _is_missing_key_error(exc.__cause__)):
+                        raise
+                else:
+                    copied.append(src_key)
+            for src_key in reversed(copied):
+                await self._delete_key(src_key, what)
+        finally:
+            self.invalidate_thumbnail(*image)
 
-            return await asyncio.to_thread(_download)
-        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
-            raise StorageError(f"Failed to download sidecar for {filename}: {exc}") from exc
+    async def _move_with_sidecar(self, folder: str, dest_prefix: str, filename: str, what: str) -> None:
+        """Move an image and its sidecar from ``folder`` to ``dest_prefix``."""
+        pairs = [(key_of(folder, filename), key_of(dest_prefix, filename)) for key_of in (self._key, self._sidecar_key)]
+        await self._move_keys(pairs, what)
 
-    @_managed_retry
     async def archive_image(self, folder: str, filename: str, archive_folder: str) -> None:
-        """Move an image and its sidecar into ``archive_folder`` (copy then delete).
-
-        A missing sidecar is not an error. Cached thumbnails for both the source and the
-        destination key are invalidated even when the move fails, since a partly applied
-        move would otherwise leave a stale thumbnail on the destination (#140).
+        """Move an image and its sidecar into ``archive_folder``; a missing sidecar is not an error.
 
         Raises:
-            StorageError: The image copy or delete failed.
+            StorageError: A copy or delete failed after retries; the call can be repeated.
         """
-        try:
+        await self._move_with_sidecar(folder, archive_folder, filename, f"Failed to archive {filename}")
 
-            def _archive() -> None:
-                src_key = self._key(folder, filename)
-                dst_key = self._key(archive_folder, filename)
-                copy_src = {"Bucket": self._bucket, "Key": src_key}
-                self._count_ops()  # PUB-045: image copy
-                self.client.copy_object(Bucket=self._bucket, Key=dst_key, CopySource=copy_src)
-                self._count_ops()  # PUB-045: image delete
-                self.client.delete_object(Bucket=self._bucket, Key=src_key)
-                # Move sidecar if exists
-                sidecar_src = self._sidecar_key(folder, filename)
-                sidecar_dst = self._sidecar_key(archive_folder, filename)
-                try:
-                    self._count_ops()  # PUB-045: sidecar copy attempt (R2 bills it even on failure)
-                    self.client.copy_object(
-                        Bucket=self._bucket, Key=sidecar_dst, CopySource={"Bucket": self._bucket, "Key": sidecar_src}
-                    )
-                    self._count_ops()  # PUB-045: sidecar delete
-                    self.client.delete_object(Bucket=self._bucket, Key=sidecar_src)
-                except ClientError:
-                    pass  # Sidecar may not exist
-
-            await asyncio.to_thread(_archive)
-        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
-            raise StorageError(f"Failed to archive {filename}: {exc}") from exc
-        finally:
-            # #140: also on failure. A partly applied write (copy done, delete
-            # raised) otherwise leaves a stale thumbnail on the destination key.
-            self.invalidate_thumbnail(self._key(folder, filename), self._key(archive_folder, filename))
-
-    @_managed_retry
     async def move_image_with_sidecars(self, folder: str, filename: str, target_subfolder: str) -> None:
         """Move an image and its ``.txt`` sidecar into ``target_subfolder`` relative to ``folder``.
 
-        A missing sidecar is not an error. Thumbnails for the source and destination keys
-        are invalidated even on failure.
+        A missing sidecar is not an error.
 
         Raises:
-            StorageError: The image copy or delete failed.
+            StorageError: A copy or delete failed after retries; the call can be repeated.
         """
-        try:
+        dest_prefix = self._move_destination_prefix(folder, target_subfolder)
+        await self._move_with_sidecar(folder, dest_prefix, filename, f"Failed to move {filename} to {target_subfolder}")
 
-            def _move() -> None:
-                src_key = self._key(folder, filename)
-                dest_prefix = ManagedStorage._move_destination_prefix(folder, target_subfolder)
-                dst_key = self._key(dest_prefix, filename)
-                copy_src = {"Bucket": self._bucket, "Key": src_key}
-                self._count_ops()  # PUB-045: image copy
-                self.client.copy_object(Bucket=self._bucket, Key=dst_key, CopySource=copy_src)
-                self._count_ops()  # PUB-045: image delete
-                self.client.delete_object(Bucket=self._bucket, Key=src_key)
-                # Move sidecar
-                sidecar_src = self._sidecar_key(folder, filename)
-                stem = os.path.splitext(filename)[0]
-                sidecar_dst = self._key(dest_prefix, f"{stem}.txt")
-                try:
-                    self._count_ops()  # PUB-045: sidecar copy attempt
-                    self.client.copy_object(
-                        Bucket=self._bucket, Key=sidecar_dst, CopySource={"Bucket": self._bucket, "Key": sidecar_src}
-                    )
-                    self._count_ops()  # PUB-045: sidecar delete
-                    self.client.delete_object(Bucket=self._bucket, Key=sidecar_src)
-                except ClientError:
-                    pass  # Sidecar may not exist
-
-            await asyncio.to_thread(_move)
-        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
-            raise StorageError(f"Failed to move {filename} to {target_subfolder}: {exc}") from exc
-        finally:
-            dest_prefix = ManagedStorage._move_destination_prefix(folder, target_subfolder)
-            self.invalidate_thumbnail(self._key(folder, filename), self._key(dest_prefix, filename))
-
-    @_managed_retry
     async def delete_file_with_sidecar(self, folder: str, filename: str) -> None:
-        """Delete an image and its sidecar, ignoring a missing sidecar.
+        """Delete an image, then its sidecar; an S3 error answer on the sidecar is ignored.
 
         The cached thumbnail is invalidated even if the delete fails.
 
         Raises:
-            StorageError: The image delete failed.
+            StorageError: The image delete failed, or the store could not be reached.
         """
+        key = self._key(folder, filename)
+        what = f"Failed to delete {filename}"
         try:
-
-            def _delete() -> None:
-                key = self._key(folder, filename)
-                self._count_ops()  # PUB-045: image delete
-                self.client.delete_object(Bucket=self._bucket, Key=key)
-                sidecar = self._sidecar_key(folder, filename)
-                with contextlib.suppress(ClientError):
-                    self._count_ops()  # PUB-045: sidecar delete attempt
-                    self.client.delete_object(Bucket=self._bucket, Key=sidecar)
-
-            await asyncio.to_thread(_delete)
-        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
-            raise StorageError(f"Failed to delete {filename}: {exc}") from exc
+            await self._delete_key(key, what)
+            try:
+                await self._delete_key(self._sidecar_key(folder, filename), what)
+            except StorageError as exc:
+                if not isinstance(exc.__cause__, ClientError):
+                    raise
         finally:
-            self.invalidate_thumbnail(self._key(folder, filename))
+            self.invalidate_thumbnail(key)
 
     async def ensure_folder_exists(self, folder_path: str) -> None:
         """No-op — S3 has no real folders."""
@@ -608,10 +508,7 @@ class ManagedStorage:
                 "is_truncated": bool(resp.get("IsTruncated")),
             }
 
-        try:
-            return await asyncio.to_thread(_list)
-        except ClientError as exc:
-            raise StorageError(f"Failed to list objects under {prefix}: {exc}") from exc
+        return await _run(_list, f"Failed to list objects under {prefix}")
 
     async def put_object(self, key: str, data: bytes | bytearray | memoryview, content_type: str) -> None:
         """Upload raw bytes to an absolute ``key``, invalidating any cached thumbnail for it.
@@ -620,14 +517,14 @@ class ManagedStorage:
         copied by botocore (#136).
 
         Raises:
-            StorageError: The upload failed.
+            StorageError: The upload failed after retries.
         """
 
         def _put() -> None:
             self._count_ops()
             # #136: botocore copies a bytearray Body (io.BytesIO for checksums);
-            # hand it a zero-copy file instead. It must stay seekable: botocore
-            # rewinds the body with seek(0) before each retry attempt.
+            # hand it a zero-copy file instead, a new one per attempt because it is
+            # closed below. Seekable: botocore reads it for the checksum, then rewinds.
             if isinstance(data, bytes):
                 self.client.put_object(Bucket=self._bucket, Key=key, Body=data, ContentType=content_type)
                 return
@@ -640,9 +537,7 @@ class ManagedStorage:
                 reader.close()
 
         try:
-            await asyncio.to_thread(_put)
-        except ClientError as exc:
-            raise StorageError(f"Failed to put object {key}: {exc}") from exc
+            await _run(_put, f"Failed to put object {key}")
         finally:
             self.invalidate_thumbnail(key)
 
@@ -685,8 +580,8 @@ class ManagedStorage:
         """True when ``key`` exists, False when the store says it does not (PUB-063). One counted head_object.
 
         Unlike ``head_object``, only a 404 means "absent": any other answer (403, throttling) and any
-        transport fault raises, so a write guard never mistakes a fault for absence. Not wrapped in the
-        retry layer: the operator retries. botocore may still resend a failed request once by itself.
+        transport fault raises, so a write guard never mistakes a fault for absence. One request, never
+        retried: the operator retries.
 
         Raises:
             StorageError: The store did not say whether the object exists. The text names only the
@@ -705,7 +600,6 @@ class ManagedStorage:
 
         try:
             return await asyncio.to_thread(_head)
-        # BotoCoreError, not the connection errors the other methods catch: ReadTimeoutError is neither.
         except (ClientError, BotoCoreError) as exc:
             raise StorageError(f"Failed to check whether the object exists: {type(exc).__name__}") from exc
 
@@ -728,42 +622,22 @@ class ManagedStorage:
         """Delete an absolute ``key``, invalidating its cached thumbnail even on failure.
 
         Raises:
-            StorageError: The delete failed.
+            StorageError: The delete failed after retries.
         """
-
-        def _delete() -> None:
-            self._count_ops()
-            self.client.delete_object(Bucket=self._bucket, Key=key)
-
         try:
-            await asyncio.to_thread(_delete)
-        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
-            raise StorageError(f"Failed to delete object {key}: {exc}") from exc
+            await self._delete_key(key, f"Failed to delete object {key}")
         finally:
             self.invalidate_thumbnail(key)
 
     async def move_object(self, src_key: str, dst_key: str) -> None:
-        """Move one absolute key to another as a copy plus delete (metered as two ops).
+        """Move one absolute key to another as a copy, then a delete (one metered op per request).
 
         Thumbnails for both keys are invalidated even when the move fails.
 
         Raises:
-            StorageError: The copy or the delete failed.
+            StorageError: The copy or the delete failed after retries.
         """
-
-        def _move() -> None:
-            self._count_ops(2)  # copy + delete
-            self.client.copy_object(
-                Bucket=self._bucket, Key=dst_key, CopySource={"Bucket": self._bucket, "Key": src_key}
-            )
-            self.client.delete_object(Bucket=self._bucket, Key=src_key)
-
-        try:
-            await asyncio.to_thread(_move)
-        except ClientError as exc:
-            raise StorageError(f"Failed to move {src_key} -> {dst_key}: {exc}") from exc
-        finally:
-            self.invalidate_thumbnail(src_key, dst_key)
+        await self._move_keys([(src_key, dst_key)], f"Failed to move {src_key} -> {dst_key}")
 
     def supports_content_hashing(self) -> bool:
         """ETag-based content hashing is supported."""
@@ -960,7 +834,8 @@ class ManagedStorage:
     async def _get_stored_object(self, key: str) -> _StoredRead:
         """GET one store object; ``data`` is None when it is absent (a miss is not retried).
 
-        PUB-093: also times this attempt's wait for a pool thread and its GET plus body read.
+        PUB-093: also times this attempt's wait for a pool thread and its GET plus body read, so it
+        carries the retry itself: ``queued_at`` is read once per attempt.
         A contextvar cannot carry them back: ``to_thread`` runs ``_get`` in a copied context.
         """
         queued_at = time.monotonic()
@@ -977,12 +852,8 @@ class ManagedStorage:
             data = cast(bytes, resp["Body"].read())
             return _StoredRead(data, started_at - queued_at, time.monotonic() - started_at)
 
-        try:
-            return await asyncio.to_thread(_get)
-        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
-            raise StorageError(f"Failed to read stored thumbnail: {exc}") from exc
+        return await _call(_get, "Failed to read stored thumbnail")
 
-    @_managed_retry
     async def _put_stored_object(self, key: str, data: bytes) -> None:
         """PUT one store object as ``image/jpeg``."""
 
@@ -990,10 +861,7 @@ class ManagedStorage:
             self._count_ops()
             self.client.put_object(Bucket=self._bucket, Key=key, Body=data, ContentType="image/jpeg")
 
-        try:
-            await asyncio.to_thread(_put)
-        except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
-            raise StorageError(f"Failed to write stored thumbnail: {exc}") from exc
+        await _run(_put, "Failed to write stored thumbnail")
 
     async def _regenerate_thumbnail(
         self,
@@ -1022,15 +890,13 @@ class ManagedStorage:
             token = _DOWNLOAD_ETAG.set(None)
             try:
                 image_bytes = await self.download_image(folder, filename)
-                from_get = _DOWNLOAD_ETAG.get()
+                recorded = _DOWNLOAD_ETAG.get() or ""
             finally:
                 _DOWNLOAD_ETAG.reset(token)
             # #140: a HEAD that failed leaves etag empty, and an entry stored without
             # one can never be revalidated. The GET above already carried the ETag,
             # so take it from there rather than buying a second HEAD. PUB-092: the
             # GET's ETag names these bytes, so it wins over the earlier HEAD.
-            popped = self._last_get_etags.pop(cache_key[2], "")
-            recorded = from_get if from_get is not None else popped
             etag = recorded or etag
             thumb_bytes = await asyncio.to_thread(_generate_thumbnail, image_bytes, str(size), str(format))
             del image_bytes
@@ -1103,7 +969,6 @@ class ManagedStorage:
         self._thumb_cache_bytes = 0
         self._thumb_generation.clear()
         self._thumb_locks.clear()
-        self._last_get_etags.clear()
         with contextlib.suppress(Exception):
             await asyncio.to_thread(self.client.close)
 

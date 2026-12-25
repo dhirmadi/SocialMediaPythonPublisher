@@ -9,6 +9,7 @@ import pytest
 from PIL import Image
 
 from publisher_v2.config.schema import ManagedStorageConfig
+from publisher_v2.services import managed_storage
 from publisher_v2.services.managed_storage import ManagedStorage
 from publisher_v2.services.storage_protocol import FileMetadata
 
@@ -399,7 +400,6 @@ class TestAFailedHeadStillLabelsTheEntry:
         cache_key = ("https://example.r2.local", "bucket-a", "Photos/img.jpg", "w960h640")
         _data, _stored_at, etag = storage._thumb_cache[cache_key]
         assert etag == "etag-1", "a quoted or missing ETag never matches the HEAD revision"
-        assert storage._last_get_etags == {}, "the recorded entry must be drained, not accumulated"
 
     async def test_the_etag_comes_from_the_download_when_the_head_fails(self) -> None:
         storage = _storage("bucket-etag", _png("red"))
@@ -407,7 +407,7 @@ class TestAFailedHeadStillLabelsTheEntry:
 
         # The real download path records the ETag its GET returned.
         async def _download(folder: str, filename: str) -> bytes:
-            storage._last_get_etags[storage._key(folder, filename)] = "etag-from-get"
+            managed_storage._DOWNLOAD_ETAG.set("etag-from-get")
             return _png("red")
 
         storage.download_image = AsyncMock(side_effect=_download)  # type: ignore[method-assign]

@@ -64,16 +64,17 @@ class TestListImages:
 
     async def test_excludes_nested_subprefix_objects(self, storage, mock_s3_client) -> None:
         """Archive/keep/remove keys share a prefix with root; list only immediate children."""
+        keys = ["tenant/images/a.jpg", "tenant/images/archive/a.jpg", "tenant/images/archive/old.jpg"]
+
+        def _paginate(*, Prefix: str, Delimiter: str | None = None, **_kwargs: object) -> list[dict]:  # noqa: N803
+            """Like S3: with a delimiter, keys below a sub-prefix are not in ``Contents``."""
+            below = [key for key in keys if key.startswith(Prefix)]
+            if Delimiter:
+                below = [key for key in below if Delimiter not in key[len(Prefix) :]]
+            return [{"Contents": [{"Key": key} for key in below]}]
+
         paginator = MagicMock()
-        paginator.paginate.return_value = [
-            {
-                "Contents": [
-                    {"Key": "tenant/images/a.jpg"},
-                    {"Key": "tenant/images/archive/a.jpg"},
-                    {"Key": "tenant/images/archive/old.jpg"},
-                ]
-            }
-        ]
+        paginator.paginate.side_effect = _paginate
         mock_s3_client.get_paginator.return_value = paginator
 
         result = await storage.list_images("tenant/images")
