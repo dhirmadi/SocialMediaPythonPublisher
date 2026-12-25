@@ -6,8 +6,10 @@
 | **Category** | AI |
 | **Priority** | P3 |
 | **Effort** | S |
-| **Status** | In Progress |
+| **Status** | Done |
 | **Dependencies** | — |
+
+**Verified:** PR #431, merge `983dea4`; 3,670 tests passed, 96% coverage, 39 browser tests passed. Staging v335: a sidecar with an old list palette was read twice without a warning, and a new analysis was saved. Production v89 (2026-12-24).
 
 ## Problem (checked against `acd084d`, 2026-12-24)
 
@@ -54,3 +56,4 @@ New sidecars hold readable text in text fields, existing ones are read without a
 ## Change Log
 
 - 2026-12-24 — Created after the owner asked for the cause of the `color_palette` warnings; owner approved the build.
+- 2026-12-24 — Shipped in PR #431; Status Done, archived. Reading a newly written sidecar back is covered by automated tests only.
