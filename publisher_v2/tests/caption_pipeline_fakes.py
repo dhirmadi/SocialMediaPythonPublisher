@@ -2,7 +2,7 @@
 
 Only external boundaries are faked: the OpenAI client (``FakeOpenAI``: a recording fake
 that serves the vision and caption stages, or replays a script), storage (``BaseDummyStorage``
-and ``SidecarStorage``), the Dropbox SDK client (``BaseDummyClient``) and publishers. Everything
+and ``SidecarStorage``) and publishers. Everything
 in between — ``VisionAnalyzerOpenAI``, ``CaptionGeneratorOpenAI``, ``AIService``,
 ``WorkflowOrchestrator``, ``CaptionStore`` — is the real code. ``AIService`` is always built
 with its real constructor (``stub_ai_service`` / ``real_ai_service``), never subclassed.
@@ -306,8 +306,7 @@ _STORAGE_PATH_DEFAULTS: dict[str, Any] = {
     "folder_remove": "reject",
 }
 
-# Valid defaults for every required ApplicationConfig section. Managed storage by default; an
-# explicit ``dropbox=`` section switches provider (the managed default is then dropped).
+# Valid defaults for every required ApplicationConfig section.
 _APP_CONFIG_DEFAULTS: dict[str, dict[str, Any]] = {
     "managed": {
         "access_key_id": MANAGED_STORAGE_ENV["R2_ACCESS_KEY_ID"],
@@ -321,16 +320,6 @@ _APP_CONFIG_DEFAULTS: dict[str, dict[str, Any]] = {
     "content": {"hashtag_string": "", "archive": False, "debug": False},
 }
 
-# ``make_app_config(dropbox=DROPBOX_SECTION)``: only for a test whose subject is the Dropbox
-# provider itself. Goes with the backend (PUB-056 PR A2).
-DROPBOX_SECTION: dict[str, Any] = {
-    "app_key": "k",
-    "app_secret": "s",
-    "refresh_token": "r",
-    "image_folder": "/Photos",
-    "archive_folder": "archive",
-}
-
 
 def make_app_config(**overrides: Any) -> ApplicationConfig:
     """The one test builder for ``ApplicationConfig``: valid defaults plus ``overrides``.
@@ -340,8 +329,6 @@ def make_app_config(**overrides: Any) -> ApplicationConfig:
     through the real model validation.
     """
     fields: dict[str, Any] = {name: dict(values) for name, values in _APP_CONFIG_DEFAULTS.items()}
-    if "dropbox" in overrides and "managed" not in overrides:
-        fields.pop("managed")
     for name, value in overrides.items():
         if isinstance(value, dict) and isinstance(fields.get(name), dict):
             fields[name] = {**fields[name], **value}
@@ -596,73 +583,6 @@ class BaseDummyPublisher:
             platform=self._platform,
             error=self._error,
         )
-
-
-# --- Dropbox SDK client dummy ----------------------------------------------------
-
-
-class BaseDummyClient:
-    """
-    Base dummy Dropbox client for low-level storage tests.
-
-    Centralizes the DummyClient pattern found across 4+ test files.
-    """
-
-    def __init__(self, sidecar_exists: bool = True) -> None:
-        self.created_dirs: list[str] = []
-        self.moves: list[tuple[str, str]] = []
-        self.uploads: list[tuple[str, bytes, Any]] = []
-        self.sidecar_bytes: bytes | None = b"sidecar-content"
-        self.sidecar_exists: bool = sidecar_exists
-
-    def files_create_folder_v2(self, path: str) -> None:
-        self.created_dirs.append(path)
-
-    def files_move_v2(self, from_path: str, to_path: str, autorename: bool = False) -> None:
-        from dropbox.exceptions import ApiError
-
-        # Simulate sidecar missing by raising ApiError when appropriate.
-        if from_path.endswith(".txt") and not self.sidecar_exists:
-
-            class _Error:
-                def is_path(self) -> bool:
-                    return True
-
-                def get_path(self) -> SimpleNamespace:
-                    return SimpleNamespace(is_not_found=lambda: True)
-
-            raise ApiError("req", _Error(), "not_found", "en-US")
-        self.moves.append((from_path, to_path))
-
-    def files_upload(
-        self,
-        data: bytes,
-        path: str,
-        mode: Any,
-        mute: bool = False,
-        strict_conflict: bool = False,
-    ) -> None:
-        self.uploads.append((path, data, mode))
-
-    def files_download(self, path: str) -> tuple[None, SimpleNamespace]:
-        from dropbox.exceptions import ApiError
-
-        if not self.sidecar_exists:
-
-            class _PathError:
-                def is_not_found(self) -> bool:
-                    return True
-
-            class _Error:
-                def is_path(self) -> bool:
-                    return True
-
-                def get_path(self) -> _PathError:
-                    return _PathError()
-
-            raise ApiError("request-id", _Error(), "not_found", "en-US")
-        content = self.sidecar_bytes or b"sidecar-bytes"
-        return None, SimpleNamespace(content=content)
 
 
 # --- storage and publishers -----------------------------------------------------

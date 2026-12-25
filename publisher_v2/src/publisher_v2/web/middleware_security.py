@@ -53,9 +53,6 @@ _CSP_TEMPLATE = (
     "form-action 'self';"
 )
 
-# Dropbox hands out presigned links on rotating uc*.dropboxusercontent.com hosts.
-_DROPBOX_CONTENT_ORIGINS = ("https://*.dropboxusercontent.com",)
-
 # A CSP source must be a bare host[:port]. endpoint_url is operator- or, in
 # orchestrated mode, tenant-supplied: an unvalidated netloc containing a space
 # or a ";" would smuggle an extra source — or a whole extra directive, which
@@ -111,9 +108,8 @@ def _fingerprint(endpoint: str) -> str:
 def storage_origins_for_config(config: Any, tenant: str | None = None) -> list[str]:
     """Origins a page backed by this config may fetch image bytes from.
 
-    Managed storage: the configured endpoint origin. Dropbox: its content hosts.
-    Anything unrecognised or unsafe: nothing extra, leaving the directives at
-    ``'self'``.
+    The configured storage endpoint's origin. Anything unrecognised or unsafe:
+    nothing extra, leaving the directives at ``'self'``.
 
     ``tenant`` only labels the rejection WARNING; it never reaches the policy.
     """
@@ -137,8 +133,6 @@ def storage_origins_for_config(config: Any, tenant: str | None = None) -> list[s
         # a browser console violation and no server-side signal.
         _log_rejected_origin((parsed.scheme or "")[:16], _fingerprint(endpoint), tenant)
         return []
-    if getattr(config, "dropbox", None) is not None:
-        return list(_DROPBOX_CONTENT_ORIGINS)
     return []
 
 

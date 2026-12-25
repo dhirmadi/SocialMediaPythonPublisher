@@ -111,7 +111,7 @@ _ASYNC_OPENAI_PATCH_ALLOWLIST = {
 # Root test files that test the ApplicationConfig model itself (its validators and defaults), so they
 # must construct it directly rather than through make_app_config.
 _APPLICATION_CONFIG_MODEL_TESTS: dict[str, str] = {
-    "test_config_managed.py": "tests ApplicationConfig's exactly-one-storage-provider validator itself",
+    "test_config_managed.py": "tests ApplicationConfig's required managed-storage section itself",
 }
 
 
@@ -665,7 +665,7 @@ _REMOVED_PATHS = (
     "publisher_v2/tests/test_scripts_heroku_hetzner_clone.py",
 )
 # Basenames and module paths of the removed files. ``services.sidecar_parser`` (the real module)
-# does not match; ``python -m publisher_v2.tools.migrate_storage`` does not match either.
+# does not match; ``python -m publisher_v2.tools.backfill_thumbnails`` does not match either.
 _REMOVED_REFERENCE = re.compile(
     r"heroku_hetzner_clone"
     r"|\bservers\.txt\b"

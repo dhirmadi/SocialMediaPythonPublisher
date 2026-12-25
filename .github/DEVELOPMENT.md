@@ -212,9 +212,10 @@ from publisher_v2.config.loader import load_application_config
 def env_config(monkeypatch):
     """Configuration is env-first since #97 stage 4; every key below is required."""
     monkeypatch.setattr("publisher_v2.config.loader.load_dotenv", lambda *a, **kw: None)
-    monkeypatch.setenv("DROPBOX_APP_KEY", "key")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "secret")
-    monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "refresh")
+    monkeypatch.setenv("R2_ACCESS_KEY_ID", "key")
+    monkeypatch.setenv("R2_SECRET_ACCESS_KEY", "secret")  # pragma: allowlist secret
+    monkeypatch.setenv("R2_ENDPOINT_URL", "https://storage.invalid")
+    monkeypatch.setenv("R2_BUCKET_NAME", "bucket")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
     monkeypatch.setenv("STORAGE_PATHS", '{"root": "/test/images", "archive": "archive"}')
@@ -223,7 +224,7 @@ def env_config(monkeypatch):
 
 def test_load_config_valid(env_config):
     config = load_application_config()
-    assert config.dropbox.image_folder == '/test/images'
+    assert config.storage_paths.image_folder == '/test/images'
 
 @pytest.mark.asyncio
 async def test_async_function():

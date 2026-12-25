@@ -78,7 +78,6 @@ def mock_config():
         folder_remove="reject",
     )
     return SimpleNamespace(
-        dropbox=None,
         managed=managed,
         storage_paths=storage_paths,
         openai=openai,

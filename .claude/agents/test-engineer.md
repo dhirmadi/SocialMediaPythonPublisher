@@ -24,7 +24,7 @@ You write the failing tests for a TDD cycle. You do not write implementation cod
 - **Use the exact test names from the handoff doc.** The handoff's Test-first targets table names
   the exact `pytest` function per AC — use it verbatim. This is the only spec-to-test
   traceability link later stages (`/verify`, `/product-review-delivery`) check.
-- **Mock only external systems** (Dropbox, OpenAI, Telegram, SMTP) at their client boundary via
+- **Mock only external systems** (R2/S3, OpenAI, Telegram, SMTP) at their client boundary via
   `unittest.mock.patch` / `pytest.monkeypatch`. Never mock internal `publisher_v2` modules.
 - **One test per acceptance criterion, minimum.** Cover happy path and the error/edge cases the
   spec calls out (preview mode, auth, empty/invalid input).

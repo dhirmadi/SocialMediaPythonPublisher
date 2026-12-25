@@ -4,7 +4,7 @@ Everything raised deliberately by the application derives from
 ``SocialMediaPublisherError``, so a caller can catch that one type at the
 boundary. Sub-hierarchies group failures by subsystem (config, storage, AI,
 publishing) and the leaf types carry the retry semantics: a
-``StorageAuthError`` or ``UsageMeteringError`` must not be retried, while
+``UsageMeteringError`` must not be retried, while
 ``OrchestratorUnavailableError`` may be.
 """
 
@@ -42,10 +42,6 @@ class CredentialResolutionError(SocialMediaPublisherError):
 
 class StorageError(SocialMediaPublisherError):
     """Error accessing cloud storage."""
-
-
-class StorageAuthError(StorageError):
-    """Storage authentication failed (e.g. expired refresh token) — non-retryable (#88)."""
 
 
 class AIServiceError(SocialMediaPublisherError):

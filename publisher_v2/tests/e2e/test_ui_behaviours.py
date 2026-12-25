@@ -912,14 +912,11 @@ def _grid_srcs(page: Page, count: int) -> dict[str, str]:
     return srcs
 
 
-@pytest.mark.parametrize("provider", ["managed", "dropbox"])
-def test_grid_thumbnail_url_carries_version(live_app: LiveApp, page: Page, provider: str) -> None:
+def test_grid_thumbnail_url_carries_version(live_app: LiveApp, page: Page) -> None:
     """AC2: grid thumbnails carry ``&v=<etag>`` when the listing object has a valid fingerprint.
 
-    Managed: the real listing gives each object the MD5 ETag of its bytes. delta.jpg carries an
-    ETag that is not a fingerprint and echo.jpg's ``etag`` is removed in the browser; both keep
-    today's URL. Dropbox: the features answer is rewritten in the browser to ``dropbox``, so the
-    grid is built from ``/api/images/list`` and every URL stays as today.
+    The real listing gives each object the MD5 ETag of its bytes. delta.jpg carries an ETag that is
+    not a fingerprint and echo.jpg's ``etag`` is removed in the browser; both keep today's URL.
     """
     from urllib.parse import quote
 
@@ -930,18 +927,6 @@ def test_grid_thumbnail_url_carries_version(live_app: LiveApp, page: Page, provi
 
     def today(name: str) -> str:
         return f"/api/images/{quote(name, safe='')}/thumbnail?size=w256h256"
-
-    if provider == "dropbox":
-
-        def _as_dropbox(route: Route) -> None:
-            response = route.fetch()
-            route.fulfill(response=response, json={**response.json(), "storage_provider": "dropbox"})
-
-        page.route("**/api/config/features", _as_dropbox)
-        open_admin_page(live_app, page)
-        page.locator("#btn-back-to-grid").click()
-        assert _grid_srcs(page, len(names)) == {name: today(name) for name in names}
-        return
 
     def _drop_echo_etag(route: Route) -> None:
         response = route.fetch()
@@ -966,3 +951,33 @@ def test_grid_thumbnail_url_carries_version(live_app: LiveApp, page: Page, provi
             assert _FINGERPRINT.match(etag), etag
             expected[name] = f"{today(name)}&v={etag}"
     assert srcs == expected
+
+
+# --- PUB-056 AC7a: the grid lists through the library -------------------------------------------------
+
+
+@pytest.mark.parametrize("features_fail", [False, True], ids=["features_answer", "features_fail"])
+def test_pub056_grid_lists_through_the_library(live_app: LiveApp, page: Page, features_fail: bool) -> None:
+    """AC7a: opening the grid, and opening and closing an image, list only via ``/api/library/objects``.
+
+    The same holds when ``/api/config/features`` answers 500 and the page runs on its own defaults.
+    """
+    if features_fail:
+        page.route("**/api/config/features", lambda route: route.fulfill(status=500, json={"detail": "down"}))
+    library_lists = record_requests(page, "GET", LIBRARY_LIST)
+    image_lists = record_requests(page, "GET", re.compile(r"/api/images/list$"))
+    tiles = page.locator(GRID_TILES)
+
+    open_admin_page(live_app, page)
+    page.locator("#btn-back-to-grid").click()
+    expect(tiles).to_have_count(len(SEED_IMAGES))
+    assert (len(library_lists), len(image_lists)) == (1, 0)
+
+    name = SEED_IMAGES[0]
+    page.locator(f'#grid-container [data-filename="{name}"]').click()
+    expect(page.locator("#panel-grid")).to_be_hidden()
+    _expect_current(page, name)
+    page.locator("#btn-back-to-grid").click()
+    expect(page.locator(f'#grid-container [data-filename="{name}"]')).to_have_class(re.compile(r"\bcurrent\b"))
+    expect(tiles).to_have_count(len(SEED_IMAGES))
+    assert (len(library_lists), len(image_lists)) == (2, 0)

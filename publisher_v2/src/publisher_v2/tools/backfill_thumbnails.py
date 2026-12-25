@@ -6,7 +6,7 @@ Usage:
 For every image directly in the folder it ensures a stored ``w256h256`` and ``w960h640``
 thumbnail, building missing ones through ``ManagedStorage.get_thumbnail_with_etag`` with the
 listing ETag as ``version`` (the same render path the web app uses). R2 credentials come from
-the environment, exactly as for ``tools/migrate_storage.py``. ``--dry-run`` writes nothing.
+the environment (``R2_*``). ``--dry-run`` writes nothing.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 from publisher_v2.config.runtime_settings import load_runtime_settings
 from publisher_v2.services.storage_protocol import ThumbnailSize
-from publisher_v2.tools.migrate_storage import build_managed_storage_from_env
+from publisher_v2.tools._managed_storage_env import build_managed_storage_from_env
 from publisher_v2.utils.logging import log_json, setup_logging
 
 if TYPE_CHECKING:

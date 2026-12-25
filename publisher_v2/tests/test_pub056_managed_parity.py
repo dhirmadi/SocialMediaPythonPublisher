@@ -1,4 +1,4 @@
-"""PUB-056 AC3a: behaviour the Dropbox-only tests prove, proven on ``ManagedStorage``.
+"""PUB-056 AC3a: behaviour the removed Dropbox-only tests proved, proven on ``ManagedStorage``.
 
 Only behaviour no other managed-storage test asserts lives here. The boto3 client is a
 ``MagicMock`` raising real botocore errors; everything above it is the real code.

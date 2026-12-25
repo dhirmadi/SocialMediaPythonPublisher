@@ -4,21 +4,12 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from caption_pipeline_fakes import DROPBOX_SECTION, make_app_config
+from caption_pipeline_fakes import make_app_config
 
 from publisher_v2.config.schema import (
     ManagedStorageConfig,
 )
 from publisher_v2.services.storage_factory import create_storage
-
-
-def test_factory_returns_dropbox_storage() -> None:
-    cfg = make_app_config(dropbox=DROPBOX_SECTION, content={"archive": True})
-    with patch("publisher_v2.services.storage.dropbox.Dropbox"):
-        storage = create_storage(cfg)
-        from publisher_v2.services.storage import DropboxStorage
-
-        assert isinstance(storage, DropboxStorage)
 
 
 def test_factory_returns_managed_storage() -> None:

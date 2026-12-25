@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from caption_pipeline_fakes import MANAGED_STORAGE_ENV
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AGENTS = REPO_ROOT / "AGENTS.md"
@@ -233,8 +234,8 @@ def test_the_readme_env_example_loads_through_the_real_loader(monkeypatch) -> No
         "CONTENT_SETTINGS",
         "EMAIL_SERVER",
         "EMAIL_PASSWORD",
-        "STORAGE_PROVIDER",
         "TELEGRAM_BOT_TOKEN",
+        *MANAGED_STORAGE_ENV,
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -248,6 +249,7 @@ def test_the_readme_env_example_loads_through_the_real_loader(monkeypatch) -> No
 
     config = load_application_config()
 
+    assert config.managed.endpoint_url == secrets["R2_ENDPOINT_URL"]
     storage = json.loads(documented["STORAGE_PATHS"])
     assert config.storage_paths.image_folder == storage["root"] == "/Photos/my_folder"
     assert (

@@ -54,8 +54,8 @@ below a `# ---` separator, one `# `-prefixed line per field:
 A woman in a flowing red dress standing on a rain-soaked city street at dusk, cinematic lighting, shallow depth of field
 # ---
 # image_file: sunset-portrait.jpg
-# dropbox_file_id: id:AbCdEfGhIjKlMnOp
-# dropbox_rev: 5f3e2a1
+# dropbox_file_id: Photos/my_folder/sunset-portrait.jpg
+# dropbox_rev: 5d41402abc4b2a76b9719d911017c592
 # sha1: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b
 # created: 2026-09-18T14:32:07Z
 # sd_caption_version: 1
@@ -70,6 +70,8 @@ A woman in a flowing red dress standing on a rain-soaked city street at dusk, ci
 
 - Phase 1 fields (`image_file`, `dropbox_file_id`, `dropbox_rev`, `sha1`, `created`,
   `sd_caption_version`, `model_version`) are on by default.
+- `dropbox_file_id` and `dropbox_rev` are historical names, kept for compatibility: they hold
+  the storage object key and its ETag.
 - Phase 2 fields (`lighting`, `pose`, `materials`, `art_style`, `tags`, `moderation`, plus
   `subject`/`camera`/`composition`/`background`/`color_palette`/`aesthetic_terms` when
   available) are behind the `captionfile.extended_metadata` flag.

@@ -56,7 +56,7 @@ def test_allowlisted_shims_are_reexports_only() -> None:
 # NAME, so an unrelated `self.target._retries` in web/ or tools/ would also be
 # flagged; allowlist it here if that ever happens rather than widening the rule.
 _STORAGE_NAMES = {"storage", "source", "target"}
-_STORAGE_BASES = {"ManagedStorage", "DropboxStorage", "StorageProtocol", "ObjectStorageProtocol"}
+_STORAGE_BASES = {"ManagedStorage", "StorageProtocol", "ObjectStorageProtocol"}
 
 
 def _private_storage_access(path: Path) -> list[str]:

@@ -15,7 +15,7 @@
 
 ## Project overview
 
-Automated social-media content distribution with AI-generated captions. Images are sourced from Dropbox, analyzed by OpenAI Vision, captioned, and published to Telegram and email. A FastAPI web admin UI provides manual control.
+Automated social-media content distribution with AI-generated captions. Images are sourced from managed storage (Cloudflare R2, S3-compatible), analyzed by OpenAI Vision, captioned, and published to Telegram and email. A FastAPI web admin UI provides manual control.
 
 ## Source of truth
 
@@ -28,7 +28,7 @@ publisher_v2/src/publisher_v2/
 ├── app.py                  # CLI entrypoint
 ├── config/                 # Pydantic v2 config models, loaders, credentials
 ├── core/                   # Exceptions, domain models, WorkflowOrchestrator
-├── services/               # AI, storage (Dropbox), publishers (base, email, telegram)
+├── services/               # AI, storage (Cloudflare R2), publishers (base, email, telegram)
 ├── utils/                  # Captions, images, logging, preview, rate_limit, state
 └── web/                    # FastAPI app, auth, routers, templates (single-page vanilla JS)
 ```

@@ -25,6 +25,6 @@ paths:
 - Import pattern: `from publisher_v2.xxx import yyy`.
 - Name files `test_<module>.py`, classes `Test<Feature>`, functions `test_<behavior>`.
 - Focus on high-signal tests: happy path + key error branches. Avoid testing framework internals.
-- Use `unittest.mock.patch` / `pytest.monkeypatch` for external dependencies (Dropbox, OpenAI, Telegram).
+- Use `unittest.mock.patch` / `pytest.monkeypatch` for external dependencies (R2/S3, OpenAI, Telegram).
 - Async tests need no special decorator — `asyncio_mode = "auto"` handles it.
 - Run before committing: `uv run pytest -v --tb=short`.

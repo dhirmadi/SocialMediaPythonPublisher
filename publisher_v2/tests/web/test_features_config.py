@@ -1,14 +1,13 @@
 """Tests for PUB-033 Story F: storage_provider field in /api/config/features.
 
-The frontend needs to know whether the instance uses Dropbox or managed
-storage to decide which data source and controls to render. This is exposed
-as a single field in the existing /api/config/features endpoint.
+The field is part of the endpoint contract; managed storage is the only provider,
+so its value is always ``managed`` (PUB-056).
 """
 
 from __future__ import annotations
 
 import pytest
-from caption_pipeline_fakes import DROPBOX_SECTION, make_app_config
+from caption_pipeline_fakes import make_app_config
 from fastapi.testclient import TestClient
 
 from publisher_v2.config.schema import (
@@ -17,10 +16,6 @@ from publisher_v2.config.schema import (
     FeaturesConfig,
     ManagedStorageConfig,
 )
-
-
-def _make_dropbox_config() -> ApplicationConfig:
-    return make_app_config(dropbox=DROPBOX_SECTION, content=ContentConfig(), features=FeaturesConfig())
 
 
 def _make_managed_config() -> ApplicationConfig:
@@ -62,15 +57,6 @@ def test_features_config_includes_storage_provider_managed(monkeypatch: pytest.M
     assert res.status_code == 200
     data = res.json()
     assert data.get("storage_provider") == "managed"
-
-
-def test_features_config_includes_storage_provider_dropbox(monkeypatch: pytest.MonkeyPatch) -> None:
-    """AC-F1: response includes storage_provider=dropbox for Dropbox instances."""
-    client = _client_with_config(monkeypatch, _make_dropbox_config())
-    res = client.get("/api/config/features")
-    assert res.status_code == 200
-    data = res.json()
-    assert data.get("storage_provider") == "dropbox"
 
 
 def test_features_config_existing_fields_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:

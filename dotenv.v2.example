@@ -22,20 +22,24 @@
 # Required: OpenAI API key for caption generation
 OPENAI_API_KEY=sk-xxx
 
-# Required: Dropbox API credentials
-DROPBOX_APP_KEY=xxx
-DROPBOX_APP_SECRET=xxx
-DROPBOX_REFRESH_TOKEN=xxx
-
+# Required: managed storage (Cloudflare R2, S3-compatible)
+R2_ACCESS_KEY_ID=xxx
+R2_SECRET_ACCESS_KEY=xxx
+R2_ENDPOINT_URL=https://<account-id>.r2.cloudflarestorage.com
+R2_BUCKET_NAME=xxx
+# Optional (default: auto)
+# R2_REGION=auto
+# Optional: "managed" is the default and the only accepted value
+# STORAGE_PROVIDER=managed
 
 TELEGRAM_BOT_TOKEN=123456:ABC-xxx
 EMAIL_PASSWORD=your-app-password
 
 # =============================================================================
-# STORAGE_PATHS - Dropbox folder configuration
+# STORAGE_PATHS - Storage folder configuration
 # =============================================================================
 # JSON object with:
-#   root (required): Absolute path to image folder
+#   root (required): Image folder in the bucket; must start with "/"
 #   archive (optional): Subfolder or absolute path for archived images (default: "archive")
 #   keep (optional): Subfolder or absolute path for kept images (default: "keep")
 #   remove (optional): Subfolder or absolute path for rejected images (default: "reject")

@@ -121,7 +121,7 @@ Top-level response:
       "auto_view_enabled": false
     },
     "storage": {
-      "provider": "dropbox",
+      "provider": "managed",
       "credentials_ref": "opaque-ref",
       "paths": {
         "root": "/some/root/path",
@@ -219,27 +219,26 @@ This endpoint returns **secrets**. Treat responses as secret material.
 - `Cache-Control: no-store`
 - `Pragma: no-cache`
 
-### Response payload (Dropbox v1)
+### Response payload (managed storage)
 
 ```json
 {
-  "provider": "dropbox",
-  "version": "sha256-hex",
-  "refresh_token": "…",
-  "expires_at": null
+  "provider": "managed",
+  "version": "<opaque-version>",
+  "access_key_id": "…",
+  "secret_access_key": "…",
+  "endpoint_url": "https://<account-id>.r2.cloudflarestorage.com",
+  "bucket": "…",
+  "region": "auto"
 }
 ```
 
 Notes:
 
-- `expires_at` is `null` for Dropbox refresh tokens.
-- `version` is `sha256(canonical_json(version_inputs))` where:
+- `region` is optional; Publisher defaults it to `"auto"`.
+- `version` identifies the stored revision of the secret. Publisher treats it as opaque.
 
-```json
-{ "provider": "dropbox", "refresh_token": "...", "expires_at": null }
-```
-
-Even though `version` is a hash, treat it as **sensitive-adjacent** and avoid logging it with high cardinality unless needed.
+Treat `version` as **sensitive-adjacent** and avoid logging it with high cardinality unless needed.
 
 ### Status codes
 
@@ -330,7 +329,7 @@ Publisher must avoid creating new leakage surfaces:
 Never log:
 
 - `Authorization` header values (service tokens)
-- `refresh_token`
+- `access_key_id`, `secret_access_key`
 - full `credentials_ref`
 - query string `host=...` (prefer logging the normalized host/tenant separately, not the raw URL)
 
@@ -364,4 +363,4 @@ For each incoming Publisher request:
 6. Use returned `config` to determine behavior and obtain `credentials_ref`.
 7. Resolve credentials when needed:
    - `POST /v1/credentials/resolve` with `X-Tenant` and body `credentials_ref`
-8. Use the resolved Dropbox refresh token to obtain access tokens via Dropbox OAuth (Publisher-held app key/secret), then proceed with the workflow.
+8. Use the resolved storage credentials to access the bucket, then proceed with the workflow.

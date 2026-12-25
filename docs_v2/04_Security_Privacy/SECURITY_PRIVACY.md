@@ -11,7 +11,7 @@ Last Updated: April 25, 2026
 ## 2. Filesystem Hygiene
 - Temp files created 0600; deleted in finally blocks
 - Optional secure overwrite for sensitive data (config flag)
-- Archive/move operations performed via the configured storage backend API (Dropbox or managed storage); no long-lived local persistence
+- Archive/move operations performed via the managed storage API; no long-lived local persistence
 
 ## 3. Network and API
 - TLS by default; timeouts set; retries with backoff

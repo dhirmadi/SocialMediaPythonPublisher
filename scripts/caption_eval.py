@@ -172,14 +172,17 @@ FIXTURE_HASHTAG_STRING = "#rope #shibari"
 # Config the loader hard-requires but this harness never uses: it touches no
 # storage and no publisher, only fixture files and the caption API. Without
 # these, ``load_application_config`` raises before the nightly reaches OpenAI,
-# and the scheduled workflow supplies only OPENAI_API_KEY. Mirrors what
+# and the scheduled workflow supplies only OPENAI_API_KEY. The endpoint uses the
+# reserved ``.invalid`` domain, so a mistaken call reaches no real host. Mirrors what
 # ``scripts/caption_sample.py`` already does for the same reason.
 _UNUSED_ENV_PLACEHOLDERS: dict[str, str] = {
     "STORAGE_PATHS": '{"root": "/unused"}',
     "PUBLISHERS": '[{"type": "telegram", "channel_id": "@unused"}]',
-    "DROPBOX_APP_KEY": "unused",
-    "DROPBOX_APP_SECRET": "unused",  # pragma: allowlist secret
-    "DROPBOX_REFRESH_TOKEN": "unused",
+    "STORAGE_PROVIDER": "managed",
+    "R2_ACCESS_KEY_ID": "unused",
+    "R2_SECRET_ACCESS_KEY": "unused",  # pragma: allowlist secret
+    "R2_ENDPOINT_URL": "https://unused.invalid",
+    "R2_BUCKET_NAME": "unused",
     "TELEGRAM_BOT_TOKEN": "unused",
     "EMAIL_PASSWORD": "unused",  # pragma: allowlist secret
     "OPENAI_SETTINGS": "{}",
@@ -476,9 +479,10 @@ def _load_config() -> Any:
     try:
         return load_application_config()
     except ConfigurationError as exc:
-        # This one names missing environment VARIABLES and never quotes their
-        # values, so withholding it would cost the operator the only thing that
-        # identifies the problem. Surface it.
+        # This one names the environment VARIABLE at fault. It quotes a value only
+        # for non-secret settings (STORAGE_PROVIDER, a feature flag, a publisher
+        # type), never a credential, so withholding it would cost the operator
+        # the only thing that identifies the problem. Surface it.
         raise SystemExit(f"could not load configuration: {exc}") from None
     except Exception as exc:  # noqa: BLE001 — see below; the type does not matter, the payload does
         # A malformed key makes pydantic render the offending value in its

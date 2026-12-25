@@ -109,7 +109,7 @@ Whenever this command is invoked:
      - Never hard-code tokens or secrets in code or commit history.
      - Avoid logging secrets, config var values, or full API responses containing sensitive data.
    - Emphasize:
-     - Separation between platform-level Heroku credentials and app runtime secrets (OpenAI/Dropbox/etc.) stored as config vars.
+     - Separation between platform-level Heroku credentials and app runtime secrets (OpenAI/R2/etc.) stored as config vars.
      - Using `heroku logs`, `heroku releases`, and other CLI commands judiciously for troubleshooting.
 
 6. **Debugging and troubleshooting**
