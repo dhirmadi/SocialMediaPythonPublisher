@@ -310,8 +310,10 @@ def test_application_config_built_via_helper() -> None:
 _W2WEB_DIRS = ("web", "web_integration")
 _W2WEB_CONFTEST = "web/conftest.py"
 # Each external client the web tests fake, keyed by the word a class standing in for it carries
-# (case-sensitive: FakeS3, _FakeDropbox, _FakeBot, _ExplodingBot, _FakeSMTP ...).
-_W2WEB_FAKE_KINDS = ("S3", "Dropbox", "Bot", "SMTP")
+# (case-sensitive: FakeS3, _FakeBot, _ExplodingBot, _FakeSMTP ...).
+_W2WEB_FAKE_KINDS = ("S3", "Bot", "SMTP")
+# PUB-056: the web tests run on managed storage, so tests/web holds no Dropbox fake.
+_W2WEB_REMOVED_FAKE_KINDS = ("Dropbox",)
 # OpenAI's one fake is caption_pipeline_fakes.FakeOpenAI (AC4); tests/web defines none of its own.
 _W2WEB_SHARED_FAKE_KINDS = ("OpenAI",)
 # Derived from the real guards (not string literals) so a rename cannot leave the scan stale.
@@ -337,14 +339,16 @@ def _w2web_dotted(node: object) -> str:
 
 
 def test_web_fakes_defined_once() -> None:
-    """AC8: tests/web holds one S3, Dropbox, Telegram-bot and SMTP fake, all in web/conftest.py.
+    """AC8: tests/web holds one S3, Telegram-bot and SMTP fake, all in web/conftest.py, and no Dropbox fake.
 
     The OpenAI fake is the suite-wide ``caption_pipeline_fakes.FakeOpenAI`` (AC4), so tests/web
     defines no OpenAI fake class at all.
     """
     import ast
 
-    definitions: dict[str, list[str]] = {kind: [] for kind in (*_W2WEB_FAKE_KINDS, *_W2WEB_SHARED_FAKE_KINDS)}
+    definitions: dict[str, list[str]] = {
+        kind: [] for kind in (*_W2WEB_FAKE_KINDS, *_W2WEB_SHARED_FAKE_KINDS, *_W2WEB_REMOVED_FAKE_KINDS)
+    }
     for rel, source in _w2web_sources():
         for node in ast.walk(ast.parse(source)):
             if not isinstance(node, ast.ClassDef):
@@ -362,6 +366,11 @@ def test_web_fakes_defined_once() -> None:
         f"{kind}: {sites} (use caption_pipeline_fakes.FakeOpenAI)"
         for kind, sites in definitions.items()
         if kind in _W2WEB_SHARED_FAKE_KINDS and sites
+    ]
+    problems += [
+        f"{kind}: {sites} (use FakeS3)"
+        for kind, sites in definitions.items()
+        if kind in _W2WEB_REMOVED_FAKE_KINDS and sites
     ]
     assert not problems, "each web fake must be defined exactly once, in web/conftest.py:\n" + "\n".join(problems)
 

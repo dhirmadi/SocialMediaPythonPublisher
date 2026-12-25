@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from caption_pipeline_fakes import MANAGED_STORAGE_ENV
 from pydantic import ValidationError
 
 from publisher_v2.config.loader import load_application_config
@@ -13,21 +14,19 @@ from publisher_v2.core.exceptions import ConfigurationError
 
 @pytest.fixture
 def valid_env_vars(monkeypatch):
-    """Baseline env-only configuration: Dropbox storage + telegram publisher."""
+    """Baseline env-only configuration: managed storage + telegram publisher."""
     monkeypatch.setattr("publisher_v2.config.loader.load_dotenv", lambda *args, **kwargs: None)
     for key in (
         "EMAIL_SERVER",
         "CONTENT_SETTINGS",
         "CAPTIONFILE_SETTINGS",
         "CONFIRMATION_SETTINGS",
-        "STORAGE_PROVIDER",
         "EMAIL_PASSWORD",
     ):
         monkeypatch.delenv(key, raising=False)
 
-    monkeypatch.setenv("DROPBOX_APP_KEY", "test_key")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "test_secret")
-    monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "test_refresh")
+    for key, value in MANAGED_STORAGE_ENV.items():
+        monkeypatch.setenv(key, value)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test123")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
 
@@ -40,9 +39,10 @@ def test_load_valid_config(valid_env_vars):
     """Env-only configuration loads end to end."""
     config = load_application_config()
 
-    assert config.dropbox.app_key == "test_key"
-    assert config.dropbox.image_folder == "/Photos"
-    assert config.dropbox.archive_folder == "/Photos/archive"
+    assert config.managed is not None
+    assert config.managed.access_key_id == MANAGED_STORAGE_ENV["R2_ACCESS_KEY_ID"]
+    assert config.storage_paths.image_folder == "/Photos"
+    assert config.storage_paths.archive_folder == "/Photos/archive"
     assert config.openai.api_key == "sk-test123"
     assert config.openai.vision_model == "gpt-4o"
     assert config.openai.caption_model == "gpt-4o-mini"
@@ -66,7 +66,7 @@ def test_ini_file_is_ignored(valid_env_vars, tmp_path, caplog):
         config = load_application_config(str(ini))
 
     # Values come from env, never from the INI file.
-    assert config.dropbox.image_folder == "/Photos"
+    assert config.storage_paths.image_folder == "/Photos"
     assert any("INI configuration was removed" in rec.getMessage() for rec in caplog.records)
 
 
@@ -82,12 +82,12 @@ def test_missing_required_env_vars_raises(valid_env_vars, monkeypatch):
 @pytest.mark.parametrize(
     "missing",
     [
-        pytest.param("DROPBOX_APP_KEY", id="load_config_missing_dropbox_env"),
+        pytest.param("R2_ACCESS_KEY_ID", id="load_config_missing_storage_env"),
         pytest.param("OPENAI_API_KEY", id="load_config_missing_openai_key"),
     ],
 )
 def test_load_config_missing_required_env(valid_env_vars, monkeypatch, missing):
-    """Missing DROPBOX_APP_KEY or OPENAI_API_KEY raises ConfigurationError."""
+    """Missing R2_ACCESS_KEY_ID or OPENAI_API_KEY raises ConfigurationError."""
     monkeypatch.delenv(missing, raising=False)
 
     with pytest.raises(ConfigurationError, match="Missing required environment variable"):
@@ -187,15 +187,16 @@ def test_load_config_with_env_file(valid_env_vars, tmp_path, monkeypatch):
     from dotenv import load_dotenv as real_load_dotenv
 
     monkeypatch.setattr("publisher_v2.config.loader.load_dotenv", real_load_dotenv)
-    monkeypatch.delenv("DROPBOX_APP_KEY", raising=False)
+    monkeypatch.delenv("R2_ACCESS_KEY_ID", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
     env_file = tmp_path / ".env"
-    env_file.write_text("DROPBOX_APP_KEY=env_key\nOPENAI_API_KEY=sk-envkey\n")
+    env_file.write_text("R2_ACCESS_KEY_ID=env_key\nOPENAI_API_KEY=sk-envkey\n")
 
     config = load_application_config(env_path=str(env_file))
 
-    assert config.dropbox.app_key == "env_key"
+    assert config.managed is not None
+    assert config.managed.access_key_id == "env_key"
     assert config.openai.api_key == "sk-envkey"
 
 
@@ -204,7 +205,7 @@ def test_load_config_archive_folder_default(valid_env_vars, monkeypatch):
     monkeypatch.setenv("STORAGE_PATHS", json.dumps({"root": "/Photos"}))
 
     config = load_application_config()
-    assert config.dropbox.archive_folder == "/Photos/archive"
+    assert config.storage_paths.archive_folder == "/Photos/archive"
 
 
 def test_feature_toggles_default_enabled(valid_env_vars, monkeypatch):
@@ -297,6 +298,10 @@ def test_library_enabled_populated_by_loader(valid_env_vars, monkeypatch):
 
 def test_library_enabled_defaults_false_without_managed(valid_env_vars, monkeypatch):
     """Dropbox-only instance without FEATURE_LIBRARY: library stays off."""
+    monkeypatch.delenv("STORAGE_PROVIDER")
+    monkeypatch.setenv("DROPBOX_APP_KEY", "test_key")
+    monkeypatch.setenv("DROPBOX_APP_SECRET", "test_secret")
+    monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "test_refresh")
     monkeypatch.delenv("FEATURE_LIBRARY", raising=False)
 
     cfg = load_application_config()

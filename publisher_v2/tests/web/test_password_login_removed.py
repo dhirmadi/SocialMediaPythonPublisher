@@ -13,9 +13,12 @@ from types import SimpleNamespace
 
 import pytest
 from admin_identity import ADMIN_EMAIL
+from caption_pipeline_fakes import MANAGED_STORAGE_ENV
 from fastapi.testclient import TestClient
 
 from publisher_v2.web.auth import ADMIN_COOKIE_NAME, _cookie_epoch, _serializer, mint_admin_cookie_value
+
+from .conftest import FakeS3
 
 _ENV_FIRST = {
     "CONFIG_SOURCE": "env",
@@ -23,9 +26,7 @@ _ENV_FIRST = {
     "PUBLISHERS": "[]",
     "OPENAI_SETTINGS": "{}",
     "OPENAI_API_KEY": "sk-test",
-    "DROPBOX_APP_KEY": "k",
-    "DROPBOX_APP_SECRET": "s",
-    "DROPBOX_REFRESH_TOKEN": "r",
+    **MANAGED_STORAGE_ENV,
     "WEB_SESSION_SECRET": "test-secret",
     "WEB_SECURE_COOKIES": "false",
 }
@@ -44,6 +45,8 @@ def _real_client(monkeypatch: pytest.MonkeyPatch, *, auth0: bool, extra: dict[st
         monkeypatch.delenv(key, raising=False)
     for key, value in {**_ENV_FIRST, **(_AUTH0 if auth0 else {}), **(extra or {})}.items():
         monkeypatch.setenv(key, value)
+    s3 = FakeS3()
+    monkeypatch.setattr("publisher_v2.services.managed_storage.boto3.client", lambda *a, **k: s3)
     from publisher_v2.config.source import get_config_source
     from publisher_v2.web.app import app, get_service
 

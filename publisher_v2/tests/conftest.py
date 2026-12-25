@@ -28,7 +28,7 @@ from typing import Any
 
 import dotenv as _dotenv
 import pytest
-from caption_pipeline_fakes import FakeOpenAI, install_fake_openai
+from caption_pipeline_fakes import MANAGED_STORAGE_ENV, FakeOpenAI, install_fake_openai
 
 from publisher_v2.config.static_loader import get_static_config
 
@@ -351,11 +351,10 @@ def _isolate_env(
 
 
 @pytest.fixture
-def mock_dropbox_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Set up minimal Dropbox environment variables for config loading."""
-    monkeypatch.setenv("DROPBOX_APP_KEY", "test_app_key")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "test_app_secret")
-    monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "test_refresh_token")
+def mock_managed_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Set up the managed storage environment variables for config loading."""
+    for key, value in MANAGED_STORAGE_ENV.items():
+        monkeypatch.setenv(key, value)
 
 
 @pytest.fixture
@@ -365,7 +364,7 @@ def mock_openai_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def mock_full_env(mock_dropbox_env: None, mock_openai_env: None) -> None:
+def mock_full_env(mock_managed_env: None, mock_openai_env: None) -> None:
     """Set up all required environment variables for full config loading."""
     pass  # Dependencies handle the setup
 

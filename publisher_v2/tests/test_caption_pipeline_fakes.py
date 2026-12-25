@@ -68,7 +68,7 @@ def test_make_app_config_applies_overrides() -> None:
 
     default = make_app_config()
     assert isinstance(default, ApplicationConfig)
-    assert default.dropbox is not None and default.managed is None
+    assert default.managed is not None and default.dropbox is None
     assert default.storage_paths.image_folder == "/Photos"
     assert default.openai.api_key
     assert default.content.archive is False and default.content.debug is False
@@ -87,16 +87,21 @@ def test_make_app_config_applies_overrides() -> None:
     assert cfg.content.debug is False
     assert cfg.content.hashtag_string == default.content.hashtag_string
     # Sections not overridden keep the defaults.
-    assert cfg.dropbox == default.dropbox
+    assert cfg.managed == default.managed
     assert cfg.storage_paths == default.storage_paths
 
-    # Choosing managed storage replaces the default Dropbox provider (exactly one provider is valid).
+    # An explicit managed section replaces the default one.
     managed = make_app_config(
         managed=ManagedStorageConfig(
             access_key_id="a", secret_access_key="b", endpoint_url="https://r2.example.com", bucket="bkt"
         )
     )
     assert managed.managed is not None and managed.dropbox is None
+    assert managed.managed.bucket == "bkt"
+
+    # Choosing Dropbox drops the managed default (exactly one provider is valid).
+    dropbox = make_app_config(dropbox=fakes.DROPBOX_SECTION)
+    assert dropbox.dropbox is not None and dropbox.managed is None
 
     with pytest.raises(ValidationError):
         make_app_config(content={"archive": "definitely-not-a-bool"})

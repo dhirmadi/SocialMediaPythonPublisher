@@ -26,8 +26,8 @@ import pytest
 from publisher_v2.config.runtime_settings import RuntimeSettings
 from publisher_v2.config.schema import (
     ApplicationConfig,
-    DropboxConfig,
     OpenAIConfig,
+    StoragePathConfig,
 )
 from publisher_v2.core.models import CaptionSpec, ImageAnalysis, PublishResult
 from publisher_v2.services.ai import AIService, CaptionGeneratorOpenAI, VisionAnalyzerOpenAI
@@ -273,20 +273,62 @@ def pipeline_config(
 
 # --- application config -----------------------------------------------------------
 
-# Valid defaults for every required ApplicationConfig section. Dropbox storage by default;
-# pass ``managed=`` to switch provider (the Dropbox default is then dropped).
+# The environment that selects managed storage: the one place tests take these variables from
+# (``mock_managed_env``, ``real_app_env``, ``analyze_service``, ``MANAGED_ENV``). The endpoint uses
+# the reserved ``.invalid`` domain, so a client no test replaced cannot reach a real host.
+MANAGED_STORAGE_ENV: dict[str, str] = {
+    "STORAGE_PROVIDER": "managed",
+    "R2_ACCESS_KEY_ID": "ak",
+    "R2_SECRET_ACCESS_KEY": "sk",  # pragma: allowlist secret
+    "R2_ENDPOINT_URL": "https://storage.invalid",
+    "R2_BUCKET_NAME": "bucket",
+}
+
+
+def managed_credential_reply(**overrides: Any) -> dict[str, Any]:
+    """The orchestrator's answer for a storage ``credentials_ref`` whose provider is ``managed``."""
+    return {
+        "provider": "managed",
+        "version": "v1",
+        "access_key_id": MANAGED_STORAGE_ENV["R2_ACCESS_KEY_ID"],
+        "secret_access_key": MANAGED_STORAGE_ENV["R2_SECRET_ACCESS_KEY"],
+        "endpoint_url": MANAGED_STORAGE_ENV["R2_ENDPOINT_URL"],
+        "bucket": MANAGED_STORAGE_ENV["R2_BUCKET_NAME"],
+        **overrides,
+    }
+
+
+# The folders every shared config and storage fake uses.
+_STORAGE_PATH_DEFAULTS: dict[str, Any] = {
+    "image_folder": "/Photos",
+    "archive_folder": "archive",
+    "folder_keep": "keep",
+    "folder_remove": "reject",
+}
+
+# Valid defaults for every required ApplicationConfig section. Managed storage by default; an
+# explicit ``dropbox=`` section switches provider (the managed default is then dropped).
 _APP_CONFIG_DEFAULTS: dict[str, dict[str, Any]] = {
-    "dropbox": {
-        "app_key": "k",
-        "app_secret": "s",
-        "refresh_token": "r",
-        "image_folder": "/Photos",
-        "archive_folder": "archive",
+    "managed": {
+        "access_key_id": MANAGED_STORAGE_ENV["R2_ACCESS_KEY_ID"],
+        "secret_access_key": MANAGED_STORAGE_ENV["R2_SECRET_ACCESS_KEY"],
+        "endpoint_url": MANAGED_STORAGE_ENV["R2_ENDPOINT_URL"],
+        "bucket": MANAGED_STORAGE_ENV["R2_BUCKET_NAME"],
     },
-    "storage_paths": {"image_folder": "/Photos"},
+    "storage_paths": _STORAGE_PATH_DEFAULTS,
     "openai": {"api_key": "sk-test"},  # pragma: allowlist secret
     "platforms": {},
     "content": {"hashtag_string": "", "archive": False, "debug": False},
+}
+
+# ``make_app_config(dropbox=DROPBOX_SECTION)``: only for a test whose subject is the Dropbox
+# provider itself. Goes with the backend (PUB-056 PR A2).
+DROPBOX_SECTION: dict[str, Any] = {
+    "app_key": "k",
+    "app_secret": "s",
+    "refresh_token": "r",
+    "image_folder": "/Photos",
+    "archive_folder": "archive",
 }
 
 
@@ -298,8 +340,8 @@ def make_app_config(**overrides: Any) -> ApplicationConfig:
     through the real model validation.
     """
     fields: dict[str, Any] = {name: dict(values) for name, values in _APP_CONFIG_DEFAULTS.items()}
-    if "managed" in overrides and "dropbox" not in overrides:
-        fields.pop("dropbox")
+    if "dropbox" in overrides and "managed" not in overrides:
+        fields.pop("managed")
     for name, value in overrides.items():
         if isinstance(value, dict) and isinstance(fields.get(name), dict):
             fields[name] = {**fields[name], **value}
@@ -360,17 +402,11 @@ class BaseDummyStorage:
 
     def __init__(
         self,
-        config: DropboxConfig | None = None,
+        config: StoragePathConfig | None = None,
         images: list[str] | None = None,
         content: bytes = FAKE_IMAGE_BYTES,
     ) -> None:
-        self.config = config or DropboxConfig(
-            app_key="k",
-            app_secret="s",
-            refresh_token="r",
-            image_folder="/Photos",
-            archive_folder="archive",
-        )
+        self.config = config or StoragePathConfig(**_STORAGE_PATH_DEFAULTS)
         self._images = images or ["test.jpg"]
         self._content = content
         # Track operations for assertions

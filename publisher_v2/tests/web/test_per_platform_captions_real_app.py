@@ -3,8 +3,8 @@
 Everything runs through the real ``publisher_v2.web.app.app`` over
 ``httpx.ASGITransport`` with the real env-first config loader, the real
 ``WebImageService``, ``AIService`` (caption parsing), ``WorkflowOrchestrator``
-and publishers. Fakes sit only at the external client boundaries: the Dropbox
-SDK client, the OpenAI client, ``telegram.Bot`` and ``smtplib.SMTP``.
+and publishers. Fakes sit only at the external client boundaries: the S3
+client, the OpenAI client, ``telegram.Bot`` and ``smtplib.SMTP``.
 """
 
 from __future__ import annotations
@@ -165,7 +165,7 @@ async def test_edited_captions_survive_the_publish_and_come_back(
     published = await client.post("/api/images/img.jpg/publish", json={"captions": {"telegram": tg, "email": em}})
     assert published.status_code == 200, published.text
 
-    sidecar = (real_app.dropbox_files[f"{IMAGE_FOLDER}/img.txt"]).decode()
+    sidecar = (real_app.files[f"{IMAGE_FOLDER}/img.txt"]).decode()
     assert "caption_submitted" in sidecar, sidecar
     assert tg in sidecar and em in sidecar
 
@@ -234,7 +234,7 @@ async def test_a_multi_line_edited_caption_survives_the_round_trip(
     # publish wrote, which is what #155's !json encoding covers.
     from publisher_v2.services.sidecar_parser import rehydrate_sidecar_view
 
-    written = rehydrate_sidecar_view(real_app.dropbox_files[f"{IMAGE_FOLDER}/img.txt"].decode())
+    written = rehydrate_sidecar_view(real_app.files[f"{IMAGE_FOLDER}/img.txt"].decode())
     assert written["caption"] == em, "the multi-line scalar caption lost its line breaks"
     assert cached.json()["caption"] == em
 
@@ -333,7 +333,7 @@ async def test_analyze_then_publish_with_every_caption_calls_vision_once(
     assert analyzed.status_code == 200, analyzed.text
     vision_after_analyze = [c for c in env.openai.calls if is_vision_call(c)]
     assert len(vision_after_analyze) == 1, f"setup: Analyze made {len(vision_after_analyze)} vision calls"
-    sidecar = env.dropbox_files[f"{IMAGE_FOLDER}/img.txt"].decode()
+    sidecar = env.files[f"{IMAGE_FOLDER}/img.txt"].decode()
     assert "# tags:" in sidecar, f"setup: Analyze wrote no tags into the sidecar: {sidecar}"
 
     tg = "Operator's telegram line, knots and patience."

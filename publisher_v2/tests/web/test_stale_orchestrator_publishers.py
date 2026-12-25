@@ -97,7 +97,7 @@ class _DummyAI:
 
 def _make_config(*, email_password: str | None = None) -> ApplicationConfig:
     return make_app_config(
-        dropbox={"folder_keep": "keep", "folder_remove": "remove"},
+        storage_paths={"folder_keep": "keep", "folder_remove": "remove"},
         platforms={"email_enabled": True},
         features=FeaturesConfig(
             publish_enabled=True,

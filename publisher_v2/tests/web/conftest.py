@@ -3,11 +3,10 @@
 Everything here drives the real ``publisher_v2.web.app.app``, the real env-first config loader
 and the real services. Fakes sit only at external client boundaries:
 
-- ``FakeS3``       — the boto3 S3 client under the real ``ManagedStorage`` (``managed_real_app``)
-- ``_FakeDropbox`` — the ``dropbox.Dropbox`` SDK client                   (``real_app_env``)
-- ``FakeOpenAI``   — ``AsyncOpenAI``, the suite's one OpenAI fake (caption_pipeline_fakes.py)
-- ``_FakeBot``     — ``telegram.Bot``                                      (``real_app_env``)
-- ``_FakeSMTP``    — ``smtplib.SMTP``                                      (``real_app_env``)
+- ``FakeS3``     — the boto3 S3 client under the real ``ManagedStorage`` (``managed_real_app``, ``real_app_env``)
+- ``FakeOpenAI`` — ``AsyncOpenAI``, the suite's one OpenAI fake (caption_pipeline_fakes.py)
+- ``_FakeBot``   — ``telegram.Bot``                                       (``real_app_env``)
+- ``_FakeSMTP``  — ``smtplib.SMTP``                                       (``real_app_env``)
 """
 
 from __future__ import annotations
@@ -20,17 +19,15 @@ from collections import Counter
 from collections.abc import AsyncIterator, Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack
 from email.header import decode_header, make_header
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Any, ClassVar
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import dropbox
 import httpx
 import pytest
 from admin_identity import ADMIN_EMAIL
 from botocore.exceptions import ClientError
-from caption_pipeline_fakes import FakeOpenAI, install_fake_openai
-from dropbox.exceptions import ApiError
+from caption_pipeline_fakes import MANAGED_STORAGE_ENV, FakeOpenAI, install_fake_openai
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -108,7 +105,7 @@ def managed_admin_client(monkeypatch: pytest.MonkeyPatch, env_first_config: None
 
 
 # ---------------------------------------------------------------------------------------------
-# Real app on Dropbox: fake SDK clients for Dropbox, OpenAI, Telegram and SMTP
+# Real app on managed storage with the publish path: fake clients for S3, OpenAI, Telegram and SMTP
 # ---------------------------------------------------------------------------------------------
 
 IMAGE_FOLDER = "/Photos"
@@ -121,54 +118,6 @@ def _jpeg() -> bytes:
     buf = io.BytesIO()
     Image.new("RGB", (64, 48), (120, 80, 60)).save(buf, format="JPEG")
     return buf.getvalue()
-
-
-class _FakeDropbox:
-    """In-memory stand-in for ``dropbox.Dropbox`` (the SDK client): one image in ``IMAGE_FOLDER``."""
-
-    last: ClassVar[_FakeDropbox | None] = None
-
-    def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-        self.files: dict[str, bytes] = {f"{IMAGE_FOLDER}/img.jpg": _jpeg()}
-        _FakeDropbox.last = self
-
-    def _not_found(self) -> ApiError:
-        err = dropbox.files.DownloadError.path(dropbox.files.LookupError.not_found)
-        return ApiError("req", err, None, None)
-
-    def files_list_folder(self, path: str) -> SimpleNamespace:
-        entries = [
-            dropbox.files.FileMetadata(
-                name=p.rsplit("/", 1)[1], path_lower=p.lower(), content_hash=hashlib.sha256(p.encode()).hexdigest()
-            )
-            for p in self.files
-            if p.rsplit("/", 1)[0] == path
-        ]
-        return SimpleNamespace(entries=entries, has_more=False, cursor=None)
-
-    def files_download(self, path: str) -> tuple[None, SimpleNamespace]:
-        if path not in self.files:
-            raise self._not_found()
-        return None, SimpleNamespace(content=self.files[path])
-
-    def files_upload(self, data: bytes, path: str, **_kwargs: Any) -> None:
-        self.files[path] = data
-
-    def files_get_temporary_link(self, path: str) -> SimpleNamespace:
-        return SimpleNamespace(link=f"https://dl.example/{path}")
-
-    def files_get_metadata(self, path: str) -> dropbox.files.FileMetadata:
-        return dropbox.files.FileMetadata(name=path.rsplit("/", 1)[1], id="id:1", rev="0123456789", size=1)
-
-    def files_create_folder_v2(self, _path: str) -> None:
-        return None
-
-    def files_move_v2(self, src: str, dst: str, **_kwargs: Any) -> None:
-        if src in self.files:
-            self.files[dst] = self.files.pop(src)
-
-    def files_delete_v2(self, path: str) -> None:
-        self.files.pop(path, None)
 
 
 VISION_REPLY: dict[str, Any] = {
@@ -244,6 +193,7 @@ class RealAppEnv:
     """What a ``real_app_env`` test can observe at the fake client boundaries."""
 
     openai: FakeOpenAI  # the installed OpenAI fake; ``.calls`` records every request
+    s3: FakeS3  # the bucket under the app's ``ManagedStorage``
 
     @property
     def sent(self) -> list[str]:
@@ -256,15 +206,16 @@ class RealAppEnv:
         return _FakeSMTP.subjects
 
     @property
-    def dropbox_files(self) -> dict[str, bytes]:
-        """The most recently built Dropbox client's files (path -> bytes)."""
-        assert _FakeDropbox.last is not None, "no Dropbox client was built"
-        return _FakeDropbox.last.files
+    def files(self) -> Mapping[str, bytes]:
+        """The stored files now, as absolute path (``/Photos/img.jpg``) -> bytes. Seed through ``s3.add``."""
+        return MappingProxyType({f"/{key}": body for key, (body, _size) in self.s3.objects.items()})
 
 
 @pytest.fixture
 def real_app_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[Callable[..., RealAppEnv]]:
-    """Start the real app on env-first config with Dropbox storage and faked SDK clients.
+    """Start the real app on env-first config with managed storage and faked clients.
+
+    The bucket holds one image, ``img.jpg``, in ``IMAGE_FOLDER``.
 
     ``real_app_env(publishers=[...], captions={...}, text_caption="...", env={...})``:
     ``captions`` is the per-platform caption reply, ``text_caption`` the plain-text reply,
@@ -290,9 +241,7 @@ def real_app_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[Cal
             "TELEGRAM_BOT_TOKEN": "tg",
             "OPENAI_SETTINGS": "{}",
             "OPENAI_API_KEY": "sk-test",
-            "DROPBOX_APP_KEY": "k",
-            "DROPBOX_APP_SECRET": "s",
-            "DROPBOX_REFRESH_TOKEN": "r",
+            **MANAGED_STORAGE_ENV,
             "WEB_SESSION_SECRET": "test-secret",
             "WEB_SECURE_COOKIES": "false",
             "AUTH0_DOMAIN": "test.auth0.com",
@@ -312,9 +261,10 @@ def real_app_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[Cal
         )
         _FakeBot.sent = []
         _FakeSMTP.subjects = []
-        _FakeDropbox.last = None
+        env_state.s3 = FakeS3()
+        env_state.s3.add(f"{IMAGE_FOLDER.strip('/')}/img.jpg", _jpeg())
         _clear_app_caches()
-        stack.enter_context(patch("publisher_v2.services.storage.dropbox.Dropbox", _FakeDropbox))
+        monkeypatch.setattr("publisher_v2.services.managed_storage.boto3.client", lambda *a, **k: env_state.s3)
         stack.enter_context(patch("publisher_v2.services.publishers.telegram.telegram.Bot", _FakeBot))
         stack.enter_context(patch("publisher_v2.services.publishers.email.smtplib.SMTP", _FakeSMTP))
         return env_state
@@ -334,11 +284,8 @@ R2_ENDPOINT = "https://accountid.r2.cloudflarestorage.com"
 
 MANAGED_ENV: dict[str, str] = {
     "CONFIG_SOURCE": "env",
-    "STORAGE_PROVIDER": "managed",
-    "R2_ACCESS_KEY_ID": "ak",
-    "R2_SECRET_ACCESS_KEY": "sk",  # pragma: allowlist secret
-    "R2_ENDPOINT_URL": R2_ENDPOINT,
-    "R2_BUCKET_NAME": "bucket",
+    **MANAGED_STORAGE_ENV,
+    "R2_ENDPOINT_URL": R2_ENDPOINT,  # a public host: the CSP tests need an origin the policy accepts
     "STORAGE_PATHS": json.dumps({"root": MANAGED_ROOT, "archive": "archive", "keep": "keep", "remove": "reject"}),
     "PUBLISHERS": json.dumps([TELEGRAM_PUBLISHER]),
     "TELEGRAM_BOT_TOKEN": "tg",
@@ -725,10 +672,10 @@ _DEFAULT_CAPTION_RESULT: tuple[Any, ...] = ({"generic": "fresh AI caption"}, "fr
 
 @pytest.fixture
 def analyze_service(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
-    """Build a real ``WebImageService`` (env-first, Dropbox SDK patched) for ``analyze_and_caption`` tests.
+    """Build a real ``WebImageService`` (env-first managed storage over ``FakeS3``) for ``analyze_and_caption`` tests.
 
     ``analyze_service(sidecar=..., env={...}, caption_result=(...), image_bytes=...)``. The
-    listing holds ``img.jpg``; vision returns a fixed analysis; the multi-caption call returns
+    bucket and the listing hold ``img.jpg``; vision returns a fixed analysis; the multi-caption call returns
     ``caption_result``; the caption-only fallback fails the test if it ever runs (it would
     otherwise reach api.openai.com with the test key).
     """
@@ -748,23 +695,24 @@ def analyze_service(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
             "PUBLISHERS": "[]",
             "OPENAI_SETTINGS": "{}",
             "OPENAI_API_KEY": "sk-test",
-            "DROPBOX_APP_KEY": "test_key",
-            "DROPBOX_APP_SECRET": "test_secret",  # pragma: allowlist secret
-            "DROPBOX_REFRESH_TOKEN": "test_refresh",
+            **MANAGED_STORAGE_ENV,
             **(env or {}),
         }
         for key, value in values.items():
             monkeypatch.setenv(key, value)
         monkeypatch.delenv("ORCHESTRATOR_BASE_URL", raising=False)
 
-        with patch("publisher_v2.services.storage.dropbox.Dropbox"):
+        s3 = FakeS3()
+        for name in listing:
+            s3.add(f"Photos/{name}", image_bytes)
+        with patch("publisher_v2.services.managed_storage.boto3.client", return_value=s3):
             from publisher_v2.web.service import WebImageService
 
             service = WebImageService()
 
         service.storage.get_temporary_link = AsyncMock(return_value="http://temp")
-        # #91 (SEC-11): analyze validates the filename against the image listing.
-        service.storage.list_images = AsyncMock(return_value=list(listing))
+        # #91 (SEC-11): analyze validates the filename against the image listing, which the
+        # service reads with the hashes on managed storage; that one comes from the seeded bucket.
         # #93: vision consumes the downloaded bytes instead of the presigned link.
         service.storage.download_image = AsyncMock(return_value=image_bytes)
         blob = sidecar.encode() if sidecar is not None else None

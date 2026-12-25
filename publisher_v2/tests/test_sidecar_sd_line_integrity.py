@@ -26,6 +26,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from caption_pipeline_fakes import (
     FAKE_IMAGE_BYTES,
+    MANAGED_STORAGE_ENV,
     FakeOpenAI,
     ScriptedPublisher,
     SidecarStorage,
@@ -108,13 +109,12 @@ def _web_service(
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "tg")
     monkeypatch.setenv("OPENAI_SETTINGS", json.dumps({"sd_caption_enabled": sd_enabled}))
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    monkeypatch.setenv("DROPBOX_APP_KEY", "test_key")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "test_secret")
-    monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "test_refresh")
+    for key, value in MANAGED_STORAGE_ENV.items():
+        monkeypatch.setenv(key, value)
     monkeypatch.setenv("CONTENT_SETTINGS", "{}")
     monkeypatch.delenv("ORCHESTRATOR_BASE_URL", raising=False)
 
-    with patch("publisher_v2.services.storage.dropbox.Dropbox"):
+    with patch("publisher_v2.services.managed_storage.boto3.client"):
         from publisher_v2.web.service import WebImageService
 
         service = WebImageService()
@@ -127,7 +127,8 @@ def _web_service(
     async def _write_sidecar(_folder: str, filename: str, text: str) -> None:
         sidecars[filename] = text
 
-    service.storage.list_images = AsyncMock(return_value=[FILENAME])  # type: ignore[method-assign]
+    # Managed storage lists names and ETags in one call.
+    service.storage.list_images_with_hashes = AsyncMock(return_value=[(FILENAME, "")])  # type: ignore[method-assign]
     service.storage.download_image = AsyncMock(return_value=FAKE_IMAGE_BYTES)  # type: ignore[method-assign]
     service.storage.get_temporary_link = AsyncMock(return_value="http://temp")  # type: ignore[method-assign]
     service.storage.download_sidecar_if_exists = AsyncMock(side_effect=_download_sidecar)  # type: ignore[method-assign]

@@ -20,7 +20,7 @@ from typing import Any
 
 import pydantic
 import pytest
-from caption_pipeline_fakes import FakeOpenAI, default_vision_payload, openai_config
+from caption_pipeline_fakes import MANAGED_STORAGE_ENV, FakeOpenAI, default_vision_payload, openai_config
 
 from publisher_v2.config import loader as loader_module
 from publisher_v2.config import schema as schema_module
@@ -64,13 +64,11 @@ def env_config(monkeypatch: pytest.MonkeyPatch) -> None:
         "CONTENT_SETTINGS",
         "CAPTIONFILE_SETTINGS",
         "CONFIRMATION_SETTINGS",
-        "STORAGE_PROVIDER",
         "EMAIL_PASSWORD",
     ):
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("DROPBOX_APP_KEY", "test_key")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "test_secret")
-    monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "test_refresh")
+    for key, value in MANAGED_STORAGE_ENV.items():
+        monkeypatch.setenv(key, value)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test123")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
     monkeypatch.setenv("STORAGE_PATHS", json.dumps({"root": "/Photos", "archive": "archive"}))
@@ -335,7 +333,7 @@ def test_configuration_doc_names_no_retiring_model_outside_the_removed_ini_secti
     remainder = lines[:begin] + lines[begin + len(removed) :]
     retiring = [line for line in remainder if RETIRING.search(line)]
     assert retiring == [], retiring
-    # AC16 forbids only the model-name prefix rule, not the OPENAI_API_KEY ``sk-`` or Dropbox ``/`` rules.
+    # AC16 forbids only the model-name prefix rule, not the OPENAI_API_KEY ``sk-`` or folder path ``/`` rules.
     prefix_rule = [line for line in remainder if MODEL_PREFIX_RULE.search(line)]
     assert prefix_rule == [], prefix_rule
 

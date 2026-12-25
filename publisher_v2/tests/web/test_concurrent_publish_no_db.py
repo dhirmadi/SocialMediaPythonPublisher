@@ -3,7 +3,7 @@
 Everything runs through the real ``publisher_v2.web.app.app`` over
 ``httpx.ASGITransport``, the real env-first config loader, ``WebImageService``,
 ``WorkflowOrchestrator`` and publishers, with DATABASE_URL unset so no publish
-store exists. Fakes sit only at the external client boundaries (Dropbox SDK,
+store exists. Fakes sit only at the external client boundaries (S3,
 OpenAI, ``telegram.Bot``, ``smtplib.SMTP``).
 """
 

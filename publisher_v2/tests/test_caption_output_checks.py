@@ -23,6 +23,7 @@ import httpx
 import openai
 import pytest
 from caption_pipeline_fakes import (
+    MANAGED_STORAGE_ENV,
     UNTHROTTLED,
     FakeCompletion,
     FakeOpenAI,
@@ -614,6 +615,6 @@ def test_vision_fallback_enabled_reads_text_booleans(monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("STORAGE_PATHS", json.dumps({"root": "/Photos"}))
     monkeypatch.setenv("PUBLISHERS", "[]")
     monkeypatch.setenv("OPENAI_SETTINGS", json.dumps({"vision_fallback_enabled": raw}))
-    for name in ("DROPBOX_APP_KEY", "DROPBOX_APP_SECRET", "DROPBOX_REFRESH_TOKEN"):
-        monkeypatch.setenv(name, "x")
+    for name, value in MANAGED_STORAGE_ENV.items():
+        monkeypatch.setenv(name, value)
     assert load_application_config().openai.vision_fallback_enabled is expected

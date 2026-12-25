@@ -5,7 +5,7 @@
 workflow (``execute``) and web Analyze do so whenever voice matching runs and a draft store exists.
 
 Mock boundary (as in ``test_caption_drafts.py``): the OpenAI client (``FakeOpenAI``, which records
-every prompt), storage (``SidecarStorage``), scripted publishers, the Dropbox SDK client, and an
+every prompt), storage (``SidecarStorage``), scripted publishers, the boto3 S3 client, and an
 in-memory SQLite database. Everything in between, including both stores, is the real code.
 """
 
@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 import pytest
 from caption_pipeline_fakes import (
+    MANAGED_STORAGE_ENV,
     FakeOpenAI,
     ScriptedPublisher,
     SidecarStorage,
@@ -32,6 +33,7 @@ from caption_pipeline_fakes import (
     user_text,
 )
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from web.conftest import FakeS3
 
 from publisher_v2.config.runtime_settings import RuntimeSettings
 from publisher_v2.core.workflow import WorkflowOrchestrator
@@ -172,9 +174,7 @@ def _web_service(monkeypatch: pytest.MonkeyPatch, session_factory: Any, storage:
         "TELEGRAM_BOT_TOKEN": "tg",
         "OPENAI_SETTINGS": json.dumps({"vision_max_dimension": 0, "vision_fallback_enabled": False}),
         "CONTENT_SETTINGS": json.dumps({"voice_profile": list(PROFILE)}),
-        "DROPBOX_APP_KEY": "test_key",
-        "DROPBOX_APP_SECRET": "test_secret",  # pragma: allowlist secret
-        "DROPBOX_REFRESH_TOKEN": "test_refresh",
+        **MANAGED_STORAGE_ENV,
     }
     for key, value in env.items():
         monkeypatch.setenv(key, value)
@@ -184,7 +184,7 @@ def _web_service(monkeypatch: pytest.MonkeyPatch, session_factory: Any, storage:
 
     from publisher_v2.web.service import WebImageService
 
-    with patch("publisher_v2.services.storage.dropbox.Dropbox"):
+    with patch("publisher_v2.services.managed_storage.boto3.client", return_value=FakeS3()):
         service = WebImageService(settings=FAST_SETTINGS)
     service.storage = storage
     if service.orchestrator is not None:

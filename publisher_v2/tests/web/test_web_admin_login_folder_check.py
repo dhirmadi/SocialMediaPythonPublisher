@@ -23,7 +23,6 @@ def mock_storage():
 def service(mock_storage):
     # Construct a valid minimal config to satisfy Pydantic
     config = make_app_config(
-        dropbox={"refresh_token": "t", "image_folder": "/photos", "folder_keep": "keep", "folder_remove": "remove"},
         storage_paths={"image_folder": "/photos", "folder_keep": "keep", "folder_remove": "remove"},
         openai={"api_key": "sk-testkey"},  # pragma: allowlist secret
         content=ContentConfig(),
@@ -73,7 +72,7 @@ async def test_verify_curation_folders_skips_unconfigured_folders(service, mock_
 @pytest.mark.asyncio
 async def test_verify_curation_folders_handles_slashes(service, mock_storage):
     # Ensure it constructs path correctly if image_folder has trailing slash
-    service.config.dropbox.image_folder = "/photos/"
+    service.config.storage_paths.image_folder = "/photos/"
 
     await service.verify_curation_folders()
 

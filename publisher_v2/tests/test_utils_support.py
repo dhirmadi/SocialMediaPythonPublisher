@@ -154,7 +154,7 @@ def test_preview_helpers_cover_branches(capfd: pytest.CaptureFixture[str]) -> No
         filename="image.jpg",
         folder="/Photos",
         sha256="1" * 64,
-        dropbox_url="https://dropbox",
+        dropbox_url="https://storage.invalid/image.jpg",
         is_new=True,
         already_posted=False,
     )

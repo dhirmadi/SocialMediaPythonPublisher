@@ -103,9 +103,9 @@ class TestResolvePath:
     @pytest.mark.parametrize(
         ("base", "path", "expected"),
         [
-            pytest.param("/dropbox/images", "archive", "/dropbox/images/archive", id="relative-joined-to-base"),
-            pytest.param("/dropbox/images", "/other/archive", "/other/archive", id="absolute-returned-as-is"),
-            pytest.param("/dropbox/images/", "archive", "/dropbox/images/archive", id="trailing-slash-in-base"),
+            pytest.param("/library/images", "archive", "/library/images/archive", id="relative-joined-to-base"),
+            pytest.param("/library/images", "/other/archive", "/other/archive", id="absolute-returned-as-is"),
+            pytest.param("/library/images/", "archive", "/library/images/archive", id="trailing-slash-in-base"),
         ],
     )
     def test_resolves_path(self, base: str, path: str, expected: str) -> None:
@@ -116,7 +116,7 @@ class TestResolvePath:
 class TestValidatePathNoTraversal:
     """Tests for _validate_path_no_traversal function."""
 
-    @pytest.mark.parametrize("path", ["/dropbox/images", "/dropbox/file.name.ext"])
+    @pytest.mark.parametrize("path", ["/library/images", "/library/file.name.ext"])
     def test_allows_path_without_traversal(self, path: str) -> None:
         """Normal paths, including dots inside a filename, pass validation."""
         _validate_path_no_traversal(path, "root")  # No exception
@@ -124,7 +124,7 @@ class TestValidatePathNoTraversal:
     def test_rejects_path_with_double_dot(self):
         """Paths containing '..' are rejected."""
         with pytest.raises(ConfigurationError, match="contains '..' which is not allowed"):
-            _validate_path_no_traversal("/dropbox/../etc", "root")
+            _validate_path_no_traversal("/library/../etc", "root")
 
 
 class TestLoadStoragePathsFromEnv:
@@ -141,12 +141,12 @@ class TestLoadStoragePathsFromEnv:
         ("env_value", "expected"),
         [
             pytest.param(
-                '{"root": "/Dropbox/MyPhotos"}',
+                '{"root": "/Library/MyPhotos"}',
                 {
-                    "root": "/Dropbox/MyPhotos",
-                    "archive": "/Dropbox/MyPhotos/archive",
-                    "keep": "/Dropbox/MyPhotos/keep",
-                    "remove": "/Dropbox/MyPhotos/reject",
+                    "root": "/Library/MyPhotos",
+                    "archive": "/Library/MyPhotos/archive",
+                    "keep": "/Library/MyPhotos/keep",
+                    "remove": "/Library/MyPhotos/reject",
                 },
                 id="minimal-root-only-uses-defaults",
             ),
@@ -182,9 +182,9 @@ class TestLoadStoragePathsFromEnv:
         [
             pytest.param('{"archive": "sent"}', "missing required field 'root'", id="root-missing"),
             pytest.param('{"root": "relative/path"}', "must be an absolute path", id="root-not-absolute"),
-            pytest.param('{"root": "/Dropbox/../etc"}', "contains '..' which is not allowed", id="root-traversal"),
+            pytest.param('{"root": "/Library/../etc"}', "contains '..' which is not allowed", id="root-traversal"),
             pytest.param(
-                '{"root": "/Dropbox", "archive": "../etc"}',
+                '{"root": "/Library", "archive": "../etc"}',
                 "contains '..' which is not allowed",
                 id="archive-traversal",
             ),

@@ -23,9 +23,9 @@ async def test_analyze_returns_under_one_second_when_orchestrator_never_responds
 
     service = analyze_service()
 
-    # The fixture's storage is a DropboxStorage, which has no ops counter of its
-    # own (that is ManagedStorage-only), so give the meter a non-zero batch to hold.
-    service.storage.drain_ops_count = MagicMock(return_value=5)  # type: ignore[attr-defined]
+    # The fixture stubs the storage reads, so little is counted; give the meter a fixed,
+    # non-zero batch to hold.
+    service.storage.drain_ops_count = MagicMock(return_value=5)
 
     never_set = asyncio.Event()
 

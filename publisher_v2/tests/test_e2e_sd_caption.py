@@ -50,7 +50,6 @@ class TrackingStorage(BaseDummyStorage):
 async def test_e2e_preview_then_live_sd_caption(monkeypatch: pytest.MonkeyPatch) -> None:
     # Preview phase - use centralized fixtures (QC-001)
     cfg_prev = make_app_config(
-        dropbox={"image_folder": "/ImagesToday"},
         storage_paths={"image_folder": "/ImagesToday"},
         content={"archive": True},
     )
@@ -69,7 +68,6 @@ async def test_e2e_preview_then_live_sd_caption(monkeypatch: pytest.MonkeyPatch)
 
     # Live phase - use centralized fixtures (QC-001)
     cfg_live = make_app_config(
-        dropbox={"image_folder": "/ImagesToday"},
         storage_paths={"image_folder": "/ImagesToday"},
         content={"archive": True},
     )

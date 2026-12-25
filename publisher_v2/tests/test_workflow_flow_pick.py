@@ -31,7 +31,13 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from caption_pipeline_fakes import BaseDummyPublisher, BaseDummyStorage, make_app_config, stub_ai_service
+from caption_pipeline_fakes import (
+    MANAGED_STORAGE_ENV,
+    BaseDummyPublisher,
+    BaseDummyStorage,
+    make_app_config,
+    stub_ai_service,
+)
 from catalog_fakes import (
     OPENAI_KEY,
     R2_ACCESS_KEY,
@@ -427,9 +433,7 @@ async def test_app_and_web_wire_catalog_store_into_orchestrator(
         "STORAGE_PATHS": '{"root": "/Photos", "archive": "archive"}',
         "PUBLISHERS": _json.dumps([{"type": "telegram", "channel_id": "@chan"}]),
         "TELEGRAM_BOT_TOKEN": "tg",
-        "DROPBOX_APP_KEY": "test_key",
-        "DROPBOX_APP_SECRET": "test_secret",  # pragma: allowlist secret
-        "DROPBOX_REFRESH_TOKEN": "test_refresh",
+        **MANAGED_STORAGE_ENV,
         "OPENAI_API_KEY": "sk-test",  # pragma: allowlist secret
         "OPENAI_SETTINGS": json.dumps({"vision_max_dimension": 0, "vision_fallback_enabled": False}),
     }
@@ -438,7 +442,7 @@ async def test_app_and_web_wire_catalog_store_into_orchestrator(
     monkeypatch.delenv("ORCHESTRATOR_BASE_URL", raising=False)
     async with memory_db() as factory:
         monkeypatch.setattr("publisher_v2.web.service.get_session_factory", lambda: factory)
-        with patch("publisher_v2.services.storage.dropbox.Dropbox"):
+        with patch("publisher_v2.services.managed_storage.boto3.client"):
             service = WebImageService()
         service.storage = managed_storage(s3)
         assert service.orchestrator is not None

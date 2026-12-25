@@ -38,7 +38,7 @@ class TrackingStorage(BaseDummyStorage):
 
 @pytest.mark.asyncio
 async def test_workflow_sd_integration_preview_and_live(monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg = make_app_config(dropbox={"image_folder": "/ImagesToday"}, storage_paths={"image_folder": "/ImagesToday"})
+    cfg = make_app_config(storage_paths={"image_folder": "/ImagesToday"})
     # Use centralized fixtures (QC-001)
     storage = TrackingStorage()
     ai = AIService(BaseDummyAnalyzer(), SDCaptionGenerator(cfg.openai))  # type: ignore[arg-type]

@@ -10,16 +10,16 @@ from __future__ import annotations
 
 import pytest
 
-from publisher_v2.config.schema import DropboxConfig, StoragePathConfig
+from publisher_v2.config.schema import StoragePathConfig
 
 
 def _schema_folder_error_type() -> type[Exception]:
-    """The error type the schema raises today for an invalid folder value (Dropbox relative root)."""
+    """The error type the schema raises today for an invalid folder value (a missing root)."""
     try:
-        DropboxConfig(app_key="k", app_secret="s", refresh_token="r", image_folder="no-leading-slash")
+        StoragePathConfig(**{"image_folder": None})
     except Exception as exc:  # noqa: BLE001 - we want the exact type, whatever it is
         return type(exc)
-    raise AssertionError("the schema no longer rejects a relative Dropbox folder; pick another reference")
+    raise AssertionError("the schema no longer rejects a missing root folder; pick another reference")
 
 
 @pytest.mark.parametrize(

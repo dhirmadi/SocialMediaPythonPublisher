@@ -4,7 +4,7 @@ import pytest
 from caption_pipeline_fakes import FAKE_IMAGE_BYTES, make_app_config
 
 from publisher_v2.config.schema import (
-    DropboxConfig,
+    StoragePathConfig,
 )
 from publisher_v2.core.models import ImageAnalysis, PublishResult
 from publisher_v2.core.workflow import WorkflowOrchestrator
@@ -14,7 +14,7 @@ from publisher_v2.services.storage_protocol import FileMetadata
 
 
 class _StubStorage:
-    def __init__(self, cfg: DropboxConfig) -> None:
+    def __init__(self, cfg: StoragePathConfig) -> None:
         self.cfg = cfg
         self.sidecar_writes = 0
         self.archives = 0
@@ -86,8 +86,7 @@ class _StubPublisher(Publisher):
 
 def _make_orchestrator(monkeypatch: pytest.MonkeyPatch, publishers: list[Publisher] | None = None):
     cfg = make_app_config(platforms={"telegram_enabled": True}, content={"debug": True})
-    assert cfg.dropbox is not None
-    storage = _StubStorage(cfg.dropbox)
+    storage = _StubStorage(cfg.storage_paths)
     analyzer = _StubAnalyzer()
     generator = _StubGenerator()
     ai_service = AIService(analyzer, generator)  # type: ignore[arg-type]

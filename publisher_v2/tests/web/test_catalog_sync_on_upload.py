@@ -581,7 +581,7 @@ async def test_disabled_or_missing_db_or_key_skips_with_info_log(
     if reason == "no_openai_key":
         kwargs["analyzer"] = None
     if reason == "no_managed_storage":
-        kwargs["storage"] = MagicMock(name="dropbox_storage")
+        kwargs["storage"] = MagicMock(name="unmanaged_storage")
     service = _service(s3, **kwargs)
     async with memory_db() as factory:
         monkeypatch.setattr("publisher_v2.db._session_factory", None if reason == "no_database" else factory)

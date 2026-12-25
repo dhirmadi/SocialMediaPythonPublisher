@@ -88,7 +88,7 @@ def test_random_allows_admin_when_auto_view_disabled(make_client, monkeypatch) -
     # Become admin (#137: Auth0 callback stand-in).
     client.cookies.set("pv2_admin", mint_admin_cookie_value(host="testserver", mode="auth0", email=ADMIN_EMAIL))
 
-    # Stub get_random_image to avoid real Dropbox calls.
+    # Stub get_random_image to avoid real storage calls.
     svc = get_service()
 
     async def _fake_get_random_image() -> ImageResponse:
@@ -116,7 +116,7 @@ def test_random_open_when_auto_view_enabled(make_client, monkeypatch) -> None:
 
     client = make_client(auto_view=True, admin_configured=False)
 
-    # Stub get_random_image so we don't hit Dropbox.
+    # Stub get_random_image so we don't hit storage.
     svc = get_service()
 
     async def _fake_get_random_image() -> ImageResponse:

@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from caption_pipeline_fakes import managed_credential_reply
 from test_orchestrator_negative_cache import _make_source, _valid_runtime_payload
 
 UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -28,7 +29,7 @@ class _Api:
         self.calls.append((request.url.path, request.headers.get("X-Request-Id", "")))
         if request.url.path == RUNTIME:
             return httpx.Response(200, json=_valid_runtime_payload())
-        return httpx.Response(200, json={"provider": "dropbox", "version": "v1", "refresh_token": "rt"})
+        return httpx.Response(200, json=managed_credential_reply())
 
 
 @pytest.mark.parametrize("current", ["req-orch.1", None], ids=["current_id", "no_id"])

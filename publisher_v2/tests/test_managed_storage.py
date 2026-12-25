@@ -327,8 +327,8 @@ class TestRetry:
 class TestEnsureFolderExists:
     async def test_noop(self, storage, mock_s3_client) -> None:
         await storage.ensure_folder_exists("any/path")
-        # No S3 calls should be made
-        mock_s3_client.assert_not_called()
+        # No S3 calls should be made (``assert_not_called`` would ignore calls on the client's methods)
+        assert mock_s3_client.mock_calls == []
 
 
 # =============================================================================

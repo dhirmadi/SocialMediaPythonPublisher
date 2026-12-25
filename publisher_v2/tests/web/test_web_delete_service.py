@@ -28,7 +28,7 @@ class _DummyOrchestrator:
 
 def _make_config(*, delete_enabled: bool = True) -> ApplicationConfig:
     return make_app_config(
-        dropbox={"folder_keep": "keep", "folder_remove": "remove"},
+        storage_paths={"folder_keep": "keep", "folder_remove": "remove"},
         features=FeaturesConfig(delete_enabled=delete_enabled),
         content={"archive": True},
     )
@@ -39,9 +39,6 @@ def web_service_with_orchestrator(monkeypatch: pytest.MonkeyPatch) -> WebImageSe
     """Standalone-mode service with a dummy orchestrator injected."""
     cfg = _make_config()
 
-    monkeypatch.setenv("DROPBOX_APP_KEY", "k")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "s")
-    monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "r")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setenv("FEATURE_ANALYZE_CAPTION", "true")
     monkeypatch.setenv("FEATURE_PUBLISH", "true")
@@ -55,7 +52,7 @@ def web_service_with_orchestrator(monkeypatch: pytest.MonkeyPatch) -> WebImageSe
     # #91 (SEC-11): curation validates against the image listing.
     from unittest.mock import AsyncMock as _AsyncMock
 
-    svc.storage.list_images = _AsyncMock(return_value=["image.jpg"])  # type: ignore[method-assign]
+    svc.storage.list_images_with_hashes = _AsyncMock(return_value=[("image.jpg", "")])  # type: ignore[method-assign]
     orchestrator = _DummyOrchestrator()
     svc.orchestrator = orchestrator  # type: ignore[assignment]
     return svc

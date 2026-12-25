@@ -249,8 +249,10 @@ def test_the_readme_env_example_loads_through_the_real_loader(monkeypatch) -> No
     config = load_application_config()
 
     storage = json.loads(documented["STORAGE_PATHS"])
-    assert config.dropbox.image_folder == storage["root"] == "/Photos/my_folder"
-    assert config.dropbox.archive_folder == f"{storage['root']}/{storage['archive']}" == "/Photos/my_folder/archive"
+    assert config.storage_paths.image_folder == storage["root"] == "/Photos/my_folder"
+    assert (
+        config.storage_paths.archive_folder == f"{storage['root']}/{storage['archive']}" == "/Photos/my_folder/archive"
+    )
 
     (telegram_entry,) = [p for p in json.loads(documented["PUBLISHERS"]) if p["type"] == "telegram"]
     assert config.platforms.telegram_enabled is True

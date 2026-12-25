@@ -231,7 +231,7 @@ def test_image_response_model_has_thumbnail_url():
 
     response = ImageResponse(
         filename="test.jpg",
-        temp_url="https://dropbox.com/full/test.jpg",
+        temp_url="https://storage.invalid/full/test.jpg",
         thumbnail_url="/api/images/test.jpg/thumbnail",
         sha256=None,
         caption="Test caption",
@@ -239,7 +239,7 @@ def test_image_response_model_has_thumbnail_url():
     )
 
     assert response.thumbnail_url == "/api/images/test.jpg/thumbnail"
-    assert response.temp_url == "https://dropbox.com/full/test.jpg"
+    assert response.temp_url == "https://storage.invalid/full/test.jpg"
 
 
 def test_image_response_model_thumbnail_url_optional():
@@ -249,7 +249,7 @@ def test_image_response_model_thumbnail_url_optional():
     # Should not raise - thumbnail_url is optional
     response = ImageResponse(
         filename="test.jpg",
-        temp_url="https://dropbox.com/full/test.jpg",
+        temp_url="https://storage.invalid/full/test.jpg",
         sha256=None,
         caption="Test caption",
         has_sidecar=False,

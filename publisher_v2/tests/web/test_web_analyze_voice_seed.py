@@ -20,7 +20,7 @@ The file also pins that the seed is not computed at all when voice matching is
 off, since it would be thrown away.
 
 Stubs sit at the same seams as the neighbouring web-service tests: the shared
-``analyze_service`` builder in tests/web/conftest.py (the Dropbox client and the AI calls).
+``analyze_service`` builder in tests/web/conftest.py (the S3 client and the AI calls).
 """
 
 from __future__ import annotations

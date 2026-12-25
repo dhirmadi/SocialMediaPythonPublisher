@@ -19,6 +19,7 @@ from typing import Any
 
 import httpx
 import pytest
+from caption_pipeline_fakes import managed_credential_reply
 
 import publisher_v2.config.source as source_module
 from publisher_v2.config.orchestrator_client import OrchestratorClient
@@ -58,8 +59,6 @@ def _make_source(handler: Handler, monkeypatch: pytest.MonkeyPatch) -> Orchestra
     monkeypatch.setenv("ORCHESTRATOR_BASE_URL", "https://orch.test")
     monkeypatch.setenv("ORCHESTRATOR_SERVICE_TOKEN", "svc-token")
     monkeypatch.setenv("ORCHESTRATOR_BASE_DOMAIN", "shibari.photo")
-    monkeypatch.setenv("DROPBOX_APP_KEY", "app_key")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "app_secret")
     monkeypatch.setenv("ORCHESTRATOR_PREFER_POST", "true")
 
     src = OrchestratorConfigSource()
@@ -91,7 +90,7 @@ def _valid_runtime_payload(tenant: str = "newtenant") -> dict[str, Any]:
                 "auto_view_enabled": False,
             },
             "storage": {
-                "provider": "dropbox",
+                "provider": "managed",
                 "credentials_ref": "db-ref",
                 "paths": {"root": f"/Photos/{tenant}"},
             },
@@ -128,9 +127,7 @@ class _Recorder:
             if self.mode == "ok":
                 return httpx.Response(200, json=_valid_runtime_payload())
         if request.url.path == "/v1/credentials/resolve":
-            return httpx.Response(
-                200, json={"provider": "dropbox", "version": "v1", "refresh_token": "rt", "expires_at": None}
-            )
+            return httpx.Response(200, json=managed_credential_reply())
         return httpx.Response(500, json={"error": "unexpected"})
 
 

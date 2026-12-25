@@ -11,6 +11,7 @@ import tempfile
 from unittest import mock
 
 import pytest
+from caption_pipeline_fakes import MANAGED_STORAGE_ENV
 
 from publisher_v2.config.loader import load_application_config
 
@@ -78,9 +79,7 @@ artist_alias = INI Artist
 def base_env_vars():
     """Base environment variables required for all tests."""
     return {
-        "DROPBOX_APP_KEY": "test-app-key",
-        "DROPBOX_APP_SECRET": "test-app-secret",
-        "DROPBOX_REFRESH_TOKEN": "test-refresh-token",
+        **MANAGED_STORAGE_ENV,
         "OPENAI_API_KEY": "sk-test-key",
     }
 
@@ -98,10 +97,10 @@ class TestEnvFirstStoragePaths:
         }
         with mock.patch.dict(os.environ, env, clear=True):
             config = load_application_config(full_ini_file, empty_env_file)
-            assert config.dropbox.image_folder == "/EnvPhotos"
-            assert config.dropbox.archive_folder == "/EnvPhotos/sent"
-            assert config.dropbox.folder_keep == "/EnvPhotos/favorites"
-            assert config.dropbox.folder_remove == "/EnvPhotos/trash"
+            assert config.storage_paths.image_folder == "/EnvPhotos"
+            assert config.storage_paths.archive_folder == "/EnvPhotos/sent"
+            assert config.storage_paths.folder_keep == "/EnvPhotos/favorites"
+            assert config.storage_paths.folder_remove == "/EnvPhotos/trash"
 
     @pytest.mark.parametrize("missing", ["STORAGE_PATHS", "OPENAI_SETTINGS"])
     def test_missing_required_env_raises(self, full_ini_file, base_env_vars, empty_env_file, missing: str):
@@ -293,7 +292,7 @@ class TestDeprecationWarnings:
         }
         with mock.patch.dict(os.environ, env, clear=True):
             config = load_application_config(full_ini_file, empty_env_file)
-            assert config.dropbox.image_folder == "/EnvPhotos"
+            assert config.storage_paths.image_folder == "/EnvPhotos"
             assert "INI configuration was removed" in caplog.text
 
 
