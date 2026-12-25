@@ -29,7 +29,7 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import openai
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 from caption_pipeline_fakes import VISION_NEUTRAL, FakeCompletion, fake_usage, image_part, make_app_config
 from PIL import Image
 from sqlalchemy import select
@@ -201,7 +201,10 @@ class CatalogS3:
 
     ``calls`` holds ``(operation, key)``; ``puts`` the keys written and ``put_kwargs`` the full
     ``put_object`` arguments (body left out). ``fail_get[key]`` / ``fail_head[key]`` make
-    ``get_object`` / ``head_object`` on that key raise the given ``ClientError``. A key in
+    ``get_object`` / ``head_object`` on that key raise the given ``ClientError``;
+    ``fail_copy[source key]`` / ``fail_delete[key]`` do the same for ``copy_object`` / ``delete_object``,
+    until the entry is removed; ``fail_copy`` also takes a transport error. Copying a missing source
+    raises ``NoSuchKey``, as S3 does. A key in
     ``hide_from_head`` answers HEAD with 404 although it exists (a write racing the check).
     ``put_object`` honours ``IfNoneMatch="*"``: 412 ``PreconditionFailed`` when the key exists.
     ``add(..., etag=...)`` sets a non-MD5 ETag (e.g. multipart ``"abc-2"``) for those bytes.
@@ -213,6 +216,8 @@ class CatalogS3:
         self.puts: list[str] = []
         self.fail_get: dict[str, ClientError] = {}
         self.fail_head: dict[str, ClientError] = {}
+        self.fail_copy: dict[str, ClientError | BotoCoreError] = {}
+        self.fail_delete: dict[str, ClientError] = {}
         self.hide_from_head: set[str] = set()
         self.put_kwargs: list[dict[str, Any]] = []
         self._etags: dict[str, str] = {}
@@ -288,12 +293,17 @@ class CatalogS3:
     def copy_object(self, **kwargs: Any) -> dict[str, Any]:
         self._record("copy_object", kwargs["Key"])
         src = kwargs["CopySource"]["Key"]
-        if src in self.objects:
-            self.objects[kwargs["Key"]] = self.objects[src]
+        if src in self.fail_copy:
+            raise self.fail_copy[src]
+        if src not in self.objects:
+            raise self.error("NoSuchKey", "CopyObject", 404)
+        self.objects[kwargs["Key"]] = self.objects[src]
         return {}
 
     def delete_object(self, **kwargs: Any) -> dict[str, Any]:
         self._record("delete_object", kwargs["Key"])
+        if kwargs["Key"] in self.fail_delete:
+            raise self.fail_delete[kwargs["Key"]]
         self.objects.pop(kwargs["Key"], None)
         return {}
 

@@ -199,8 +199,8 @@ async def test_pub056_move_without_sidecar_succeeds(
 
     assert s3_client.mock_calls == [
         _copy(IMAGE_KEY, f"{target}/a.jpg"),
-        _delete(IMAGE_KEY),
         _copy(SIDECAR_KEY, f"{target}/a.txt"),
+        _delete(IMAGE_KEY),
     ]
 
 
@@ -208,14 +208,14 @@ async def test_pub056_move_without_sidecar_succeeds(
 async def test_pub056_move_takes_the_sidecar_along(
     storage: ManagedStorage, s3_client: MagicMock, act: StorageCall, target: str
 ) -> None:
-    """Image and sidecar both land in the target folder, each original deleted only after its copy."""
+    """Image and sidecar both land in the target folder, no original deleted before both copies."""
     await act(storage)
 
     assert s3_client.mock_calls == [
         _copy(IMAGE_KEY, f"{target}/a.jpg"),
-        _delete(IMAGE_KEY),
         _copy(SIDECAR_KEY, f"{target}/a.txt"),
         _delete(SIDECAR_KEY),
+        _delete(IMAGE_KEY),
     ]
 
 

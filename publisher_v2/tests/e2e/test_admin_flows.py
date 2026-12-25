@@ -78,7 +78,11 @@ def test_bulk_delete_retries_failed_items(admin_page: Page, live_app: LiveApp) -
     def delete_failing_once(**kwargs: Any) -> dict[str, Any]:
         if failures_left.get(kwargs["Key"], 0) > 0:
             failures_left[kwargs["Key"]] -= 1
-            raise ClientError({"Error": {"Code": "InternalError", "Message": "try again"}}, "DeleteObject")
+            # A permanent error: storage retries a transient one itself (PUB-056), and the UI never sees it.
+            raise ClientError(
+                {"Error": {"Code": "AccessDenied", "Message": "denied"}, "ResponseMetadata": {"HTTPStatusCode": 403}},
+                "DeleteObject",
+            )
         return real_delete(**kwargs)
 
     live_app.s3.delete_object = delete_failing_once  # type: ignore[method-assign]

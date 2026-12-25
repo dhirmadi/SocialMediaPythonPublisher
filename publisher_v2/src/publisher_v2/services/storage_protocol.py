@@ -121,9 +121,9 @@ class StorageProtocol(Protocol):
     async def archive_image(self, folder: str, filename: str, archive_folder: str) -> None:
         """Move the image and its sidecar out of ``folder`` into ``archive_folder``.
 
-        Server-side move; the sidecar is best-effort (a missing one is not an
-        error). Must never be called from preview mode. Raises ``StorageError``
-        if the image itself cannot be moved.
+        Server-side move; nothing is deleted before every copy succeeded. Only a
+        missing sidecar is tolerated: any other image or sidecar failure raises
+        ``StorageError``. Must never be called from preview mode.
         """
         ...
 
@@ -131,16 +131,18 @@ class StorageProtocol(Protocol):
         """Move the image and its .txt sidecar into ``target_subfolder`` under ``folder``.
 
         Backs the curation actions (Keep/Remove) and archiving. The destination
-        is created if needed; the sidecar move is best-effort. Raises
-        ``StorageError`` when the image move fails.
+        is created if needed. Nothing is deleted before every copy succeeded.
+        Only a missing sidecar is tolerated: any other image or sidecar failure
+        raises ``StorageError``.
         """
         ...
 
     async def delete_file_with_sidecar(self, folder: str, filename: str) -> None:
         """Permanently delete the image and its .txt sidecar.
 
-        Destructive and not undoable — no trash, no restore. The sidecar delete
-        is best-effort; failure to delete the image raises ``StorageError``.
+        Destructive and not undoable — no trash, no restore. An S3 error answer on
+        the sidecar delete is ignored; a failed image delete, or a store that cannot
+        be reached for either delete, raises ``StorageError``.
         """
         ...
 
@@ -256,8 +258,8 @@ class ObjectStorageProtocol(Protocol):
         """Move the object from ``src_key`` to ``dst_key`` (server-side copy then delete).
 
         Not atomic: a failure between the two steps can leave the copy in place.
-        Costs two metered requests and invalidates cached thumbnails for both
-        keys. Raises ``StorageError``, or ``StorageNotSupportedError`` on
+        Costs at least two metered requests (each retry is metered) and invalidates
+        cached thumbnails for both keys. Raises ``StorageError``, or ``StorageNotSupportedError`` on
         backends without object-level access.
         """
         ...
