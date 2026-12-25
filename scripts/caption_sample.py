@@ -9,7 +9,7 @@ cosine to that side's own earlier captions), and the observed cost.
 
 It is read-only with respect to storage and state: it never publishes, never
 writes a sidecar, never archives and never touches the posted-state cache. It
-reads local image files, so it does not need Dropbox or R2 either. The only
+reads local image files, so it does not need R2 either. The only
 outbound calls are to OpenAI (vision + caption), which is the point — the
 sample is evidence about real model output.
 
@@ -29,7 +29,8 @@ Usage:
     #   STORAGE_PATHS='{"root": "/unused"}'
     #   PUBLISHERS='[{"type": "telegram", "channel_id": "@unused"},
     #                {"type": "fetlife", "recipient": "x@example.com"}]'
-    #   DROPBOX_APP_KEY / DROPBOX_APP_SECRET / DROPBOX_REFRESH_TOKEN
+    #   STORAGE_PROVIDER=managed, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
+    #   R2_ENDPOINT_URL (a .invalid host), R2_BUCKET_NAME
     #   TELEGRAM_BOT_TOKEN, EMAIL_PASSWORD, OPENAI_SETTINGS (models and budgets)
 
     PYTHONPATH=publisher_v2/src uv run python scripts/caption_sample.py \
@@ -139,14 +140,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 # Credentials the config loader demands but this script never uses. Filled in
 # only when absent, and reported, so the documented invocation actually loads
-# instead of failing three times over on storage and publisher secrets.
+# instead of failing on storage and publisher secrets. The endpoint uses the
+# reserved ``.invalid`` domain, so a mistaken call reaches no real host.
 _UNUSED_ENV_PLACEHOLDERS = {
     "STORAGE_PATHS": '{"root": "/unused"}',
     "PUBLISHERS": '[{"type": "telegram", "channel_id": "@unused"}, '
     '{"type": "fetlife", "recipient": "unused@example.com"}]',
-    "DROPBOX_APP_KEY": "unused",
-    "DROPBOX_APP_SECRET": "unused",
-    "DROPBOX_REFRESH_TOKEN": "unused",
+    "STORAGE_PROVIDER": "managed",
+    "R2_ACCESS_KEY_ID": "unused",
+    "R2_SECRET_ACCESS_KEY": "unused",  # pragma: allowlist secret
+    "R2_ENDPOINT_URL": "https://unused.invalid",
+    "R2_BUCKET_NAME": "unused",
     "TELEGRAM_BOT_TOKEN": "unused",
     "EMAIL_PASSWORD": "unused",
     # Required by the env-first loader even when every model default is fine.

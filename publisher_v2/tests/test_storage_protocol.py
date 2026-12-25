@@ -1,7 +1,7 @@
 """Tests for PUB-023: StorageProtocol extraction.
 
-Covers AC1 (protocol exists with 14 methods), AC3 (DropboxStorage satisfies protocol),
-AC4 (ThumbnailSize/ThumbnailFormat are StrEnum), AC5 (supports_content_hashing).
+Covers AC1 (protocol exists with 14 methods) and AC4 (ThumbnailSize/ThumbnailFormat are StrEnum).
+That ``ManagedStorage`` satisfies the protocol is tested in ``test_managed_storage.py``.
 AC6 (the test double satisfies the protocol) was a test of the double itself and is gone (#300).
 """
 
@@ -9,11 +9,9 @@ from __future__ import annotations
 
 import inspect
 from enum import StrEnum
-from unittest.mock import patch
 
 import pytest
 
-from publisher_v2.config.schema import DropboxConfig
 from publisher_v2.services.storage_protocol import StorageProtocol, ThumbnailFormat, ThumbnailSize
 
 # ---------------------------------------------------------------------------
@@ -99,52 +97,6 @@ class TestThumbnailEnums:
 
 
 # ---------------------------------------------------------------------------
-# AC3: DropboxStorage satisfies StorageProtocol (isinstance check)
-# ---------------------------------------------------------------------------
-
-
-class TestDropboxStorageCompliance:
-    """AC3: DropboxStorage structurally satisfies StorageProtocol."""
-
-    def test_dropbox_storage_is_instance_of_protocol(self) -> None:
-        with patch("dropbox.Dropbox"):
-            from publisher_v2.services.storage import DropboxStorage
-
-            cfg = DropboxConfig(
-                app_key="k",
-                app_secret="s",
-                refresh_token="r",
-                image_folder="/Photos",
-                archive_folder="archive",
-            )
-            storage = DropboxStorage(cfg)
-            assert isinstance(storage, StorageProtocol)
-
-
-# ---------------------------------------------------------------------------
-# AC5: supports_content_hashing()
-# ---------------------------------------------------------------------------
-
-
-class TestSupportsContentHashing:
-    """AC5: DropboxStorage.supports_content_hashing() returns True."""
-
-    def test_dropbox_storage_supports_content_hashing(self) -> None:
-        with patch("dropbox.Dropbox"):
-            from publisher_v2.services.storage import DropboxStorage
-
-            cfg = DropboxConfig(
-                app_key="k",
-                app_secret="s",
-                refresh_token="r",
-                image_folder="/Photos",
-                archive_folder="archive",
-            )
-            storage = DropboxStorage(cfg)
-            assert storage.supports_content_hashing() is True
-
-
-# ---------------------------------------------------------------------------
 # #96: FileMetadata, StorageNotSupportedError, ObjectStorageProtocol contract
 # ---------------------------------------------------------------------------
 
@@ -166,59 +118,6 @@ class TestStorageNotSupportedError:
         from publisher_v2.services.storage_protocol import StorageNotSupportedError
 
         assert issubclass(StorageNotSupportedError, NotImplementedError)
-
-
-class TestDropboxObjectOpsNotSupported:
-    """Dropbox backend declines object-level ops loudly, not with AttributeError."""
-
-    @pytest.fixture
-    def dropbox_storage(self):
-        from unittest.mock import MagicMock, patch
-
-        from publisher_v2.config.schema import DropboxConfig
-        from publisher_v2.services.storage import DropboxStorage
-
-        cfg = DropboxConfig(
-            app_key="k", app_secret="s", refresh_token="r", image_folder="/Photos", archive_folder="archive"
-        )
-        with patch("publisher_v2.services.storage.dropbox.Dropbox", return_value=MagicMock()):
-            return DropboxStorage(cfg)
-
-    async def test_all_object_ops_raise_storage_not_supported(self, dropbox_storage) -> None:
-        from publisher_v2.services.storage_protocol import StorageNotSupportedError
-
-        with pytest.raises(StorageNotSupportedError):
-            await dropbox_storage.list_objects("p/")
-        with pytest.raises(StorageNotSupportedError):
-            await dropbox_storage.put_object("k", b"d", "image/jpeg")
-        with pytest.raises(StorageNotSupportedError):
-            await dropbox_storage.head_object("k")
-        with pytest.raises(StorageNotSupportedError):
-            await dropbox_storage.object_exists("k")
-        with pytest.raises(StorageNotSupportedError):
-            await dropbox_storage.exists("k")
-        with pytest.raises(StorageNotSupportedError):
-            await dropbox_storage.delete_object("k")
-        with pytest.raises(StorageNotSupportedError):
-            await dropbox_storage.move_object("a", "b")
-
-    async def test_get_file_metadata_returns_file_metadata(self, dropbox_storage) -> None:
-        from unittest.mock import MagicMock
-
-        import dropbox as dropbox_sdk
-
-        from publisher_v2.services.storage_protocol import FileMetadata
-
-        md = MagicMock(spec=dropbox_sdk.files.FileMetadata)
-        md.id = "id:abc"
-        md.rev = "rev-9"
-        md.server_modified = None
-        md.size = 123
-        dropbox_storage.client.files_get_metadata.return_value = md
-        meta = await dropbox_storage.get_file_metadata("/Photos", "a.jpg")
-        assert isinstance(meta, FileMetadata)
-        assert meta.file_id == "id:abc"
-        assert meta.revision == "rev-9"
 
 
 class TestManagedObjectOps:

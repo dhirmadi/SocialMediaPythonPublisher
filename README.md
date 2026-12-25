@@ -2,7 +2,7 @@
 
 # 📸 Social Media Publisher
 
-**AI-powered photo publishing pipeline — from Dropbox to Telegram, Email & more**
+**AI-powered photo publishing pipeline — from cloud storage to Telegram, Email & more**
 
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![CI](https://github.com/dhirmadi/SocialMediaPythonPublisher/actions/workflows/code-quality.yml/badge.svg)](https://github.com/dhirmadi/SocialMediaPythonPublisher/actions/workflows/code-quality.yml)
@@ -15,7 +15,7 @@
 
 ---
 
-Drop your photos in Dropbox. The publisher picks them up, generates platform-tailored captions with OpenAI Vision, and posts them — to Telegram channels, email lists (including FetLife), or any combination. A mobile-first web admin UI lets you curate, analyze, and publish manually when you want control.
+Upload your photos to an S3-compatible bucket (Cloudflare R2). The publisher picks them up, generates platform-tailored captions with OpenAI Vision, and posts them — to Telegram channels, email lists (including FetLife), or any combination. A mobile-first web admin UI lets you curate, analyze, and publish manually when you want control.
 
 <!-- TODO: Add a screenshot of the web UI here
 ![Web Admin UI](docs_v2/assets/web-ui-screenshot.png)
@@ -29,7 +29,7 @@ Drop your photos in Dropbox. The publisher picks them up, generates platform-tai
 | 🎯 | **Platform-Adaptive** | Captions are tailored per platform — length, tone, hashtags, and formatting rules are all platform-aware |
 | 🗣️ | **Brand Voice Matching** | Feed the AI your writing samples and it matches your personal voice and style |
 | 🏷️ | **Smart Hashtags** | Context-aware hashtag generation tuned to each platform's culture |
-| 📦 | **Dropbox Integration** | Images sourced from Dropbox; server-side archive moves keep your folder clean |
+| 📦 | **Managed Storage** | Images sourced from Cloudflare R2 (S3-compatible); server-side archive moves keep your folder clean |
 | 🔁 | **Deduplication** | SHA256 content hashing prevents reposting the same image — ever |
 | 🌐 | **Web Admin UI** | Mobile-first FastAPI interface for browsing, analyzing, curating, and publishing photos |
 | 📤 | **Multi-Platform** | Telegram and Email/FetLife out of the box — Bluesky and Mastodon on the [roadmap](#-roadmap) |
@@ -42,7 +42,7 @@ Drop your photos in Dropbox. The publisher picks them up, generates platform-tai
 ```mermaid
 flowchart LR
     subgraph Sources
-        DB[(Dropbox)]
+        ST[(Cloudflare R2)]
         WEB[Web Admin UI]
     end
 
@@ -61,7 +61,7 @@ flowchart LR
         MA[Mastodon 🔜]
     end
 
-    DB --> V
+    ST --> V
     WEB --> V
     P --> TG & EM & BS & MA
 
@@ -89,7 +89,7 @@ uv sync
 
 # Copy the example env and fill in your API keys
 cp dotenv.v2.example .env
-# Edit .env with your Dropbox, OpenAI, and publisher credentials
+# Edit .env with your storage (R2), OpenAI, and publisher credentials
 
 # Preview mode — see what would happen, no side effects
 make preview-v2
@@ -140,9 +140,10 @@ Publisher V2 uses a **three-layer configuration model**:
 
 ```bash
 # Secrets
-DROPBOX_APP_KEY=your_key
-DROPBOX_APP_SECRET=your_secret
-DROPBOX_REFRESH_TOKEN=your_token
+R2_ACCESS_KEY_ID=your_key_id
+R2_SECRET_ACCESS_KEY=your_secret
+R2_ENDPOINT_URL=https://<account-id>.r2.cloudflarestorage.com
+R2_BUCKET_NAME=your_bucket
 OPENAI_API_KEY=sk-...
 TELEGRAM_BOT_TOKEN=your_bot_token
 
@@ -166,7 +167,7 @@ publisher_v2/
 │   ├── core/               # Domain models, WorkflowOrchestrator, exceptions
 │   ├── services/
 │   │   ├── ai/             # OpenAI Vision analysis + caption generation
-│   │   ├── storage/        # Dropbox adapter, R2 managed storage
+│   │   ├── managed_storage.py  # Cloudflare R2 (S3-compatible) storage
 │   │   └── publishers/     # Telegram, Email/FetLife
 │   ├── utils/              # Logging, rate limiting, state, image processing
 │   └── web/                # FastAPI app, Auth0 auth, routers, templates

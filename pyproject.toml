@@ -7,7 +7,6 @@ readme = "README.md"
 license = {text = "GPL-3.0-or-later"}
 requires-python = ">=3.12,<4.0"
 dependencies = [
-    "dropbox>=11.0.0",
     "python-telegram-bot>=20.0",
     "pillow>=13.0.0",
     "openai>=1.7.2",
@@ -39,7 +38,6 @@ dev = [
     "pre-commit>=3.6.0",
     "pytest-asyncio>=0.23.0",
     "types-pyyaml>=6.0.12.20250915",
-    "types-requests>=2.33.0.20260327",
     "boto3-stubs>=1.42.88",
     "aiosqlite>=0.21.0",
     "pytest-randomly>=5.0.0",

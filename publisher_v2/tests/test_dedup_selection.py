@@ -54,20 +54,8 @@ async def test_dedup_skips_already_posted(monkeypatch, tmp_path):
 
 class TestSupportsContentHashingContract:
     """#95: the legacy (non-hashing) selection branch stays only for test
-    doubles — both REAL backends must support content hashing, so production
+    doubles — the REAL backend must support content hashing, so production
     never takes it. This contract test is the condition for keeping it."""
-
-    def test_dropbox_supports_content_hashing(self, monkeypatch) -> None:
-        from unittest.mock import MagicMock, patch
-
-        from publisher_v2.config.schema import DropboxConfig
-        from publisher_v2.services.storage import DropboxStorage
-
-        with patch("publisher_v2.services.storage.dropbox.Dropbox", MagicMock()):
-            storage = DropboxStorage(
-                DropboxConfig(app_key="k", app_secret="s", refresh_token="r", image_folder="/Photos")
-            )
-        assert storage.supports_content_hashing() is True
 
     def test_managed_storage_supports_content_hashing(self) -> None:
         from publisher_v2.config.schema import ManagedStorageConfig

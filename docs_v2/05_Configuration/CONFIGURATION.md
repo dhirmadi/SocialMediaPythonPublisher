@@ -37,11 +37,20 @@ Canonical GUI/validation contract for orchestrator-managed config fields:
 
 | Variable | Description | Example |
 |----------|-------------|---------|
-| `DROPBOX_APP_KEY` | Dropbox OAuth app key | `abc123...` |
-| `DROPBOX_APP_SECRET` | Dropbox OAuth app secret | `xyz789...` |
+| `R2_ACCESS_KEY_ID` | Managed storage (Cloudflare R2, S3-compatible) access key id | `abc123...` |
+| `R2_SECRET_ACCESS_KEY` | Managed storage secret access key | `xyz789...` |
 | `OPENAI_API_KEY` | OpenAI API key (must start with `sk-`) | `sk-proj-...` |
 
-**Orchestrator note (Epic 001):** In multi-tenant orchestrator mode, per-tenant secrets like `OPENAI_API_KEY` and `DROPBOX_REFRESH_TOKEN` are expected to be delivered **on demand** via the orchestrator credentials endpoint, not baked into dyno env vars. The dyno still needs global integration credentials (e.g., `DROPBOX_APP_KEY/SECRET`) and orchestrator service auth.
+**Storage settings (non-secret).** Managed storage is the only backend. A missing required `R2_*` variable stops startup with a `ConfigurationError` that names it.
+
+| Variable | Description | Required | Example |
+|----------|-------------|----------|---------|
+| `R2_ENDPOINT_URL` | S3 API endpoint | Yes | `https://<account-id>.r2.cloudflarestorage.com` |
+| `R2_BUCKET_NAME` | Bucket that holds the images | Yes | `my-bucket` |
+| `R2_REGION` | S3 region | No (default `auto`) | `auto` |
+| `STORAGE_PROVIDER` | Unset, empty or blank means `managed`; any other value stops startup with a `ConfigurationError` | No (default `managed`) | `managed` |
+
+**Orchestrator note (Epic 001):** In multi-tenant orchestrator mode, per-tenant secrets like the OpenAI API key and the storage credentials are expected to be delivered **on demand** via the orchestrator credentials endpoint, not baked into dyno env vars. The dyno still needs orchestrator service auth.
 
 ### Optional Secrets (Platform-Specific)
 
@@ -96,7 +105,7 @@ Environment variables provide coarse-grained feature switches without editing IN
 | `FEATURE_SMART_HASHTAGS` | `true` | When `false`, disables smart hashtag generation. |
 | `FEATURE_VOICE_MATCHING` | unset → on when `CONTENT_SETTINGS.voice_profile` is set, else off | Brand-voice caption matching. Unset: derived from the voice profile (#131). Set `true`/`false` to force it; an explicit value always wins. |
 | `FEATURE_STORAGE_OPS_METERING` | `false` | When `true`, meters managed-storage operations to the orchestrator (orchestrator mode only). |
-| `FEATURE_LIBRARY` | auto | Overrides the library UI flag. Unset: auto-enabled when managed storage is configured, off for Dropbox-only. |
+| `FEATURE_LIBRARY` | on | Overrides the library UI flag. Unset: on. |
 
 **Accepted values:** `true/false`, `1/0`, `yes/no`, `on/off` (case-insensitive).
 **Invalid values:** Raise `ConfigurationError` at startup.
@@ -109,7 +118,7 @@ Environment variables provide coarse-grained feature switches without editing IN
 > first request — and serves stale config for the rest. An outage, not a
 > degraded default, and one that looks fine for a few minutes on a warm dyno.
 
-**Note:** Storage/Dropbox integration is always enabled (base feature, cannot be disabled).
+**Note:** Storage integration is always enabled (base feature, cannot be disabled).
 
 ### 2.2 Advanced Environment Overrides
 
@@ -119,8 +128,6 @@ Runtime tunables below the web/auth bootstrap layer are parsed centrally in `pub
 
 | Variable | Purpose | Default |
 |----------|---------|---------|
-| `folder_keep` | Override `[Dropbox].folder_keep` | (from INI) |
-| `folder_remove` | Override `[Dropbox].folder_remove` | (from INI) |
 | `AI_RATE_PER_MINUTE` | Override OpenAI rate limit | 20 (from static config) |
 | `PV2_STATIC_CONFIG_DIR` | Custom static config directory. A directory written before #138 may still contain `platform_captions.*.examples`; that key is stripped with a `static_caption_examples_ignored` warning rather than failing the load, since the app reads this at startup on every instance | `<package>/config/static` |
 | `WEB_DEBUG` | Enable FastAPI debug/verbose logging **only** — it no longer enables the insecure dev signing secret (#87 SEC-5) | `false` |
@@ -172,8 +179,8 @@ any 512 MB dyno that serves the admin grid. All three have been live on `fetlife
 **Thumbnail store (PUB-092).** Managed storage keeps every rendered thumbnail in R2 at
 `<image_folder>/_thumbs/<size>/<etag>.r2.jpg`, so `_thumbs` cannot be used as a keep, remove or archive
 folder name. To pre-build a tenant's store (the `w256h256` grid and `w960h640` preview sizes) run the
-backfill with the same `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT_URL`, `R2_BUCKET_NAME`
-(and optional `R2_REGION`) as `tools/migrate_storage.py`:
+backfill with `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT_URL`, `R2_BUCKET_NAME`
+(and optional `R2_REGION`) set for that tenant's bucket:
 
 ```bash
 uv run python -m publisher_v2.tools.backfill_thumbnails --prefix <image_folder> --dry-run  # report only
@@ -286,7 +293,8 @@ uv run python -m publisher_v2.tools.catalog --mode sync --host <tenant host>    
 ### 2.3 INI Schema (REMOVED — historical reference only)
 
 > The INI path was deleted in #97 stage 4. The schema below is kept only to help
-> migrate old `*.ini` files to the JSON env vars in section 2.4/3.
+> migrate old `*.ini` files to the JSON env vars in section 2.4/3. The `[Dropbox]` section name is
+> historical: Dropbox is no longer supported and only its folder settings carry over (to `STORAGE_PATHS`).
 
 **Note:** The config parser supports inline comments with `;` or `#`. Values are automatically stripped of trailing comments.
 
@@ -414,7 +422,7 @@ Behavior:
 
 ## 5. Validation Rules (Pydantic)
 
-- Dropbox folder must start with `/`
+- `STORAGE_PATHS.root` must start with `/`; no path may contain `..`
 - `OPENAI_API_KEY` must start with `sk-`
 - Model names (`vision_model`, `caption_model`) must be non-empty printable ASCII with no whitespace; no
   prefix allow-list (`config/schema.py` `validate_model_names`, #81)
@@ -448,7 +456,7 @@ PYTHONPATH=publisher_v2/src uv run python publisher_v2/src/publisher_v2/app.py \
 - ✅ Full AI pipeline runs (vision + caption)
 - ✅ Human-readable output showing all details
 - ✅ No content published to any platform
-- ✅ No images moved/archived on Dropbox
+- ✅ No images moved/archived in storage
 - ✅ No state/cache updates
 - ✅ Can preview same image multiple times
 
@@ -458,7 +466,7 @@ PYTHONPATH=publisher_v2/src uv run python publisher_v2/src/publisher_v2/app.py \
 
 | Layer | Source | Scope | Example |
 |-------|--------|-------|---------|
-| **Secrets** | `.env` only | Credentials | `OPENAI_API_KEY`, `DROPBOX_APP_KEY` |
+| **Secrets** | `.env` only | Credentials | `OPENAI_API_KEY`, `R2_SECRET_ACCESS_KEY` |
 | **Dynamic** | `.env` + INI | Runtime toggles | `FEATURE_PUBLISH`, `[Content].archive` |
 | **Static** | YAML files | Prompts, limits, text | `ai_prompts.yaml`, `web_ui_text.en.yaml` |
 
@@ -514,7 +522,7 @@ PYTHONPATH=publisher_v2/src uv run python publisher_v2/src/publisher_v2/app.py \
 
 | Variable | Purpose | Required |
 |----------|---------|----------|
-| `STORAGE_PATHS` | Dropbox folder configuration | For env-first mode |
+| `STORAGE_PATHS` | Storage folder configuration | For env-first mode |
 | `PUBLISHERS` | Publisher array (telegram, fetlife) | For env-first mode |
 | `EMAIL_SERVER` | SMTP configuration (for email publishers) | If email publisher used |
 | `OPENAI_SETTINGS` | AI model settings | Yes (`{}` is valid; every key is optional) |
@@ -527,9 +535,10 @@ PYTHONPATH=publisher_v2/src uv run python publisher_v2/src/publisher_v2/app.py \
 ```bash
 # Secrets (flat env vars)
 OPENAI_API_KEY=sk-xxx
-DROPBOX_APP_KEY=xxx
-DROPBOX_APP_SECRET=xxx
-DROPBOX_REFRESH_TOKEN=xxx
+R2_ACCESS_KEY_ID=xxx
+R2_SECRET_ACCESS_KEY=xxx
+R2_ENDPOINT_URL=https://<account-id>.r2.cloudflarestorage.com
+R2_BUCKET_NAME=xxx
 TELEGRAM_BOT_TOKEN=123456:ABC-xxx
 
 # JSON env vars
@@ -543,9 +552,10 @@ OPENAI_SETTINGS={}
 ```bash
 # Secrets
 OPENAI_API_KEY=sk-xxx
-DROPBOX_APP_KEY=xxx
-DROPBOX_APP_SECRET=xxx
-DROPBOX_REFRESH_TOKEN=xxx
+R2_ACCESS_KEY_ID=xxx
+R2_SECRET_ACCESS_KEY=xxx
+R2_ENDPOINT_URL=https://<account-id>.r2.cloudflarestorage.com
+R2_BUCKET_NAME=xxx
 EMAIL_PASSWORD=your-app-password
 
 # JSON env vars
@@ -614,8 +624,8 @@ DEPRECATION: INI-based config is deprecated. Migrate to JSON env vars
 ### 9.2 Step-by-Step Migration
 
 1. **Copy** `dotenv.v2.example` to `.env`
-2. **Set secrets** (OpenAI, Dropbox, publisher-specific)
-3. **Build STORAGE_PATHS** from your `[Dropbox]` section
+2. **Set secrets** (OpenAI, publisher-specific) and the `R2_*` storage variables (section 1)
+3. **Build STORAGE_PATHS** from the folder settings in your old `[Dropbox]` section
 4. **Build PUBLISHERS** from `[Content]` toggles + publisher sections
 5. **Build EMAIL_SERVER** from `[Email]` (if using email publisher)
 6. **Set optional settings** (CONTENT_SETTINGS, CAPTIONFILE_SETTINGS, etc.)
@@ -628,7 +638,7 @@ For Heroku apps using `FETLIFE_INI`:
 
 #### Quick Start (Minimal Config Vars)
 
-Set these three required JSON config vars to enable env-first mode, plus `WEB_TRUST_FORWARDED_FOR=true` for the web UI:
+Set these three required JSON config vars to enable env-first mode and the `R2_*` storage variables (section 1), plus `WEB_TRUST_FORWARDED_FOR=true` for the web UI:
 
 ```bash
 # Required for env-first mode
@@ -650,7 +660,7 @@ heroku config:set EMAIL_SERVER='{"sender": "bot@gmail.com", "smtp_server": "smtp
 2. **Validate**:
    - `/health` returns 200
    - Web UI loads
-   - "Random image" works (Dropbox access)
+   - "Random image" works (storage access)
    - Admin login works
 3. **Check logs** for `Config source: env_vars` (not deprecation warnings)
 4. **Remove legacy config vars**:
@@ -713,11 +723,10 @@ These must be configured on the single multi-tenant dyno fleet.
 
 See: `docs_v2/02_Specifications/ORCHESTRATOR_SERVICE_API_INTEGRATION_GUIDE.md` (Sections 1–2).
 
-#### B) Global integrations (shared credentials / platform-level)
+#### B) Global settings (platform-level)
 
 | Variable | Purpose |
 |----------|---------|
-| `DROPBOX_APP_KEY` / `DROPBOX_APP_SECRET` | Shared Dropbox OAuth app credentials used with per-tenant refresh tokens from orchestrator |
 | `PV2_STATIC_CONFIG_DIR` (optional) | Override static YAML config directory for fleet-wide prompt/text tuning. `caption.system` is the persona, `caption.rules` is appended to whichever persona is in force, `caption.role`/`caption.role_single` are the multi- and single-platform briefs, and a leftover `examples:` key is stripped with a warning (#138) |
 
 #### C) Web UI & Admin (Auth0 + HTTP auth)
@@ -791,7 +800,7 @@ Publisher expects these values to come from the orchestrator **runtime config** 
 
 Publisher expects secrets to be returned only via `POST /v1/credentials/resolve`:
 
-- **Storage provider secrets** (e.g., Dropbox refresh token)
+- **Storage provider secrets** (managed storage access key pair, with its endpoint and bucket)
 - **Publisher secrets** (e.g., Telegram bot token, Email password)
 - **AI provider secrets** (e.g., OpenAI API key)
 

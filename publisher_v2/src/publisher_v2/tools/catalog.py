@@ -787,9 +787,6 @@ async def _main(args: argparse.Namespace) -> int:
     else:
         openai_cfg = runtime.config.openai.model_copy(deep=True)
     config = runtime.config.model_copy(update={"openai": openai_cfg})
-    if config.managed is None:
-        _err("catalog: the tenant has no managed (R2) storage")
-        return 1
     # The advisory lock holds one connection and the store uses one more (pool 1 + overflow 1).
     session_factory = init_db(settings, pool_size=1, max_overflow=1)
     storage = ManagedStorage(config.managed, settings=settings)

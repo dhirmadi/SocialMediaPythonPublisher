@@ -4,7 +4,7 @@ description: >-
   The red-green-refactor TDD law for publisher_v2: write a failing pytest test
   before any implementation, write minimal code to pass it, refactor only with
   tests green, and never blindly adjust a failing test to match broken code. Mock
-  only external services (Dropbox, OpenAI, Telegram, SMTP) at their client
+  only external services (R2/S3, OpenAI, Telegram, SMTP) at their client
   boundary. Use when implementing a roadmap item, writing or fixing tests under
   publisher_v2/tests/, or when a test fails and it's unclear whether the test or
   the code is wrong.
@@ -30,7 +30,7 @@ description: >-
 
 ## Mock boundaries
 
-- Mock only **external systems** at their client boundary: Dropbox, OpenAI, Telegram,
+- Mock only **external systems** at their client boundary: R2/S3, OpenAI, Telegram,
   SMTP. Use `unittest.mock.patch` / `pytest.monkeypatch`; reuse fixtures in
   `publisher_v2/tests/conftest.py` before writing new ones.
 - Do not mock internal `publisher_v2` modules — if a unit test needs to reach through

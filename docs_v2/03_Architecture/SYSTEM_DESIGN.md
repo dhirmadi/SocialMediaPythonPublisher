@@ -5,7 +5,7 @@ Last Updated: April 25, 2026
 
 ## 1. Goals and Scope
 - Automate selection, analysis, captioning, and cross‑platform publishing of visual content.
-- Support multiple storage backends via a storage protocol (Dropbox and S3-compatible managed storage).
+- Source images from S3-compatible managed storage (Cloudflare R2) behind a storage protocol.
 - Upgrade AI stack to state‑of‑the‑art multimodal models (vision + text).
 - Add robust prompting, safety filters, and platform‑aware formatting.
 - Provide a secure web admin UI for browsing, curation, upload, and controlled publishing.
@@ -24,7 +24,7 @@ Non‑Goals (V2):
 - Operator/admin: browse and manage the image library via the web UI (analyze, caption, publish, keep/remove, upload, delete).
 
 ## 3. High‑Level Capabilities
-- Asset intake from storage (Dropbox folders or managed storage object prefix)
+- Asset intake from storage (object prefix in the managed storage bucket)
 - Content analysis with multimodal AI (caption, categories, mood, safety tags)
 - Caption generation with platform‑aware styles and hashtags
 - Post formatting per platform (line breaks, length, media constraints)
@@ -35,7 +35,7 @@ Non‑Goals (V2):
 - Orchestrator integration for runtime config + on-demand credential resolution (multi-tenant)
 
 ## 4. Solution Overview (Narrative)
-1) V2 lists candidate images from the configured storage backend, de‑duplicates by hash/capabilities, and selects candidates.
+1) V2 lists candidate images from the managed storage bucket, de‑duplicates by hash/capabilities, and selects candidates.
 2) It obtains a short‑lived URL or streams bytes for analysis (no permanent external hosting).
 3) Vision LLM extracts structured analysis (description, tags, mood, safety + additional aesthetic fields).
 4) Caption generation produces platform-adaptive copy and optional sidecar content; prompts are enriched with bounded analysis context.
@@ -50,7 +50,6 @@ Web UI path (admin):
 
 ## 5. Technology Choices (2025)
 - Python 3.12, uv (primary workflow; Poetry also supported via `pyproject.toml`)
-- Dropbox SDK (refresh token + app key/secret)
 - S3-compatible managed storage (e.g., Cloudflare R2 / AWS S3 / MinIO) via adapter
 - AI: OpenAI GPT‑4o / GPT‑4.1 family with vision (OpenAI‑only, MaaS)
 - Image processing: Pillow

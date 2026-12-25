@@ -2,7 +2,7 @@
 
 A sidecar is the ``.txt`` file written beside each image; it carries the SD
 prompt, the per-platform captions and the provenance metadata (image identity,
-model version, Dropbox file id/rev) that caption history and later web Analyze
+model version, storage file id/revision) that caption history and later web Analyze
 calls read back. Both entry points return their duration in milliseconds (the
 caption update alongside the sidecar view it read) and report failures through structured logs rather than raising, so a sidecar
 problem never aborts a publish.
@@ -66,7 +66,7 @@ async def generate_and_upload_sidecar(
     try:
         created_iso = datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
-        # 1. Get file metadata from Dropbox for ID/Rev linkage
+        # 1. Get file metadata for the id/revision fields
         image_folder = folder if folder is not None else config.storage_paths.image_folder
         file_meta = await storage.get_file_metadata(image_folder, filename)
 

@@ -7,7 +7,7 @@
 - `src/publisher_v2/app.py` — CLI entrypoint (`--config`, `--preview` flags)
 - `src/publisher_v2/config/` — Pydantic v2 models, loader, credentials, static YAML configs
 - `src/publisher_v2/core/` — `WorkflowOrchestrator`, domain models, exceptions
-- `src/publisher_v2/services/` — AI service, Dropbox storage, publisher implementations
+- `src/publisher_v2/services/` — AI service, managed storage (Cloudflare R2), publisher implementations
 - `src/publisher_v2/utils/` — Captions, image processing, structured logging, preview rendering
 - `src/publisher_v2/web/` — FastAPI admin UI, auth, templates
 - `tests/` — pytest suite (mirrors `src/` structure)

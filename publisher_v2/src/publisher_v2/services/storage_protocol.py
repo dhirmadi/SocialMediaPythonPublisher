@@ -1,6 +1,6 @@
 """Storage protocol — formal interface for all storage backends.
 
-Defines the structural contract that storage implementations (e.g. DropboxStorage)
+Defines the structural contract that storage implementations (e.g. ManagedStorage)
 must satisfy. Consumers type-hint against StorageProtocol, not concrete classes.
 """
 
@@ -15,8 +15,8 @@ from typing import Any, Protocol, runtime_checkable
 class FileMetadata:
     """Backend-agnostic file identity/version metadata (#96).
 
-    Dropbox populates file_id/revision from id/rev; managed storage populates
-    revision from the object ETag and modified_at/size from head_object.
+    Managed storage populates file_id with the object key, revision with the ETag,
+    and modified_at/size from head_object.
     """
 
     file_id: str | None = None
@@ -65,8 +65,8 @@ class StorageProtocol(Protocol):
     async def list_images_with_hashes(self, folder: str) -> list[tuple[str, str]]:
         """Return ``(filename, content_hash)`` for each image directly inside ``folder``.
 
-        Same filtering as ``list_images``. The hash is backend-defined (Dropbox
-        content_hash, ETag for managed storage) and is only meaningful as an
+        Same filtering as ``list_images``. The hash is backend-defined (the
+        ETag for managed storage) and is only meaningful as an
         equality token for change detection — never compare across backends.
         Callers must gate on ``supports_content_hashing()`` first.
         """
@@ -84,8 +84,7 @@ class StorageProtocol(Protocol):
     async def get_temporary_link(self, folder: str, filename: str) -> str:
         """Return a short-lived, unauthenticated direct-download URL for the image.
 
-        The link expires (one hour for managed storage, backend-defined for
-        Dropbox), so it must be handed to the client and not cached or logged.
+        The link expires (one hour for managed storage), so it must be handed to the client and not cached or logged.
         Raises ``StorageError`` if the link cannot be issued.
         """
         ...
@@ -188,9 +187,7 @@ class StorageNotSupportedError(NotImplementedError):
 class ObjectStorageProtocol(Protocol):
     """Object-level operations used by the admin library router (#96).
 
-    ``ManagedStorage`` implements all of these (with PUB-045 metering inside);
-    ``DropboxStorage`` raises ``StorageNotSupportedError`` — the library UI is
-    managed-storage-only by design.
+    ``ManagedStorage`` implements all of these (with PUB-045 metering inside).
     """
 
     async def list_objects(self, prefix: str, cursor: str | None = None, limit: int = 1000) -> dict[str, Any]:

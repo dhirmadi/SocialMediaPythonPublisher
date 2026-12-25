@@ -21,7 +21,7 @@ from unittest.mock import patch
 import pytest
 from caption_pipeline_fakes import MANAGED_STORAGE_ENV
 
-from .conftest import FakeS3
+from .conftest import R2_ENDPOINT, FakeS3
 
 
 def _base_env(tmp_path: Any) -> dict[str, str]:
@@ -48,36 +48,6 @@ def csp_managed_app(managed_real_app: Callable[..., FakeS3]) -> None:
     managed_real_app(env=_NO_AUTH0)
 
 
-@pytest.fixture
-def dropbox_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[None]:
-    env = _base_env(tmp_path) | {
-        "STORAGE_PROVIDER": "dropbox",
-        "DROPBOX_APP_KEY": "k",
-        "DROPBOX_APP_SECRET": "s",
-        "DROPBOX_REFRESH_TOKEN": "r",
-    }
-    for key, value in env.items():
-        monkeypatch.setenv(key, value)
-    for key in ("ORCHESTRATOR_BASE_URL", "DATABASE_URL", "CONFIG_PATH"):
-        monkeypatch.delenv(key, raising=False)
-    from publisher_v2.config.source import get_config_source
-    from publisher_v2.web.app import get_service
-
-    get_config_source.cache_clear()
-    get_service.cache_clear()
-    with patch("publisher_v2.services.storage.dropbox.Dropbox"):
-        yield
-    get_config_source.cache_clear()
-    get_service.cache_clear()
-    # Re-prime the standalone singleton while this fixture's env is still set.
-    # tests/web/test_web_settings_voice_profile.py builds no service of its own and reuses whatever the
-    # get_service lru_cache happens to hold; clearing it without re-priming fails
-    # 6 tests there with "required env vars not set". Pre-existing isolation debt,
-    # not introduced here — noted as a follow-up on #128.
-    with contextlib.suppress(Exception):
-        get_service()
-
-
 def _has_blanket_https(csp: str) -> bool:
     """True when any directive still carries the bare ``https:`` source."""
     return any(token == "https:" for directive in csp.split(";") for token in directive.split())
@@ -94,23 +64,14 @@ def _csp() -> str:
     return response.headers["Content-Security-Policy"]
 
 
-@pytest.mark.parametrize(
-    ("app_fixture", "storage_host"),
-    [
-        pytest.param(
-            "csp_managed_app", "accountid.r2.cloudflarestorage.com", id="managed_storage_origin_replaces_blanket_https"
-        ),
-        pytest.param("dropbox_app", "dropboxusercontent.com", id="dropbox_content_host_is_allowed_not_all_of_https"),
-    ],
-)
-def test_storage_host_is_allowed_not_all_of_https(
-    request: pytest.FixtureRequest, app_fixture: str, storage_host: str
-) -> None:
-    """Managed storage and Dropbox each allow their own content host in the CSP, never all of https:."""
-    request.getfixturevalue(app_fixture)
+def test_storage_host_is_allowed_not_all_of_https(csp_managed_app: None) -> None:
+    """Managed storage allows its own content host in the CSP, never all of https:."""
     csp = _csp()
 
-    assert storage_host in csp
+    directives = {name: sources for name, *sources in (part.split() for part in csp.split(";") if part.strip())}
+    # Whole source tokens: a substring match would accept the host in any directive or inside a longer host.
+    assert directives["img-src"].count(R2_ENDPOINT) == 1, csp
+    assert directives["connect-src"].count(R2_ENDPOINT) == 1, csp
     assert not _has_blanket_https(csp), csp
 
 
@@ -189,13 +150,11 @@ class TestPerTenantOrigins:
     """
 
     @staticmethod
-    def _config(endpoint: str | None):
-        from caption_pipeline_fakes import DROPBOX_SECTION, make_app_config
+    def _config(endpoint: str):
+        from caption_pipeline_fakes import make_app_config
 
         from publisher_v2.config.schema import ManagedStorageConfig
 
-        if endpoint is None:
-            return make_app_config(dropbox=DROPBOX_SECTION, content={"archive": True})
         return make_app_config(
             managed=ManagedStorageConfig(
                 access_key_id="k", secret_access_key="s", endpoint_url=endpoint, bucket="b", region="auto"
@@ -208,11 +167,11 @@ class TestPerTenantOrigins:
 
         tenant_a = self._config("https://a-account.r2.cloudflarestorage.com")
         tenant_b = self._config("https://b-account.r2.cloudflarestorage.com")
-        tenant_dropbox = self._config(None)
+        tenant_without_endpoint = self._config("")
 
         assert storage_origins_for_config(tenant_a) == ["https://a-account.r2.cloudflarestorage.com"]
         assert storage_origins_for_config(tenant_b) == ["https://b-account.r2.cloudflarestorage.com"]
-        assert storage_origins_for_config(tenant_dropbox) == ["https://*.dropboxusercontent.com"]
+        assert storage_origins_for_config(tenant_without_endpoint) == []
 
     def test_the_request_scoped_config_wins_over_the_startup_snapshot(self) -> None:
         """A tenant's config must never be overridden by the instance-level value."""

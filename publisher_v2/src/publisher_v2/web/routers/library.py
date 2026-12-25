@@ -1,6 +1,6 @@
 """Admin Library API router — CRUD for managed storage objects.
 
-Only active when the instance uses managed storage (config.managed is not None).
+Only active when the library feature is enabled (features.library_enabled).
 All endpoints require require_auth + require_admin.
 """
 
@@ -205,10 +205,10 @@ class LibraryMoveResponse(BaseModel):
 
 def _check_library_available(service: WebImageService) -> None:
     """Raise 404 if library is not available for this instance."""
-    if service.config.managed is None or not service.config.features.library_enabled:
+    if not service.config.features.library_enabled:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Library not available for Dropbox instances",
+            detail="Library is not available for this instance",
         )
 
 

@@ -102,8 +102,7 @@ def _is_transient_s3_error(exc: BaseException) -> bool:
     ``except (ClientError, EndpointConnectionError, BotoConnectionError) as exc:
     raise StorageError(...) from exc`` *inside* the coroutine tenacity decorates, so this
     predicate is handed the ``StorageError`` wrapper, never the botocore exception. Unwrap
-    ``__cause__`` first — exactly like ``_is_retryable_dropbox_error`` in ``services/storage.py``
-    (#132) — or the retry layer never fires.
+    ``__cause__`` first, or the retry layer never fires.
     """
     if isinstance(exc, StorageError):
         cause = exc.__cause__
@@ -241,9 +240,9 @@ class ManagedStorage:
     def _is_immediate_child_object_key(folder: str, key: str) -> bool:
         """True if key is a direct object under folder (not in a nested sub-prefix).
 
-        Matches Dropbox ``list_folder`` semantics: only files in the given folder,
-        excluding keys like ``{folder}/archive/photo.jpg`` whose basename would
-        collide with ``{folder}/photo.jpg`` in a flat filename list.
+        Only files in the given folder count, excluding keys like
+        ``{folder}/archive/photo.jpg`` whose basename would collide with
+        ``{folder}/photo.jpg`` in a flat filename list.
         """
         prefix = f"{folder.strip('/')}/"
         if not key.startswith(prefix):

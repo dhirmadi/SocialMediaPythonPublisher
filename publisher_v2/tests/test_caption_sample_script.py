@@ -15,8 +15,10 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
+from caption_pipeline_fakes import MANAGED_STORAGE_ENV
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -795,3 +797,25 @@ class TestTheHistoryProbeReadsTheSignature:
         """The worker then dies on image 1 and the run's own abort stops it there."""
         mod = _module()
         assert mod._baseline_takes_history(tmp_path / "nothing") is True
+
+
+def test_pub056_sample_placeholders_load_managed_storage(monkeypatch) -> None:
+    """PUB-056 AC5: with only the API key set, the script's config is managed storage it never calls."""
+    from publisher_v2.config.loader import load_application_config
+
+    mod = _module()
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    # Really absent, so a placeholder the script lacks fails the load; no .env file may fill it in.
+    monkeypatch.setattr("publisher_v2.config.loader.load_dotenv", lambda *args, **kwargs: False)
+    for name in {*mod._UNUSED_ENV_PLACEHOLDERS, *MANAGED_STORAGE_ENV}:
+        monkeypatch.setenv(name, "")  # records an undo for what the script writes to os.environ
+        monkeypatch.delenv(name)
+    s3_clients: list[object] = []
+    monkeypatch.setattr("boto3.client", lambda *args, **kwargs: s3_clients.append((args, kwargs)))
+
+    mod._fill_unused_env()
+    config = load_application_config()
+
+    assert config.managed is not None
+    assert (urlsplit(config.managed.endpoint_url).hostname or "").endswith(".invalid")
+    assert s3_clients == []

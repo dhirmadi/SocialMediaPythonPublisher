@@ -193,7 +193,7 @@ class WorkflowOrchestrator:
     ) -> _ImageSelection:
         """Select the next image to publish, applying dedup logic.
 
-        Uses Dropbox metadata-based dedup when a real Dropbox client is available,
+        Uses content-hash dedup from the listing when the storage supports it,
         otherwise falls back to the legacy SHA256-only path (test/dummy storages).
         """
         image_folder = self.config.storage_paths.image_folder
@@ -1714,7 +1714,7 @@ class WorkflowOrchestrator:
         """Internal helper for Keep/Remove-style curation actions.
 
         When preview_mode or dry_run is True, this prints a human-readable
-        description of the intended move and performs no Dropbox operations.
+        description of the intended move and performs no storage operations.
         """
         if not target_subfolder:
             raise StorageError(f"Cannot {action} image {filename!r}: target subfolder is not configured")
@@ -1735,7 +1735,7 @@ class WorkflowOrchestrator:
             )
             return
 
-        # Live move via Dropbox server-side move.
+        # Live move via a server-side storage move.
         log_json(
             self.logger,
             logging.INFO,

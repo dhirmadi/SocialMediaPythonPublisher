@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from caption_pipeline_fakes import DROPBOX_SECTION, make_app_config
+from caption_pipeline_fakes import make_app_config
 
 from publisher_v2.config.schema import (
     FeaturesConfig,
@@ -57,17 +57,6 @@ class TestLibraryEnabledFeatureFlag:
             storage_paths={"image_folder": "tenant/instance"},
             content={"archive": True},
         )
-
-        from publisher_v2.config.loader import resolve_library_enabled_env
-
-        result = resolve_library_enabled_env(cfg.managed is not None)
-        assert result is False
-
-    def test_library_disabled_for_dropbox(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """When config.managed is None (Dropbox-only), library_enabled stays False."""
-        monkeypatch.delenv("FEATURE_LIBRARY", raising=False)
-
-        cfg = make_app_config(dropbox=DROPBOX_SECTION, content={"archive": True})
 
         from publisher_v2.config.loader import resolve_library_enabled_env
 

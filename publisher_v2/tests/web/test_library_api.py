@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from admin_identity import ADMIN_EMAIL
 from fastapi.testclient import TestClient
 
 # ---------------------------------------------------------------------------
@@ -16,41 +14,13 @@ from fastapi.testclient import TestClient
 pytestmark = pytest.mark.usefixtures("_clear_rate_limit")
 
 
-@pytest.fixture
-def dropbox_app(monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]:
-    """TestClient with Dropbox-only config (no managed storage)."""
-    monkeypatch.setenv("WEB_AUTH_TOKEN", "test-token")
-    monkeypatch.setenv("AUTH0_DOMAIN", "test.auth0.com")
-    monkeypatch.setenv("AUTH0_CLIENT_ID", "cid")
-    monkeypatch.setenv("AUTH0_CLIENT_SECRET", "cs")
-    monkeypatch.setenv("ADMIN_LOGIN_EMAILS", ADMIN_EMAIL)
-    monkeypatch.setenv("WEB_SESSION_SECRET", "test-secret")
-    monkeypatch.setenv("WEB_SECURE_COOKIES", "false")
-    monkeypatch.setenv("WEB_DEBUG", "true")
-    monkeypatch.delenv("ORCHESTRATOR_BASE_URL", raising=False)
-
-    mock_service = MagicMock()
-    mock_service.config.managed = None  # Dropbox-only
-    mock_service.config.features.library_enabled = False
-
-    from publisher_v2.web.app import app
-    from publisher_v2.web.dependencies import get_request_service
-
-    app.dependency_overrides[get_request_service] = lambda: mock_service
-
-    client = TestClient(app)
-    yield client
-
-    app.dependency_overrides.clear()
-
-
 # ---------------------------------------------------------------------------
 # AC9: GET /api/library/objects
 # ---------------------------------------------------------------------------
 
 
 class TestListObjects:
-    """AC9: List objects - managed returns paginated list, Dropbox returns 404."""
+    """AC9: List objects - paginated list, or 404 when the library is off."""
 
     def test_list_objects_managed(self, managed_app: TestClient, admin_headers: dict, admin_cookies: dict) -> None:
         """Managed instance returns object list."""
@@ -73,9 +43,13 @@ class TestListObjects:
         assert "objects" in data
         assert len(data["objects"]) == 1
 
-    def test_list_objects_404_dropbox(self, dropbox_app: TestClient, admin_headers: dict, admin_cookies: dict) -> None:
-        """Dropbox-only instance returns 404."""
-        res = dropbox_app.get(
+    def test_list_objects_404_when_library_is_off(
+        self, managed_app: TestClient, library_service: MagicMock, admin_headers: dict, admin_cookies: dict
+    ) -> None:
+        """An instance with the library switched off returns 404."""
+        library_service.config.features.library_enabled = False
+
+        res = managed_app.get(
             "/api/library/objects",
             headers=admin_headers,
             cookies=admin_cookies,

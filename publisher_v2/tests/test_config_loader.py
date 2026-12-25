@@ -296,16 +296,15 @@ def test_library_enabled_populated_by_loader(valid_env_vars, monkeypatch):
     assert cfg.features.library_enabled is True
 
 
-def test_library_enabled_defaults_false_without_managed(valid_env_vars, monkeypatch):
-    """Dropbox-only instance without FEATURE_LIBRARY: library stays off."""
-    monkeypatch.delenv("STORAGE_PROVIDER")
-    monkeypatch.setenv("DROPBOX_APP_KEY", "test_key")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "test_secret")
-    monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "test_refresh")
+@pytest.mark.parametrize(("flag", "expected"), [(None, True), ("false", False)])
+def test_library_enabled_follows_managed_storage_unless_switched_off(valid_env_vars, monkeypatch, flag, expected):
+    """Managed storage turns the library on by itself; FEATURE_LIBRARY=false still wins."""
     monkeypatch.delenv("FEATURE_LIBRARY", raising=False)
+    if flag is not None:
+        monkeypatch.setenv("FEATURE_LIBRARY", flag)
 
     cfg = load_application_config()
-    assert cfg.features.library_enabled is False
+    assert cfg.features.library_enabled is expected
 
 
 # --- #131: voice matching defaults on through the real loader when a profile exists ---

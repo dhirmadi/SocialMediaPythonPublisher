@@ -1,7 +1,7 @@
 """Shared httpx.AsyncClient pool for service-level HTTP calls.
 
 Why this exists: Vision image downloads were previously opening + tearing down
-a fresh TLS connection on every analyze call. With Dropbox CDN that's a
+a fresh TLS connection on every analyze call. That is a
 150–400 ms handshake per image. A shared client with keep-alive amortizes the
 cost and provides a single place to tune timeouts and pool limits.
 

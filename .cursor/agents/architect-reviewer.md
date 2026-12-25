@@ -16,7 +16,7 @@ Ensure the document:
   heavy abstractions. Avoid unnecessary layers, indirection, or generalization the current feature
   does not clearly need.
 - **Maintains DRY and consistency**: reuse existing patterns, utilities, and modules where possible
-  (e.g., `WorkflowOrchestrator`, `AIService`, Dropbox/storage helpers, preview utilities). Call out
+  (e.g., `WorkflowOrchestrator`, `AIService`, storage helpers, preview utilities). Call out
   duplicated logic, duplicated config, or redundant concepts that should be unified.
 - **Respects project and code rules** — enforce the repo's V2 rules from `.cursor/rules/*.mdc`
   (canonical) and `docs_v2/**` (canonical docs) at a high level:
@@ -40,7 +40,7 @@ Ensure the document:
 3. **Check DRY and reuse**: point out duplicated behavior/config/logic already covered elsewhere
    in V2; recommend the specific modules/patterns/flows to hook into instead.
 4. **Check alignment with repo rules**: call out conflicts with V2 architecture boundaries, AI/rate
-   limiting integration, preview mode guarantees, Dropbox-as-source-of-truth, sidecar schema
+   limiting integration, preview mode guarantees, managed-storage-as-source-of-truth, sidecar schema
    stability, web/admin security rules, structured logging/redaction, or exact test-name
    traceability. Flag anything that might break existing CLI/web contracts or backward
    compatibility.

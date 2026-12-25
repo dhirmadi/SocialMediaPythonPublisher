@@ -14,23 +14,6 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 
-class DropboxCredentials(BaseModel):
-    """Dropbox OAuth secret bundle.
-
-    ``refresh_token`` is long-lived and is exchanged for short-lived access
-    tokens by the storage service. ``expires_at`` is an ISO-8601 timestamp for
-    the refresh token itself when the grant is time-boxed, and ``None`` when it
-    does not expire.
-    """
-
-    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
-
-    provider: Literal["dropbox"]
-    version: str
-    refresh_token: str
-    expires_at: str | None = None
-
-
 class OpenAICredentials(BaseModel):
     """OpenAI API secret bundle used by the Vision/caption services."""
 
@@ -85,6 +68,4 @@ class ManagedStorageCredentials(BaseModel):
 
 
 #: Discriminated union of every credential shape the orchestrator can return.
-CredentialPayload = (
-    DropboxCredentials | OpenAICredentials | TelegramCredentials | SMTPCredentials | ManagedStorageCredentials
-)
+CredentialPayload = OpenAICredentials | TelegramCredentials | SMTPCredentials | ManagedStorageCredentials
