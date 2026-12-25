@@ -22,15 +22,13 @@ from typing import Any
 
 import httpx
 import pytest
+from caption_pipeline_fakes import managed_credential_reply
 
 from publisher_v2.config.orchestrator_client import OrchestratorClient
 from publisher_v2.config.source import OrchestratorConfigSource
 from publisher_v2.core.exceptions import OrchestratorUnavailableError, TenantNotFoundError
 
 Handler = Callable[[httpx.Request], Awaitable[httpx.Response]]
-
-# The Dropbox app credentials come from the environment (root conftest fixture).
-pytestmark = pytest.mark.usefixtures("mock_dropbox_env")
 
 RUNTIME_TTL_SECONDS = 600
 NEGATIVE_TTL_SECONDS = 60
@@ -81,7 +79,7 @@ def _runtime_payload() -> dict[str, Any]:
                 "remove_enabled": True,
                 "auto_view_enabled": False,
             },
-            "storage": {"provider": "dropbox", "credentials_ref": STORAGE_REF, "paths": {"root": STORAGE_ROOT}},
+            "storage": {"provider": "managed", "credentials_ref": STORAGE_REF, "paths": {"root": STORAGE_ROOT}},
             "publishers": [],
             "ai": {"credentials_ref": AI_REF, "vision_model": "gpt-4o", "caption_model": "gpt-4o-mini"},
             "content": {"archive": True, "debug": False, "hashtag_string": "#x"},
@@ -119,9 +117,7 @@ class _Orchestrator:
                 payload["config"]["storage"]["paths"]["archive"] = "../elsewhere"
                 return httpx.Response(200, json=payload)
         if request.url.path == "/v1/credentials/resolve":
-            return httpx.Response(
-                200, json={"provider": "dropbox", "version": "v1", "refresh_token": "rt", "expires_at": None}
-            )
+            return httpx.Response(200, json=managed_credential_reply())
         return httpx.Response(500, json={"error": "unexpected"})
 
 

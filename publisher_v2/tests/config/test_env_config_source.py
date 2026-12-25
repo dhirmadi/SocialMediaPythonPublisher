@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from caption_pipeline_fakes import MANAGED_STORAGE_ENV
 
 from publisher_v2.config.source import EnvConfigSource
 from publisher_v2.core.exceptions import TenantNotFoundError
@@ -10,9 +11,8 @@ def _minimal_env_first(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STORAGE_PATHS", '{"root": "/Photos"}')
     monkeypatch.setenv("PUBLISHERS", "[]")
     monkeypatch.setenv("OPENAI_SETTINGS", "{}")
-    monkeypatch.setenv("DROPBOX_APP_KEY", "test_app_key")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "test_app_secret")
-    monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "test_refresh_token")
+    for key, value in MANAGED_STORAGE_ENV.items():
+        monkeypatch.setenv(key, value)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-key-for-testing-purposes-only")
 
 

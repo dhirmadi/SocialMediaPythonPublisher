@@ -15,7 +15,34 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from caption_pipeline_fakes import FAKE_IMAGE_BYTES
+from caption_pipeline_fakes import FAKE_IMAGE_BYTES, MANAGED_STORAGE_ENV
+
+from .conftest import FakeS3
+
+
+def _managed_service(monkeypatch: pytest.MonkeyPatch):
+    """The real standalone service on managed storage over ``FakeS3``, with the listing and download stubbed."""
+    env = {
+        "STORAGE_PATHS": '{"root": "/Photos", "archive": "archive"}',
+        "PUBLISHERS": "[]",
+        "OPENAI_SETTINGS": "{}",
+        "OPENAI_API_KEY": "sk-test",  # pragma: allowlist secret
+        **MANAGED_STORAGE_ENV,
+    }
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    s3 = FakeS3()
+    monkeypatch.setattr("publisher_v2.services.managed_storage.boto3.client", lambda *a, **k: s3)
+
+    from publisher_v2.web.service import WebImageService
+
+    service = WebImageService()
+    # #91 (SEC-11): filename ops validate against the image listing.
+    service.storage.list_images_with_hashes = AsyncMock(  # type: ignore[method-assign]
+        return_value=[("test.jpg", ""), ("nonexistent.jpg", "")]
+    )
+    service.storage.download_image = AsyncMock(return_value=FAKE_IMAGE_BYTES)  # type: ignore[method-assign]
+    return service
 
 
 class TestWebImageServiceConfigPath:
@@ -49,24 +76,9 @@ class TestWebImageServiceTTLParsing:
     def test_uses_env_ttl_when_valid(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
         """Verify WebImageService uses WEB_IMAGE_CACHE_TTL_SECONDS from env when valid."""
         monkeypatch.setenv("WEB_IMAGE_CACHE_TTL_SECONDS", "120")
-        monkeypatch.setenv("STORAGE_PATHS", '{"root": "/Photos", "archive": "archive"}')
-        monkeypatch.setenv("PUBLISHERS", "[]")
-        monkeypatch.setenv("OPENAI_SETTINGS", "{}")
-        monkeypatch.setenv("DROPBOX_APP_KEY", "test_key")
-        monkeypatch.setenv("DROPBOX_APP_SECRET", "test_secret")
-        monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "test_refresh")
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        service = _managed_service(monkeypatch)
 
-        # Patch Dropbox client to avoid real API calls
-        with patch("publisher_v2.services.storage.dropbox.Dropbox"):
-            from publisher_v2.web.service import WebImageService
-
-            service = WebImageService()
-            # #91 (SEC-11): filename ops validate against the image listing.
-            service.storage.list_images = AsyncMock(return_value=["test.jpg", "nonexistent.jpg"])  # type: ignore[method-assign]
-            service.storage.download_image = AsyncMock(return_value=FAKE_IMAGE_BYTES)  # type: ignore[method-assign]
-
-            assert service._image_cache_ttl_seconds == 120.0
+        assert service._image_cache_ttl_seconds == 120.0
 
     @pytest.mark.parametrize(
         "ttl",
@@ -78,24 +90,10 @@ class TestWebImageServiceTTLParsing:
     def test_uses_default_ttl_when_env_unusable(self, monkeypatch: pytest.MonkeyPatch, tmp_path, ttl) -> None:
         """Verify WebImageService uses the default TTL when the env value is invalid or negative."""
         monkeypatch.setenv("WEB_IMAGE_CACHE_TTL_SECONDS", ttl)
-        monkeypatch.setenv("STORAGE_PATHS", '{"root": "/Photos", "archive": "archive"}')
-        monkeypatch.setenv("PUBLISHERS", "[]")
-        monkeypatch.setenv("OPENAI_SETTINGS", "{}")
-        monkeypatch.setenv("DROPBOX_APP_KEY", "test_key")
-        monkeypatch.setenv("DROPBOX_APP_SECRET", "test_secret")
-        monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "test_refresh")
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        service = _managed_service(monkeypatch)
 
-        with patch("publisher_v2.services.storage.dropbox.Dropbox"):
-            from publisher_v2.web.service import WebImageService
-
-            service = WebImageService()
-            # #91 (SEC-11): filename ops validate against the image listing.
-            service.storage.list_images = AsyncMock(return_value=["test.jpg", "nonexistent.jpg"])  # type: ignore[method-assign]
-            service.storage.download_image = AsyncMock(return_value=FAKE_IMAGE_BYTES)  # type: ignore[method-assign]
-
-            # Should use the default from static config, not crash
-            assert service._image_cache_ttl_seconds > 0
+        # Should use the default from static config, not crash
+        assert service._image_cache_ttl_seconds > 0
 
 
 class TestGetImageDetailsExceptionHandling:
@@ -104,27 +102,13 @@ class TestGetImageDetailsExceptionHandling:
     @pytest.mark.asyncio
     async def test_raises_file_not_found_on_storage_error(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
         """Verify get_image_details raises FileNotFoundError on storage errors."""
-        monkeypatch.setenv("STORAGE_PATHS", '{"root": "/Photos", "archive": "archive"}')
-        monkeypatch.setenv("PUBLISHERS", "[]")
-        monkeypatch.setenv("OPENAI_SETTINGS", "{}")
-        monkeypatch.setenv("DROPBOX_APP_KEY", "test_key")
-        monkeypatch.setenv("DROPBOX_APP_SECRET", "test_secret")
-        monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "test_refresh")
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        service = _managed_service(monkeypatch)
 
-        with patch("publisher_v2.services.storage.dropbox.Dropbox"):
-            from publisher_v2.web.service import WebImageService
+        # Mock storage to raise an error
+        service.storage.get_temporary_link = AsyncMock(side_effect=Exception("Storage error"))  # type: ignore[method-assign]
 
-            service = WebImageService()
-            # #91 (SEC-11): filename ops validate against the image listing.
-            service.storage.list_images = AsyncMock(return_value=["test.jpg", "nonexistent.jpg"])  # type: ignore[method-assign]
-            service.storage.download_image = AsyncMock(return_value=FAKE_IMAGE_BYTES)  # type: ignore[method-assign]
-
-            # Mock storage to raise an error
-            service.storage.get_temporary_link = AsyncMock(side_effect=Exception("Storage error"))  # type: ignore[method-assign]
-
-            with pytest.raises(FileNotFoundError, match="not found"):
-                await service.get_image_details("nonexistent.jpg")
+        with pytest.raises(FileNotFoundError, match="not found"):
+            await service.get_image_details("nonexistent.jpg")
 
 
 class TestGetThumbnailSizeMapping:
@@ -133,60 +117,33 @@ class TestGetThumbnailSizeMapping:
     @pytest.mark.asyncio
     async def test_maps_known_thumbnail_sizes(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
         """Verify get_thumbnail correctly maps size strings to ThumbnailSize enums."""
-        monkeypatch.setenv("STORAGE_PATHS", '{"root": "/Photos", "archive": "archive"}')
-        monkeypatch.setenv("PUBLISHERS", "[]")
-        monkeypatch.setenv("OPENAI_SETTINGS", "{}")
-        monkeypatch.setenv("DROPBOX_APP_KEY", "test_key")
-        monkeypatch.setenv("DROPBOX_APP_SECRET", "test_secret")
-        monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "test_refresh")
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        service = _managed_service(monkeypatch)
 
-        with patch("publisher_v2.services.storage.dropbox.Dropbox"):
-            from publisher_v2.web.service import WebImageService
+        # Mock storage get_thumbnail_with_etag (what the service calls on managed storage)
+        service.storage.get_thumbnail_with_etag = AsyncMock(return_value=(b"thumbnail_bytes", ""))  # type: ignore[method-assign]
 
-            service = WebImageService()
-            # #91 (SEC-11): filename ops validate against the image listing.
-            service.storage.list_images = AsyncMock(return_value=["test.jpg", "nonexistent.jpg"])  # type: ignore[method-assign]
-            service.storage.download_image = AsyncMock(return_value=FAKE_IMAGE_BYTES)  # type: ignore[method-assign]
-
-            # Mock storage get_thumbnail
-            service.storage.get_thumbnail = AsyncMock(return_value=b"thumbnail_bytes")  # type: ignore[method-assign]
-
-            # Test different size mappings
-            for size_str in ["w256h256", "w480h320", "w640h480", "w960h640", "w1024h768"]:
-                result = await service.get_thumbnail("test.jpg", size=size_str)
-                assert result == b"thumbnail_bytes"
+        # Test different size mappings
+        for size_str in ["w256h256", "w480h320", "w640h480", "w960h640", "w1024h768"]:
+            result = await service.get_thumbnail("test.jpg", size=size_str)
+            assert result == b"thumbnail_bytes"
 
     @pytest.mark.asyncio
     async def test_defaults_to_w960h640_for_unknown_size(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
         """Verify get_thumbnail defaults to w960h640 for unknown size strings."""
-        monkeypatch.setenv("STORAGE_PATHS", '{"root": "/Photos", "archive": "archive"}')
-        monkeypatch.setenv("PUBLISHERS", "[]")
-        monkeypatch.setenv("OPENAI_SETTINGS", "{}")
-        monkeypatch.setenv("DROPBOX_APP_KEY", "test_key")
-        monkeypatch.setenv("DROPBOX_APP_SECRET", "test_secret")
-        monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "test_refresh")
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        from publisher_v2.services.storage_protocol import ThumbnailSize
 
-        with patch("publisher_v2.services.storage.dropbox.Dropbox"):
-            from publisher_v2.services.storage_protocol import ThumbnailSize
-            from publisher_v2.web.service import WebImageService
+        service = _managed_service(monkeypatch)
 
-            service = WebImageService()
-            # #91 (SEC-11): filename ops validate against the image listing.
-            service.storage.list_images = AsyncMock(return_value=["test.jpg", "nonexistent.jpg"])  # type: ignore[method-assign]
-            service.storage.download_image = AsyncMock(return_value=FAKE_IMAGE_BYTES)  # type: ignore[method-assign]
+        # Mock storage get_thumbnail_with_etag (what the service calls on managed storage)
+        service.storage.get_thumbnail_with_etag = AsyncMock(return_value=(b"thumbnail_bytes", ""))  # type: ignore[method-assign]
 
-            # Mock storage get_thumbnail
-            service.storage.get_thumbnail = AsyncMock(return_value=b"thumbnail_bytes")  # type: ignore[method-assign]
+        # Test unknown size
+        result = await service.get_thumbnail("test.jpg", size="unknown_size")
+        assert result == b"thumbnail_bytes"
 
-            # Test unknown size
-            result = await service.get_thumbnail("test.jpg", size="unknown_size")
-            assert result == b"thumbnail_bytes"
-
-            # Verify default size was used
-            call_kwargs = service.storage.get_thumbnail.call_args.kwargs
-            assert call_kwargs.get("size") == ThumbnailSize.W960H640
+        # Verify default size was used
+        call_kwargs = service.storage.get_thumbnail_with_etag.call_args.kwargs
+        assert call_kwargs.get("size") == ThumbnailSize.W960H640
 
 
 class TestAnalyzeAndCaptionSdCaptionFallback:
@@ -195,45 +152,32 @@ class TestAnalyzeAndCaptionSdCaptionFallback:
     @pytest.mark.asyncio
     async def test_falls_back_to_legacy_caption_on_sd_error(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
         """Verify analyze_and_caption falls back to legacy caption when sd_caption fails."""
-        monkeypatch.setenv("STORAGE_PATHS", '{"root": "/Photos", "archive": "archive"}')
-        monkeypatch.setenv("PUBLISHERS", "[]")
-        monkeypatch.setenv("OPENAI_SETTINGS", "{}")
-        monkeypatch.setenv("DROPBOX_APP_KEY", "test_key")
-        monkeypatch.setenv("DROPBOX_APP_SECRET", "test_secret")
-        monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "test_refresh")
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        from publisher_v2.core.models import ImageAnalysis
 
-        with patch("publisher_v2.services.storage.dropbox.Dropbox"):
-            from publisher_v2.core.models import ImageAnalysis
-            from publisher_v2.web.service import WebImageService
+        service = _managed_service(monkeypatch)
 
-            service = WebImageService()
-            # #91 (SEC-11): filename ops validate against the image listing.
-            service.storage.list_images = AsyncMock(return_value=["test.jpg", "nonexistent.jpg"])  # type: ignore[method-assign]
-            service.storage.download_image = AsyncMock(return_value=FAKE_IMAGE_BYTES)  # type: ignore[method-assign]
+        # Mock storage methods
+        service.storage.get_temporary_link = AsyncMock(return_value="http://temp")  # type: ignore[method-assign]
+        service.storage.download_sidecar_if_exists = AsyncMock(return_value=None)  # type: ignore[method-assign]
 
-            # Mock storage methods
-            service.storage.get_temporary_link = AsyncMock(return_value="http://temp")  # type: ignore[method-assign]
-            service.storage.download_sidecar_if_exists = AsyncMock(return_value=None)  # type: ignore[method-assign]
+        # Mock AI service - pair fails, fallback succeeds
+        analysis = ImageAnalysis(
+            description="Test",
+            mood="neutral",
+            tags=["test"],
+            nsfw=False,
+            safety_labels=[],
+        )
+        service.ai_service.analyzer.analyze = AsyncMock(return_value=(analysis, None))  # type: ignore[method-assign, union-attr]
+        service.ai_service.create_caption_pair_from_analysis = AsyncMock(side_effect=Exception("SD caption failed"))  # type: ignore[method-assign, union-attr]
+        # PUB-041 follow-up: fallback now uses create_caption_from_analysis (reuses
+        # the already-computed analysis) and returns (caption, list[AIUsage]).
+        service.ai_service.create_caption_from_analysis = AsyncMock(return_value=("fallback caption", []))  # type: ignore[method-assign, union-attr]
 
-            # Mock AI service - pair fails, fallback succeeds
-            analysis = ImageAnalysis(
-                description="Test",
-                mood="neutral",
-                tags=["test"],
-                nsfw=False,
-                safety_labels=[],
-            )
-            service.ai_service.analyzer.analyze = AsyncMock(return_value=(analysis, None))  # type: ignore[method-assign, union-attr]
-            service.ai_service.create_caption_pair_from_analysis = AsyncMock(side_effect=Exception("SD caption failed"))  # type: ignore[method-assign, union-attr]
-            # PUB-041 follow-up: fallback now uses create_caption_from_analysis (reuses
-            # the already-computed analysis) and returns (caption, list[AIUsage]).
-            service.ai_service.create_caption_from_analysis = AsyncMock(return_value=("fallback caption", []))  # type: ignore[method-assign, union-attr]
+        result = await service.analyze_and_caption("test.jpg")
 
-            result = await service.analyze_and_caption("test.jpg")
-
-            assert result.caption == "fallback caption"
-            assert result.sd_caption is None
+        assert result.caption == "fallback caption"
+        assert result.sd_caption is None
 
 
 class TestAnalyzeAndCaptionSidecarWriteException:
@@ -242,56 +186,43 @@ class TestAnalyzeAndCaptionSidecarWriteException:
     @pytest.mark.asyncio
     async def test_continues_on_sidecar_write_failure(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
         """Verify analyze_and_caption continues when sidecar write fails."""
-        monkeypatch.setenv("STORAGE_PATHS", '{"root": "/Photos", "archive": "archive"}')
-        monkeypatch.setenv("PUBLISHERS", "[]")
-        monkeypatch.setenv("OPENAI_SETTINGS", "{}")
-        monkeypatch.setenv("DROPBOX_APP_KEY", "test_key")
-        monkeypatch.setenv("DROPBOX_APP_SECRET", "test_secret")
-        monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "test_refresh")
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        from publisher_v2.core.models import ImageAnalysis
 
-        with patch("publisher_v2.services.storage.dropbox.Dropbox"):
-            from publisher_v2.core.models import ImageAnalysis
-            from publisher_v2.web.service import WebImageService
+        service = _managed_service(monkeypatch)
 
-            service = WebImageService()
-            # #91 (SEC-11): filename ops validate against the image listing.
-            service.storage.list_images = AsyncMock(return_value=["test.jpg", "nonexistent.jpg"])  # type: ignore[method-assign]
-            service.storage.download_image = AsyncMock(return_value=FAKE_IMAGE_BYTES)  # type: ignore[method-assign]
+        # Mock storage methods
+        service.storage.get_temporary_link = AsyncMock(return_value="http://temp")  # type: ignore[method-assign]
+        service.storage.download_sidecar_if_exists = AsyncMock(return_value=None)  # type: ignore[method-assign]
 
-            # Mock storage methods
-            service.storage.get_temporary_link = AsyncMock(return_value="http://temp")  # type: ignore[method-assign]
-            service.storage.download_sidecar_if_exists = AsyncMock(return_value=None)  # type: ignore[method-assign]
+        # Mock AI service
+        analysis = ImageAnalysis(
+            description="Test",
+            mood="neutral",
+            tags=["test"],
+            nsfw=False,
+            safety_labels=[],
+        )
+        service.ai_service.analyzer.analyze = AsyncMock(return_value=(analysis, None))  # type: ignore[method-assign, union-attr]
+        service.ai_service.create_caption_pair_from_analysis = AsyncMock(return_value=("caption", "sd_caption", []))  # type: ignore[method-assign, union-attr]
+        ai = service.ai_service
+        ai.create_multi_caption_pair_from_analysis = AsyncMock(  # type: ignore[method-assign, union-attr]
+            return_value=({"generic": "caption"}, "sd_caption", [], {})  # PUB-051: + angles
+        )
+        # Keep a multi-path failure from reaching the real OpenAI client via the fallback.
+        ai.create_caption_from_analysis = AsyncMock(  # type: ignore[method-assign, union-attr]
+            side_effect=AssertionError("caption-only fallback ran; the multi-caption path failed")
+        )
 
-            # Mock AI service
-            analysis = ImageAnalysis(
-                description="Test",
-                mood="neutral",
-                tags=["test"],
-                nsfw=False,
-                safety_labels=[],
-            )
-            service.ai_service.analyzer.analyze = AsyncMock(return_value=(analysis, None))  # type: ignore[method-assign, union-attr]
-            service.ai_service.create_caption_pair_from_analysis = AsyncMock(return_value=("caption", "sd_caption", []))  # type: ignore[method-assign, union-attr]
-            ai = service.ai_service
-            ai.create_multi_caption_pair_from_analysis = AsyncMock(  # type: ignore[method-assign, union-attr]
-                return_value=({"generic": "caption"}, "sd_caption", [], {})  # PUB-051: + angles
-            )
-            # Keep a multi-path failure from reaching the real OpenAI client via the fallback.
-            ai.create_caption_from_analysis = AsyncMock(  # type: ignore[method-assign, union-attr]
-                side_effect=AssertionError("caption-only fallback ran; the multi-caption path failed")
-            )
+        # Mock sidecar generation to fail - the import is inside the method
+        with patch("publisher_v2.services.sidecar.generate_and_upload_sidecar") as mock_sidecar:
+            mock_sidecar.side_effect = Exception("Sidecar write failed")
 
-            # Mock sidecar generation to fail - the import is inside the method
-            with patch("publisher_v2.services.sidecar.generate_and_upload_sidecar") as mock_sidecar:
-                mock_sidecar.side_effect = Exception("Sidecar write failed")
+            result = await service.analyze_and_caption("test.jpg")
 
-                result = await service.analyze_and_caption("test.jpg")
-
-                # Should still return valid response despite sidecar failure
-                assert result.caption == "caption"
-                assert result.sd_caption == "sd_caption"
-                assert result.sidecar_written is False
+            # Should still return valid response despite sidecar failure
+            assert result.caption == "caption"
+            assert result.sd_caption == "sd_caption"
+            assert result.sidecar_written is False
 
 
 class TestListImages:
@@ -300,29 +231,17 @@ class TestListImages:
     @pytest.mark.asyncio
     async def test_returns_sorted_list(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
         """Verify list_images returns sorted filenames."""
-        monkeypatch.setenv("STORAGE_PATHS", '{"root": "/Photos", "archive": "archive"}')
-        monkeypatch.setenv("PUBLISHERS", "[]")
-        monkeypatch.setenv("OPENAI_SETTINGS", "{}")
-        monkeypatch.setenv("DROPBOX_APP_KEY", "test_key")
-        monkeypatch.setenv("DROPBOX_APP_SECRET", "test_secret")
-        monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "test_refresh")
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        service = _managed_service(monkeypatch)
 
-        with patch("publisher_v2.services.storage.dropbox.Dropbox"):
-            from publisher_v2.web.service import WebImageService
+        # Mock storage to return unsorted list
+        service.storage.list_images_with_hashes = AsyncMock(  # type: ignore[method-assign]
+            return_value=[("zebra.jpg", ""), ("apple.jpg", ""), ("mango.jpg", "")]
+        )
 
-            service = WebImageService()
-            # #91 (SEC-11): filename ops validate against the image listing.
-            service.storage.list_images = AsyncMock(return_value=["test.jpg", "nonexistent.jpg"])  # type: ignore[method-assign]
-            service.storage.download_image = AsyncMock(return_value=FAKE_IMAGE_BYTES)  # type: ignore[method-assign]
+        result = await service.list_images()
 
-            # Mock storage to return unsorted list
-            service.storage.list_images = AsyncMock(return_value=["zebra.jpg", "apple.jpg", "mango.jpg"])  # type: ignore[method-assign]
-
-            result = await service.list_images()
-
-            assert result["filenames"] == ["apple.jpg", "mango.jpg", "zebra.jpg"]
-            assert result["count"] == 3
+        assert result["filenames"] == ["apple.jpg", "mango.jpg", "zebra.jpg"]
+        assert result["count"] == 3
 
 
 # ---------------------------------------------------------------------------

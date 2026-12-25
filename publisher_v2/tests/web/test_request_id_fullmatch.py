@@ -18,7 +18,7 @@ from .conftest import RealAppEnv
 
 @pytest.fixture
 def real_app(real_app_env: Callable[..., RealAppEnv]) -> RealAppEnv:
-    """The real app on Dropbox storage, one image in the folder (``tests/web/conftest.py``)."""
+    """The real app on managed storage, one image in the folder (``tests/web/conftest.py``)."""
     return real_app_env()
 
 

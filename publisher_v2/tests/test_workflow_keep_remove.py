@@ -23,9 +23,7 @@ class _DummyPublisher(Publisher):
 
 @pytest.mark.asyncio
 async def test_keep_image_calls_storage_with_configured_folder() -> None:
-    cfg = make_app_config(
-        dropbox={"folder_remove": "remove"}, storage_paths={"folder_remove": "remove"}, content={"archive": True}
-    )
+    cfg = make_app_config(storage_paths={"folder_remove": "remove"}, content={"archive": True})
     storage = _DummyStorage()
     orchestrator = WorkflowOrchestrator(cfg, storage, stub_ai_service(), [])  # type: ignore[arg-type]
 
@@ -36,9 +34,7 @@ async def test_keep_image_calls_storage_with_configured_folder() -> None:
 
 @pytest.mark.asyncio
 async def test_remove_image_calls_storage_with_configured_folder() -> None:
-    cfg = make_app_config(
-        dropbox={"folder_remove": "remove"}, storage_paths={"folder_remove": "remove"}, content={"archive": True}
-    )
+    cfg = make_app_config(storage_paths={"folder_remove": "remove"}, content={"archive": True})
     storage = _DummyStorage()
     orchestrator = WorkflowOrchestrator(cfg, storage, stub_ai_service(), [])  # type: ignore[arg-type]
 
@@ -52,9 +48,7 @@ async def test_keep_remove_preview_mode_uses_preview_helper(capsys, caplog) -> N
     # #96: preview curation no longer print()s via preview helper; it emits log_json only
     import logging
 
-    cfg = make_app_config(
-        dropbox={"folder_remove": "remove"}, storage_paths={"folder_remove": "remove"}, content={"archive": True}
-    )
+    cfg = make_app_config(storage_paths={"folder_remove": "remove"}, content={"archive": True})
     storage = _DummyStorage()
     orchestrator = WorkflowOrchestrator(cfg, storage, stub_ai_service(), [])  # type: ignore[arg-type]
 
@@ -68,9 +62,7 @@ async def test_keep_remove_preview_mode_uses_preview_helper(capsys, caplog) -> N
 
 @pytest.mark.asyncio
 async def test_keep_remove_feature_disabled_raises() -> None:
-    cfg = make_app_config(
-        dropbox={"folder_remove": "remove"}, storage_paths={"folder_remove": "remove"}, content={"archive": True}
-    )
+    cfg = make_app_config(storage_paths={"folder_remove": "remove"}, content={"archive": True})
     cfg.features.keep_enabled = False
     cfg.features.remove_enabled = False
     storage = _DummyStorage()

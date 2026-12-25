@@ -5,7 +5,7 @@ Before PUB-132 a refused vision reply became an empty analysis: Analyze returned
 
 Everything runs through the real ``publisher_v2.web.app.app`` (``real_app_env``) with the real
 ``WebImageService``, ``AIService``, ``CaptionDraftStore`` (on in-memory SQLite) and ``UsageMeter``.
-Fakes sit at the external boundaries only: the Dropbox SDK client, the OpenAI client, and the
+Fakes sit at the external boundaries only: the S3 client, the OpenAI client, and the
 orchestrator client the usage meter posts to. The fallback pass is on.
 """
 
@@ -93,7 +93,7 @@ async def test_analyze_refused_returns_500_and_writes_nothing(
     """AC15: a forced re-analyze refused on both passes is a 500; the good sidecar and drafts stay as they were."""
     first = await client.post("/api/images/img.jpg/analyze")
     assert first.status_code == 200, first.text
-    good_sidecar = real_app.dropbox_files[SIDECAR]
+    good_sidecar = real_app.files[SIDECAR]
     drafts_before = await _drafts(drafts_db)
     assert drafts_before, "the good analyze stores a draft"
     calls_before = len(real_app.openai.calls)
@@ -105,7 +105,7 @@ async def test_analyze_refused_returns_500_and_writes_nothing(
     assert SENTINEL not in res.text
     new_calls = real_app.openai.calls[calls_before:]
     assert len(new_calls) == 2 and all(is_vision_call(c) for c in new_calls), "two vision passes, no caption call"
-    assert real_app.dropbox_files[SIDECAR] == good_sidecar, "the good sidecar was overwritten"
+    assert real_app.files[SIDECAR] == good_sidecar, "the good sidecar was overwritten"
     assert await _drafts(drafts_db) == drafts_before, "a caption draft was saved or superseded"
 
 

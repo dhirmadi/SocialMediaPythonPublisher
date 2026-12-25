@@ -4,6 +4,7 @@ import json
 
 import httpx
 import pytest
+from caption_pipeline_fakes import managed_credential_reply
 
 from publisher_v2.config.orchestrator_client import OrchestratorClient
 from publisher_v2.config.source import OrchestratorConfigSource
@@ -14,8 +15,6 @@ def _make_source(transport: httpx.MockTransport, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setenv("ORCHESTRATOR_BASE_URL", "https://orch.test")
     monkeypatch.setenv("ORCHESTRATOR_SERVICE_TOKEN", "svc-token")
     monkeypatch.setenv("ORCHESTRATOR_BASE_DOMAIN", "shibari.photo")
-    monkeypatch.setenv("DROPBOX_APP_KEY", "app_key")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "app_secret")
     # Prefer POST by default
     monkeypatch.setenv("ORCHESTRATOR_PREFER_POST", "true")
 
@@ -31,6 +30,14 @@ def _make_source(transport: httpx.MockTransport, monkeypatch: pytest.MonkeyPatch
 @pytest.mark.asyncio
 async def test_parses_schema_v2(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = {"runtime": 0, "resolve": 0}
+    # A distinct value per field, so a swapped or dropped mapping shows.
+    storage_credentials = {
+        "access_key_id": "reply-key-id",
+        "secret_access_key": "reply-secret",  # pragma: allowlist secret
+        "endpoint_url": "https://reply-endpoint.invalid",
+        "bucket": "reply-bucket",
+        "region": "reply-region",
+    }
 
     async def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/v1/runtime/by-host" and request.method == "POST":
@@ -54,7 +61,7 @@ async def test_parses_schema_v2(monkeypatch: pytest.MonkeyPatch) -> None:
                             "auto_view_enabled": False,
                         },
                         "storage": {
-                            "provider": "dropbox",
+                            "provider": "managed",
                             "credentials_ref": "db-ref",
                             "paths": {"root": "/Photos/xxx/2025"},
                         },
@@ -96,9 +103,7 @@ async def test_parses_schema_v2(monkeypatch: pytest.MonkeyPatch) -> None:
             assert request.headers.get("X-Tenant") == "xxx"
             body = json.loads(request.content.decode("utf-8"))
             assert body["credentials_ref"] == "db-ref"
-            return httpx.Response(
-                200, json={"provider": "dropbox", "version": "v1", "refresh_token": "rt", "expires_at": None}
-            )
+            return httpx.Response(200, json=managed_credential_reply(**storage_credentials))
         return httpx.Response(500, json={"error": "unexpected"})
 
     transport = httpx.MockTransport(handler)
@@ -107,8 +112,9 @@ async def test_parses_schema_v2(monkeypatch: pytest.MonkeyPatch) -> None:
     rc = await src.get_config("xxx.shibari.photo")
     assert rc.tenant == "xxx"
     assert rc.schema_version == 2
-    assert rc.config.dropbox is not None
-    assert rc.config.dropbox.image_folder == "/Photos/xxx/2025"
+    assert rc.config.managed is not None
+    assert rc.config.managed.model_dump() == storage_credentials
+    assert rc.config.storage_paths.image_folder == "/Photos/xxx/2025"
     assert rc.config.platforms.telegram_enabled is True
     assert rc.config.platforms.email_enabled is True
     assert rc.config.features.analyze_caption_enabled is True
@@ -137,7 +143,7 @@ def _email_publisher_runtime_payload(
             "auto_view_enabled": False,
         },
         "storage": {
-            "provider": "dropbox",
+            "provider": "managed",
             "credentials_ref": "db-ref",
             "paths": {"root": "/Photos/xxx/2025"},
         },
@@ -181,9 +187,7 @@ def _email_handler(payload: dict):
         if request.url.path == "/v1/runtime/by-host" and request.method == "POST":
             return httpx.Response(200, json=payload)
         if request.url.path == "/v1/credentials/resolve" and request.method == "POST":
-            return httpx.Response(
-                200, json={"provider": "dropbox", "version": "v1", "refresh_token": "rt", "expires_at": None}
-            )
+            return httpx.Response(200, json=managed_credential_reply())
         return httpx.Response(500, json={"error": "unexpected"})
 
     return handler
@@ -262,7 +266,7 @@ async def test_schema_v1_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
                     "config": {
                         "features": {"publish_enabled": True, "analyze_caption_enabled": True},
                         "storage": {
-                            "provider": "dropbox",
+                            "provider": "managed",
                             "credentials_ref": "db-ref",
                             "paths": {"root": "/Photos/xxx"},
                         },
@@ -270,9 +274,7 @@ async def test_schema_v1_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
                 },
             )
         if request.url.path == "/v1/credentials/resolve" and request.method == "POST":
-            return httpx.Response(
-                200, json={"provider": "dropbox", "version": "v1", "refresh_token": "rt", "expires_at": None}
-            )
+            return httpx.Response(200, json=managed_credential_reply())
         return httpx.Response(500)
 
     src = _make_source(httpx.MockTransport(handler), monkeypatch)

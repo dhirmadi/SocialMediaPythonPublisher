@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 import pytest
+from caption_pipeline_fakes import managed_credential_reply
 
 from publisher_v2.config.orchestrator_client import OrchestratorClient
 from publisher_v2.config.source import OrchestratorConfigSource
@@ -30,7 +31,7 @@ def _source(features: dict[str, Any], content: dict[str, Any], monkeypatch: pyte
                     "config": {
                         "features": features,
                         "storage": {
-                            "provider": "dropbox",
+                            "provider": "managed",
                             "credentials_ref": "db-ref",
                             "paths": {"root": "/Photos/xxx"},
                         },
@@ -41,14 +42,12 @@ def _source(features: dict[str, Any], content: dict[str, Any], monkeypatch: pyte
             )
         if request.url.path == "/v1/credentials/resolve":
             assert json.loads(request.content)["credentials_ref"] == "db-ref"
-            return httpx.Response(200, json={"provider": "dropbox", "version": "v1", "refresh_token": "rt"})
+            return httpx.Response(200, json=managed_credential_reply())
         return httpx.Response(500, json={"error": "unexpected"})
 
     monkeypatch.setenv("ORCHESTRATOR_BASE_URL", "https://orch.test")
     monkeypatch.setenv("ORCHESTRATOR_SERVICE_TOKEN", "svc-token")
     monkeypatch.setenv("ORCHESTRATOR_BASE_DOMAIN", "shibari.photo")
-    monkeypatch.setenv("DROPBOX_APP_KEY", "app_key")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "app_secret")
     src = OrchestratorConfigSource()
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="https://orch.test")
     src._client = OrchestratorClient(  # type: ignore[attr-defined]

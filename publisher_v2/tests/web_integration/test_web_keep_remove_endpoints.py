@@ -28,15 +28,15 @@ def test_keep_remove_endpoint_success_flow(client: TestClient, monkeypatch: pyte
     client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver", mode="auth0", email=ADMIN_EMAIL))
     assert client.get("/api/admin/status").json()["admin"] is True
 
-    # Mock orchestrator methods to avoid real Dropbox calls
+    # Mock orchestrator methods to avoid real storage calls
     from publisher_v2.web.app import get_service
 
     svc = get_service()
     # #91 (SEC-11): filename ops validate against the image listing —
-    # stub it so no real Dropbox call happens.
+    # stub it so no real storage call happens.
     from unittest.mock import AsyncMock as _AsyncMock
 
-    monkeypatch.setattr(svc.storage, "list_images", _AsyncMock(return_value=["test.jpg"]))
+    monkeypatch.setattr(svc.storage, "list_images_with_hashes", _AsyncMock(return_value=[("test.jpg", "")]))
 
     async def _fake_keep(filename: str, *, preview_mode: bool = False, dry_run: bool = False) -> None:
         return None

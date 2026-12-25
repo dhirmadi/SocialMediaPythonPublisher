@@ -18,7 +18,7 @@ class _DummyStorage:
 @pytest.mark.asyncio
 async def test_delete_image_calls_storage() -> None:
     cfg = make_app_config(
-        dropbox={"folder_remove": "remove"}, features={"delete_enabled": True}, content={"archive": True}
+        storage_paths={"folder_remove": "remove"}, features={"delete_enabled": True}, content={"archive": True}
     )
     storage = _DummyStorage()
     orchestrator = WorkflowOrchestrator(cfg, storage, stub_ai_service(), [])  # type: ignore[arg-type]
@@ -38,7 +38,7 @@ async def test_delete_image_calls_storage() -> None:
 @pytest.mark.asyncio
 async def test_delete_image_side_effect_free_modes_do_not_call_storage(preview_mode, dry_run) -> None:
     cfg = make_app_config(
-        dropbox={"folder_remove": "remove"}, features={"delete_enabled": True}, content={"archive": True}
+        storage_paths={"folder_remove": "remove"}, features={"delete_enabled": True}, content={"archive": True}
     )
     storage = _DummyStorage()
     orchestrator = WorkflowOrchestrator(cfg, storage, stub_ai_service(), [])  # type: ignore[arg-type]
@@ -51,7 +51,7 @@ async def test_delete_image_side_effect_free_modes_do_not_call_storage(preview_m
 @pytest.mark.asyncio
 async def test_delete_image_feature_disabled_raises() -> None:
     cfg = make_app_config(
-        dropbox={"folder_remove": "remove"}, features={"delete_enabled": False}, content={"archive": True}
+        storage_paths={"folder_remove": "remove"}, features={"delete_enabled": False}, content={"archive": True}
     )
     storage = _DummyStorage()
     orchestrator = WorkflowOrchestrator(cfg, storage, stub_ai_service(), [])  # type: ignore[arg-type]

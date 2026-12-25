@@ -15,10 +15,10 @@ import logging
 import random
 from collections.abc import AsyncIterator
 from typing import Any
-from unittest.mock import patch
 
 import pytest
-from catalog_fakes import CatalogS3, image, managed_storage, memory_db, seed_row
+from caption_pipeline_fakes import MANAGED_STORAGE_ENV
+from catalog_fakes import CatalogS3, image, memory_db, seed_row
 
 from publisher_v2.web.service import WebImageService
 
@@ -36,9 +36,7 @@ async def service(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixt
         "STORAGE_PATHS": '{"root": "/Photos", "archive": "archive"}',
         "PUBLISHERS": json.dumps([{"type": "telegram", "channel_id": "@chan"}]),
         "TELEGRAM_BOT_TOKEN": "tg",
-        "DROPBOX_APP_KEY": "test_key",
-        "DROPBOX_APP_SECRET": "test_secret",  # pragma: allowlist secret
-        "DROPBOX_REFRESH_TOKEN": "test_refresh",
+        **MANAGED_STORAGE_ENV,
         "OPENAI_API_KEY": "sk-test",  # pragma: allowlist secret
         "OPENAI_SETTINGS": json.dumps({"vision_max_dimension": 0, "vision_fallback_enabled": False}),
     }
@@ -50,9 +48,8 @@ async def service(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixt
         s3.add(f"{FOLDER}/{name}", body)
     async with memory_db() as factory:
         monkeypatch.setattr("publisher_v2.web.service.get_session_factory", lambda: factory)
-        with patch("publisher_v2.services.storage.dropbox.Dropbox"):
-            svc = WebImageService()
-        svc.storage = managed_storage(s3)
+        monkeypatch.setattr("publisher_v2.services.managed_storage.boto3.client", lambda *a, **k: s3)
+        svc = WebImageService()
         for name, location in (("a.jpg", "bedroom"), ("b.jpg", "studio"), ("c.jpg", "other")):
             await seed_row(
                 factory, tenant="default", folder=FOLDER, filename=name, body=BODIES[name], location=location

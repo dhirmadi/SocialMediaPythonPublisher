@@ -6,7 +6,7 @@ the page can read to any https origin. The policy now carries the configured
 storage host and falls back to 'self' when none is known.
 
 Served through the real `publisher_v2.web.app.app` with the real env-first
-config loader; only the Dropbox SDK is faked.
+config loader; only the storage client is faked.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from caption_pipeline_fakes import MANAGED_STORAGE_ENV
 
 from .conftest import FakeS3
 
@@ -189,12 +190,12 @@ class TestPerTenantOrigins:
 
     @staticmethod
     def _config(endpoint: str | None):
-        from caption_pipeline_fakes import make_app_config
+        from caption_pipeline_fakes import DROPBOX_SECTION, make_app_config
 
         from publisher_v2.config.schema import ManagedStorageConfig
 
         if endpoint is None:
-            return make_app_config(content={"archive": True})
+            return make_app_config(dropbox=DROPBOX_SECTION, content={"archive": True})
         return make_app_config(
             managed=ManagedStorageConfig(
                 access_key_id="k", secret_access_key="s", endpoint_url=endpoint, bucket="b", region="auto"
@@ -277,10 +278,8 @@ class TestOrchestratedRequestReachesTheHeader:
         from fastapi.testclient import TestClient
 
         env = _base_env(tmp_path) | {
-            "STORAGE_PROVIDER": "dropbox",
-            "DROPBOX_APP_KEY": "k",
-            "DROPBOX_APP_SECRET": "s",
-            "DROPBOX_REFRESH_TOKEN": "r",
+            **MANAGED_STORAGE_ENV,
+            "R2_ENDPOINT_URL": "https://instance-account.r2.cloudflarestorage.com",
             "ORCHESTRATOR_BASE_URL": "https://orchestrator.example",
         }
         for key, value in env.items():
@@ -306,7 +305,7 @@ class TestOrchestratedRequestReachesTheHeader:
         with (
             patch("publisher_v2.web.middleware.get_config_source", lambda: _Source()),
             patch("publisher_v2.web.middleware._tenant_service_factory", lambda _settings=None: _Factory()),
-            patch("publisher_v2.services.storage.dropbox.Dropbox"),
+            patch("publisher_v2.services.managed_storage.boto3.client", lambda *a, **k: FakeS3()),
             TestClient(app) as client,
         ):
             response = client.get("/", headers={"host": "tenant.example"})
@@ -317,9 +316,9 @@ class TestOrchestratedRequestReachesTheHeader:
             get_service()
 
         assert "tenant-account.r2.cloudflarestorage.com" in csp, csp
-        # The standalone snapshot for this env is the Dropbox content origin;
+        # The standalone snapshot for this env is the instance's own storage origin;
         # seeing it here would mean the tenant config never reached the header.
-        assert "dropbox" not in csp, csp
+        assert "instance-account" not in csp, csp
         assert not _has_blanket_https(csp), csp
 
 

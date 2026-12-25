@@ -6,7 +6,7 @@ from publisher_v2.config.source import clear_config_source_cache, get_config_sou
 from publisher_v2.core.exceptions import ConfigurationError
 
 
-def test_factory_selection(monkeypatch: pytest.MonkeyPatch, mock_dropbox_env, mock_openai_env) -> None:
+def test_factory_selection(monkeypatch: pytest.MonkeyPatch, mock_managed_env, mock_openai_env) -> None:
     # Default: env-first
     monkeypatch.setenv("STORAGE_PATHS", '{"root": "/Photos"}')
     monkeypatch.setenv("PUBLISHERS", "[]")

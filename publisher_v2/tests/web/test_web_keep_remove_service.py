@@ -24,14 +24,10 @@ class _DummyOrchestrator:
 @pytest.fixture
 def web_service_keep_remove(monkeypatch: pytest.MonkeyPatch) -> WebImageService:
     cfg = make_app_config(
-        dropbox={"folder_keep": "keep", "folder_remove": "remove"},
         storage_paths={"folder_keep": "keep", "folder_remove": "remove"},
         features=FeaturesConfig(),
         content={"archive": True},
     )
-    monkeypatch.setenv("DROPBOX_APP_KEY", "k")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "s")
-    monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "r")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setenv("FEATURE_ANALYZE_CAPTION", "true")
     monkeypatch.setenv("FEATURE_PUBLISH", "true")
@@ -46,7 +42,7 @@ def web_service_keep_remove(monkeypatch: pytest.MonkeyPatch) -> WebImageService:
     # #91 (SEC-11): curation validates against the image listing.
     from unittest.mock import AsyncMock as _AsyncMock
 
-    svc.storage.list_images = _AsyncMock(return_value=["image.jpg"])  # type: ignore[method-assign]
+    svc.storage.list_images_with_hashes = _AsyncMock(return_value=[("image.jpg", "")])  # type: ignore[method-assign]
     orchestrator = _DummyOrchestrator()
     svc.orchestrator = orchestrator  # type: ignore[assignment]
     return svc

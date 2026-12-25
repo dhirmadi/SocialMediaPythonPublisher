@@ -31,7 +31,7 @@ def orch_src(monkeypatch: pytest.MonkeyPatch) -> OrchestratorConfigSource:
         ),
         pytest.param("tenant/instance", "tenant/instance/keep", "keep", "tenant/instance/keep", id="full-keep"),
         pytest.param("tenant/instance", "tenant/instance/remove", "reject", "tenant/instance/remove", id="full-remove"),
-        pytest.param("/dropbox/root", "/other/archive", "archive", "/other/archive", id="leading-slash-unchanged"),
+        pytest.param("/library/root", "/other/archive", "archive", "/other/archive", id="leading-slash-unchanged"),
         pytest.param("a/b", None, "archive", "a/b/archive", id="default-when-none"),
         pytest.param("a/b", "   ", "archive", "a/b/archive", id="default-when-blank"),
     ],

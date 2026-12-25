@@ -27,7 +27,7 @@ class FixedCaptionGenerator(BaseDummyGenerator):
 
 @pytest.mark.asyncio
 async def test_e2e_preview_includes_expanded_fields(monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg = make_app_config(dropbox={"image_folder": "/ImagesToday"}, storage_paths={"image_folder": "/ImagesToday"})
+    cfg = make_app_config(storage_paths={"image_folder": "/ImagesToday"})
     # Use centralized fixtures (QC-001)
     storage = BaseDummyStorage()
     ai = AIService(ExpandedFieldsAnalyzer(), FixedCaptionGenerator(cfg.openai))  # type: ignore[arg-type]

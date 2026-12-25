@@ -3,7 +3,7 @@
 The `source=` threading survived deletion from all three call sites with the
 whole suite still green — failure mode (a): the fix was proven only by calling
 the parser directly, never through the service that actually reads sidecars
-off Dropbox.
+off storage.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ async def test_a_corrupt_sidecar_warning_names_the_image_it_came_from(
     web_service: WebImageService, caplog: pytest.LogCaptureFixture
 ) -> None:
     svc = web_service
-    svc.storage.list_images = AsyncMock(return_value=["IMG_0042.jpg"])  # type: ignore[method-assign]
+    svc.storage.list_images_with_hashes = AsyncMock(return_value=[("IMG_0042.jpg", "")])  # type: ignore[method-assign]
     svc.storage.get_temporary_link = AsyncMock(return_value="https://dl.example/IMG_0042.jpg")  # type: ignore[method-assign]
     svc.storage.download_sidecar_if_exists = AsyncMock(return_value=CORRUPT_SIDECAR)  # type: ignore[method-assign]
 
@@ -56,11 +56,12 @@ async def test_the_analyze_cache_read_also_names_the_image(
 ) -> None:
     """The second call site survived deletion of `source=` on its own."""
     svc = web_service
-    svc.storage.list_images = AsyncMock(return_value=["IMG_0099.jpg"])  # type: ignore[method-assign]
+    svc.storage.list_images_with_hashes = AsyncMock(return_value=[("IMG_0099.jpg", "")])  # type: ignore[method-assign]
     svc.storage.get_temporary_link = AsyncMock(return_value="https://dl.example/IMG_0099.jpg")  # type: ignore[method-assign]
     svc.storage.download_sidecar_if_exists = AsyncMock(return_value=CORRUPT_SIDECAR)  # type: ignore[method-assign]
 
-    # The cache read happens before the AI path, which is not configured here.
+    # The cache read happens before the AI path, which is not configured here and must not reach a network.
+    svc.storage.download_image = AsyncMock(side_effect=RuntimeError("the AI path is not under test"))  # type: ignore[method-assign]
     with (
         caplog.at_level(logging.WARNING, logger="publisher_v2.services.sidecar_parser"),
         contextlib.suppress(Exception),

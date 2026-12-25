@@ -1,8 +1,8 @@
 """PUB-050 AC4 (#190): the cron caption prompt carries the *sampled* corpus, not all of it.
 
 Everything below the external boundaries is real: the real ``OrchestratorConfigSource``
-parses a runtime payload served over ``httpx.MockTransport``, the real ``DropboxStorage``
-runs against a faked Dropbox SDK client, and the real ``WorkflowOrchestrator`` +
+parses a runtime payload served over ``httpx.MockTransport``, the real ``ManagedStorage``
+runs against a faked S3 client (``FakeS3``), and the real ``WorkflowOrchestrator`` +
 ``AIService`` build the prompt that a faked OpenAI client records.
 
 The assertion is deliberately expressed against ``sample_voice_examples`` itself: the
@@ -15,15 +15,14 @@ from __future__ import annotations
 
 import io
 from collections.abc import Iterator
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
-import dropbox
 import httpx
 import pytest
-from caption_pipeline_fakes import FakeOpenAI, install_fake_openai
+from caption_pipeline_fakes import FakeOpenAI, install_fake_openai, managed_credential_reply
 from PIL import Image
+from web.conftest import FakeS3
 
 from publisher_v2.config.orchestrator_client import OrchestratorClient
 from publisher_v2.config.source import OrchestratorConfigSource
@@ -34,13 +33,12 @@ IMAGE_NAME = "img.jpg"
 # Fixture credentials. Spelled out as obvious fakes so that neither a human
 # reviewer nor a secret scanner can mistake them for real material.
 FAKE_SERVICE_TOKEN = "fake-orchestrator-service-token-for-tests"  # pragma: allowlist secret
-FAKE_DROPBOX_REFRESH_TOKEN = "fake-dropbox-refresh-token-for-tests"  # pragma: allowlist secret
 
 # Pinned so the test knows the exact seed the workflow will use: the selection
-# path takes the storage entry's content_hash as `selected_content_hash`. Shaped
-# like a Dropbox content hash (64 hex chars) but visibly a repeating fixture
-# pattern, not a digest of anything.
-CONTENT_HASH = "deadbeef" * 8
+# path takes the storage entry's ETag as `selected_content_hash`. Shaped like an
+# S3 ETag (32 hex chars) but visibly a repeating fixture pattern, not a digest of
+# anything.
+CONTENT_HASH = "deadbeef" * 4
 
 PROFILE: list[str] = [f"Owner line number {i}." for i in range(1, 13)]
 TELEGRAM_TAGGED: list[str] = PROFILE[:3]
@@ -59,38 +57,11 @@ def _jpeg() -> bytes:
     return buf.getvalue()
 
 
-class _FakeDropbox:
-    """In-memory stand-in for ``dropbox.Dropbox`` (the SDK client boundary)."""
-
-    def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-        self.files: dict[str, bytes] = {f"{IMAGE_FOLDER}/{IMAGE_NAME}": _jpeg()}
-
-    def files_list_folder(self, path: str) -> SimpleNamespace:
-        entries = [
-            dropbox.files.FileMetadata(name=p.rsplit("/", 1)[1], path_lower=p.lower(), content_hash=CONTENT_HASH)
-            for p in self.files
-            if p.rsplit("/", 1)[0] == path
-        ]
-        return SimpleNamespace(entries=entries, has_more=False, cursor=None)
-
-    def files_download(self, path: str) -> tuple[None, SimpleNamespace]:
-        return None, SimpleNamespace(content=self.files[path])
-
-    def files_upload(self, data: bytes, path: str, **_kwargs: Any) -> None:
-        self.files[path] = data
-
-    def files_get_temporary_link(self, path: str) -> SimpleNamespace:
-        return SimpleNamespace(link=f"https://dl.example/{path}")
-
-    def files_get_metadata(self, path: str) -> dropbox.files.FileMetadata:
-        return dropbox.files.FileMetadata(name=path.rsplit("/", 1)[1], id="id:1", rev="0123456789", size=1)
-
-    def files_create_folder_v2(self, _path: str) -> None:
-        return None
-
-    def files_move_v2(self, src: str, dst: str, **_kwargs: Any) -> None:
-        if src in self.files:
-            self.files[dst] = self.files.pop(src)
+def _bucket() -> FakeS3:
+    """The bucket behind the real ``ManagedStorage``: one image whose ETag is pinned."""
+    s3 = FakeS3()
+    s3.add(f"{IMAGE_FOLDER.strip('/')}/{IMAGE_NAME}", _jpeg(), etag=f'"{CONTENT_HASH}"')
+    return s3
 
 
 def _source(config: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> OrchestratorConfigSource:
@@ -110,16 +81,12 @@ def _source(config: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> Orchestr
                 },
             )
         if request.url.path == "/v1/credentials/resolve":
-            return httpx.Response(
-                200, json={"provider": "dropbox", "version": "v1", "refresh_token": FAKE_DROPBOX_REFRESH_TOKEN}
-            )
+            return httpx.Response(200, json=managed_credential_reply())
         return httpx.Response(500, json={"error": "unexpected"})
 
     monkeypatch.setenv("ORCHESTRATOR_BASE_URL", "https://orch.test")
     monkeypatch.setenv("ORCHESTRATOR_SERVICE_TOKEN", FAKE_SERVICE_TOKEN)
     monkeypatch.setenv("ORCHESTRATOR_BASE_DOMAIN", "shibari.photo")
-    monkeypatch.setenv("DROPBOX_APP_KEY", "fake-dropbox-app-key-for-tests")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "fake-dropbox-app-secret-for-tests")  # pragma: allowlist secret
     src = OrchestratorConfigSource()
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="https://orch.test")
     src._client = OrchestratorClient(  # type: ignore[attr-defined]
@@ -132,8 +99,8 @@ def _payload(publishers: list[dict[str, Any]], content: dict[str, Any]) -> dict[
     payload: dict[str, Any] = {
         "features": {"publish_enabled": True, "analyze_caption_enabled": True},
         "storage": {
-            "provider": "dropbox",
-            "credentials_ref": "fake-dropbox-credentials-ref",
+            "provider": "managed",
+            "credentials_ref": "fake-storage-credentials-ref",
             "paths": {"root": IMAGE_FOLDER},
         },
         "publishers": publishers,
@@ -182,7 +149,7 @@ async def _run(
     assert cfg.features.voice_matching_enabled is True, "a profile in the payload must switch voice matching on"
 
     install_fake_openai(monkeypatch, fake)
-    with patch("publisher_v2.services.storage.dropbox.Dropbox", _FakeDropbox):
+    with patch("publisher_v2.services.managed_storage.boto3.client", return_value=_bucket()):
         storage = create_storage(cfg)
         ai_service = AIService(VisionAnalyzerOpenAI(cfg.openai), CaptionGeneratorOpenAI(cfg.openai))
         orchestrator = WorkflowOrchestrator(cfg, storage, ai_service, [])

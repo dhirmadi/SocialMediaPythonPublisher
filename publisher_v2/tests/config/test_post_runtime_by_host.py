@@ -26,7 +26,7 @@ async def test_post_preferred_and_405_fallback_cached() -> None:
                     "ttl_seconds": 600,
                     "config": {
                         "features": {"publish_enabled": False},
-                        "storage": {"provider": "dropbox", "credentials_ref": "ref", "paths": {"root": "/Photos"}},
+                        "storage": {"provider": "managed", "credentials_ref": "ref", "paths": {"root": "/Photos"}},
                     },
                 },
             )
@@ -64,7 +64,7 @@ async def test_prefer_post_false_uses_get() -> None:
                     "ttl_seconds": 600,
                     "config": {
                         "features": {"publish_enabled": False},
-                        "storage": {"provider": "dropbox", "credentials_ref": "ref", "paths": {"root": "/Photos"}},
+                        "storage": {"provider": "managed", "credentials_ref": "ref", "paths": {"root": "/Photos"}},
                     },
                 },
             )

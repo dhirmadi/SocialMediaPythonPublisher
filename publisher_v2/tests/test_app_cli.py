@@ -30,12 +30,12 @@ from publisher_v2.services.storage_protocol import FileMetadata
 @pytest.fixture
 def mock_config():
     """Create a minimal mock application configuration."""
-    dropbox = SimpleNamespace(
-        app_key="test_key",
-        app_secret="test_secret",
-        refresh_token="test_token",
-        image_folder="/Photos",
-        archive_folder="/Archive",
+    managed = SimpleNamespace(
+        access_key_id="ak",
+        secret_access_key="sk",  # pragma: allowlist secret
+        endpoint_url="https://storage.invalid",
+        bucket="bucket",
+        region="auto",
     )
     openai = SimpleNamespace(
         api_key="sk-test",
@@ -78,8 +78,8 @@ def mock_config():
         folder_remove="reject",
     )
     return SimpleNamespace(
-        dropbox=dropbox,
-        managed=None,
+        dropbox=None,
+        managed=managed,
         storage_paths=storage_paths,
         openai=openai,
         platforms=platforms,
@@ -99,7 +99,7 @@ def mock_workflow_result():
         image_name="test_image.jpg",
         image_folder="/Photos",
         sha256="abc123",
-        source_url="https://dropbox.com/test",
+        source_url="https://storage.invalid/test_image.jpg",
         caption="Test caption #test",
         caption_spec=CaptionSpec(
             platform="generic",

@@ -29,8 +29,6 @@ def test_health_ready_orchestrator_down(monkeypatch: pytest.MonkeyPatch) -> None
     # Configure orchestrator mode but force connectivity check to fail via bad URL.
     monkeypatch.setenv("ORCHESTRATOR_BASE_URL", "https://orch.test")
     monkeypatch.setenv("ORCHESTRATOR_SERVICE_TOKEN", "svc-token")
-    monkeypatch.setenv("DROPBOX_APP_KEY", "app_key")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "app_secret")
     clear_config_source_cache()
 
     # Monkeypatch the source connectivity check to raise

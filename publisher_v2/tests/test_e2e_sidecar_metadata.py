@@ -70,7 +70,6 @@ class SidecarTrackingStorage(BaseDummyStorage):
 @pytest.mark.parametrize("extended", [False, True])
 async def test_e2e_sidecar_metadata_content(extended: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = make_app_config(
-        dropbox={"image_folder": "/ImagesToday"},
         storage_paths={"image_folder": "/ImagesToday"},
         captionfile={"extended_metadata_enabled": extended},
     )
@@ -104,7 +103,6 @@ async def test_e2e_sidecar_metadata_content(extended: bool, monkeypatch: pytest.
 async def test_e2e_sidecar_with_artist_alias(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test that artist_alias from config appears in Phase 1 metadata."""
     cfg = make_app_config(
-        dropbox={"image_folder": "/ImagesToday"},
         storage_paths={"image_folder": "/ImagesToday"},
         captionfile={"artist_alias": "Eoel"},
     )
@@ -126,7 +124,7 @@ async def test_e2e_sidecar_with_artist_alias(monkeypatch: pytest.MonkeyPatch) ->
 @pytest.mark.asyncio
 async def test_e2e_sidecar_without_artist_alias(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test that when artist_alias is not set, it does not appear in metadata."""
-    cfg = make_app_config(dropbox={"image_folder": "/ImagesToday"}, storage_paths={"image_folder": "/ImagesToday"})
+    cfg = make_app_config(storage_paths={"image_folder": "/ImagesToday"})
     # Use centralized fixtures (QC-001)
     storage = SidecarTrackingStorage()
     ai = AIService(MetadataAnalyzer(), MetadataGenerator(cfg.openai))  # type: ignore[arg-type]

@@ -4,6 +4,7 @@ import json
 
 import httpx
 import pytest
+from caption_pipeline_fakes import managed_credential_reply
 
 from publisher_v2.config.orchestrator_client import OrchestratorClient
 from publisher_v2.config.source import OrchestratorConfigSource
@@ -14,8 +15,6 @@ def _make_source(transport: httpx.MockTransport, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setenv("ORCHESTRATOR_BASE_URL", "https://orch.test")
     monkeypatch.setenv("ORCHESTRATOR_SERVICE_TOKEN", "svc-token")
     monkeypatch.setenv("ORCHESTRATOR_BASE_DOMAIN", "shibari.photo")
-    monkeypatch.setenv("DROPBOX_APP_KEY", "app_key")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "app_secret")
     monkeypatch.setenv("CREDENTIAL_CACHE_ENABLED", "true")
     monkeypatch.setenv("CREDENTIAL_CACHE_TTL_SECONDS", "600")
 
@@ -51,9 +50,7 @@ async def test_resolve_each_provider(monkeypatch: pytest.MonkeyPatch) -> None:
             if ref == "smtp-ref":
                 return httpx.Response(200, json={"provider": "smtp", "version": "v1", "password": "pw"})
             if ref == "db-ref":
-                return httpx.Response(
-                    200, json={"provider": "dropbox", "version": "v1", "refresh_token": "rt", "expires_at": None}
-                )
+                return httpx.Response(200, json=managed_credential_reply())
         return httpx.Response(500)
 
     src = _make_source(httpx.MockTransport(handler), monkeypatch)
@@ -65,7 +62,7 @@ async def test_resolve_each_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     r3 = await src.get_credentials("xxx.shibari.photo", "smtp-ref", tenant="xxx")
     assert r3["provider"] == "smtp"
     r4 = await src.get_credentials("xxx.shibari.photo", "db-ref", tenant="xxx")
-    assert r4["provider"] == "dropbox"
+    assert r4["provider"] == "managed"
     assert calls["resolve"] == 4
 
 

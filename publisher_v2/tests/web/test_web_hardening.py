@@ -7,8 +7,11 @@ from unittest.mock import patch
 
 import pytest
 from admin_identity import ADMIN_EMAIL
+from caption_pipeline_fakes import MANAGED_STORAGE_ENV
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+
+from .conftest import FakeS3
 
 
 @pytest.fixture
@@ -193,16 +196,16 @@ class TestFilenameAllowList:
         monkeypatch.setenv("STORAGE_PATHS", '{"root": "/Photos", "archive": "archive"}')
         monkeypatch.setenv("PUBLISHERS", "[]")
         monkeypatch.setenv("OPENAI_SETTINGS", "{}")
-        monkeypatch.setenv("DROPBOX_APP_KEY", "k")
-        monkeypatch.setenv("DROPBOX_APP_SECRET", "s")
-        monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "r")
         monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        for key, value in MANAGED_STORAGE_ENV.items():
+            monkeypatch.setenv(key, value)
+        s3 = FakeS3()
+        monkeypatch.setattr("publisher_v2.services.managed_storage.boto3.client", lambda *a, **k: s3)
 
-        with patch("publisher_v2.services.storage.dropbox.Dropbox"):
-            from publisher_v2.web.service import WebImageService
+        from publisher_v2.web.service import WebImageService
 
-            service = WebImageService()
-        service.storage.list_images = AsyncMock(return_value=["real.jpg"])  # type: ignore[method-assign]
+        service = WebImageService()
+        service.storage.list_images_with_hashes = AsyncMock(return_value=[("real.jpg", "")])  # type: ignore[method-assign]
         service.storage.get_temporary_link = AsyncMock(return_value="http://temp")  # type: ignore[method-assign]
         service.storage.download_sidecar_if_exists = AsyncMock(return_value=None)  # type: ignore[method-assign]
         return service

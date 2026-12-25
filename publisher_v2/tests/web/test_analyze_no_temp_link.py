@@ -3,7 +3,7 @@
 Since #93 vision receives bytes whenever ``vision_max_dimension > 0``, so the
 unconditional ``get_temporary_link`` on the analyze path was a billed storage op
 per request with no consumer. Exercised through the real ``WebImageService``
-against a storage double that counts protocol calls.
+on the real ``ManagedStorage`` over ``FakeS3``, with the link and download calls counted.
 """
 
 from __future__ import annotations
@@ -12,34 +12,27 @@ import json
 from typing import Any
 
 import pytest
+from caption_pipeline_fakes import MANAGED_STORAGE_ENV
 
 from publisher_v2.core.models import ImageAnalysis
+from publisher_v2.services.managed_storage import ManagedStorage
+
+from .conftest import FakeS3
 
 
-class _CountingStorage:
-    def __init__(self) -> None:
-        self.temp_link_calls = 0
-        self.download_calls = 0
+class _CountingStorage(ManagedStorage):
+    """The real managed storage, counting temporary-link requests and downloads."""
 
-    def supports_content_hashing(self) -> bool:
-        return False
-
-    async def list_images(self, folder: str) -> list[str]:
-        return ["img.jpg"]
+    temp_link_calls = 0
+    download_calls = 0
 
     async def get_temporary_link(self, folder: str, filename: str) -> str:
         self.temp_link_calls += 1
-        return f"https://example.com/{filename}"
+        return await super().get_temporary_link(folder, filename)
 
     async def download_image(self, folder: str, filename: str) -> bytes:
         self.download_calls += 1
-        return b"\x89PNG\r\n\x1a\n"
-
-    async def download_sidecar_if_exists(self, folder: str, filename: str) -> bytes | None:
-        return None
-
-    async def upload_sidecar(self, folder: str, filename: str, content: str) -> None:
-        return None
+        return await super().download_image(folder, filename)
 
 
 class _Analyzer:
@@ -64,9 +57,7 @@ def service(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Any:
         "TELEGRAM_BOT_TOKEN": "tg",
         "OPENAI_SETTINGS": json.dumps({"vision_max_dimension": 1024}),
         "OPENAI_API_KEY": "sk-test",
-        "DROPBOX_APP_KEY": "k",
-        "DROPBOX_APP_SECRET": "s",
-        "DROPBOX_REFRESH_TOKEN": "r",
+        **MANAGED_STORAGE_ENV,
         "WEB_SESSION_SECRET": "test-secret",
         "FEATURE_ANALYZE_CAPTION": "true",
     }
@@ -78,9 +69,14 @@ def service(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Any:
     from publisher_v2.config.source import get_config_source
     from publisher_v2.web.service import WebImageService
 
+    s3 = FakeS3()
+    s3.add("Photos/img.jpg", b"\x89PNG\r\n\x1a\n")
+    monkeypatch.setattr("publisher_v2.services.managed_storage.boto3.client", lambda *a, **k: s3)
+
     get_config_source.cache_clear()
     svc = WebImageService()
-    svc.storage = _CountingStorage()  # type: ignore[assignment]
+    assert svc.config.managed is not None
+    svc.storage = _CountingStorage(svc.config.managed)
     svc.ai_service.analyzer = _Analyzer()  # type: ignore[union-attr,assignment]
     svc.ai_service.generator = _Generator()  # type: ignore[union-attr,assignment]
     svc._orchestrator = None

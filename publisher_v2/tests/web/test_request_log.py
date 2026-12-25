@@ -2,7 +2,7 @@
 
 The real app runs over ``httpx.ASGITransport`` (or uvicorn on loopback) with the real services and
 workflow, configured by the shared fixtures of ``web/conftest.py``. Fakes sit at the external
-clients only: Dropbox, S3, OpenAI, ``telegram.Bot``, SMTP, the identity provider and the config
+clients only: S3, OpenAI, ``telegram.Bot``, SMTP, the identity provider and the config
 source. Lines are read from the handlers ``setup_logging`` installs.
 """
 
@@ -19,7 +19,6 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -41,13 +40,12 @@ from .conftest import (
     TELEGRAM_PUBLISHER,
     FakeS3,
     RealAppEnv,
-    _FakeDropbox,
 )
 
 MARKER = "ZQXREQMARK"
 UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
-#: Logs from inside the fake Dropbox client, which the app calls on a worker thread.
-CLIENT_LOGGER = "fake_dropbox_client"
+#: Logs from inside the fake S3 client, which the app calls on a worker thread.
+CLIENT_LOGGER = "fake_s3_client"
 REQUEST_LINE_KEYS = {
     "timestamp",
     "level",
@@ -71,16 +69,16 @@ def _request_line(output: str) -> dict[str, Any]:
 
 
 def _log_from_client(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make each fake Dropbox download write a plain line, on the worker thread that runs it."""
-    original = _FakeDropbox.files_download
+    """Make each fake S3 download write a plain line, on the worker thread that runs it."""
+    original = FakeS3.get_object
     main = threading.get_ident()
 
-    def _download(self: _FakeDropbox, path: str) -> Any:
+    def _download(self: FakeS3, **kwargs: Any) -> dict[str, Any]:
         assert threading.get_ident() != main, "the client is expected to run on a worker thread"
-        logging.getLogger(CLIENT_LOGGER).info("download %s", path.rsplit(".", 1)[-1])
-        return original(self, path)
+        logging.getLogger(CLIENT_LOGGER).info("download %s", kwargs["Key"].rsplit(".", 1)[-1])
+        return original(self, **kwargs)
 
-    monkeypatch.setattr(_FakeDropbox, "files_download", _download)
+    monkeypatch.setattr(FakeS3, "get_object", _download)
 
 
 def _orchestrated_mode(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -175,22 +173,20 @@ async def test_simultaneous_requests_keep_their_own_id(
     sent: bool,
 ) -> None:
     """Two requests held inside the storage client at the same moment log under their own IDs."""
-    real_app_env()
+    env = real_app_env()
     both_inside = threading.Barrier(2, timeout=5)
-    build, link = _FakeDropbox.__init__, _FakeDropbox.files_get_temporary_link
+    link = FakeS3.generate_presigned_url
+    [image] = env.files.values()
+    env.s3.objects.clear()
+    for name in ("one", "two"):
+        env.s3.add(f"{IMAGE_FOLDER.strip('/')}/{name}.jpg", image)
 
-    def _with_two_images(self: _FakeDropbox, *args: Any, **kwargs: Any) -> None:
-        build(self, *args, **kwargs)
-        [image] = self.files.values()
-        self.files = {f"{IMAGE_FOLDER}/{name}.jpg": image for name in ("one", "two")}
-
-    def _held_link(self: _FakeDropbox, path: str) -> Any:
+    def _held_link(self: FakeS3, method: str, Params: dict[str, Any], **kwargs: Any) -> str:  # noqa: N803
         both_inside.wait()
-        logging.getLogger(CLIENT_LOGGER).info("link %s", path.rsplit("/", 1)[1])
-        return link(self, path)
+        logging.getLogger(CLIENT_LOGGER).info("link %s", Params["Key"].rsplit("/", 1)[1])
+        return link(self, method, Params, **kwargs)
 
-    monkeypatch.setattr(_FakeDropbox, "__init__", _with_two_images)
-    monkeypatch.setattr(_FakeDropbox, "files_get_temporary_link", _held_link)
+    monkeypatch.setattr(FakeS3, "generate_presigned_url", _held_link)
     client = admin_asgi_client()
     _handler, stream = configured_root()
 
@@ -231,11 +227,11 @@ async def test_cli_run_uses_one_generated_id(
     monkeypatch.setattr(sys, "argv", ["app.py"])
     if fails:
 
-        def _failing_download(_self: _FakeDropbox, _path: str) -> Any:
+        def _failing_download(_self: FakeS3, **_kwargs: Any) -> Any:
             logging.getLogger(CLIENT_LOGGER).info("download fails")
             raise RuntimeError(MARKER)
 
-        monkeypatch.setattr(_FakeDropbox, "files_download", _failing_download)
+        monkeypatch.setattr(FakeS3, "get_object", _failing_download)
         with pytest.raises(RuntimeError):
             await main_async()
     else:
@@ -680,10 +676,12 @@ def test_uvicorn_access_line_is_not_written(
 
 
 def _break_listing(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _fail(_self: _FakeDropbox, _path: str) -> Any:
+    """Fail when the app reads a listing page, where the real client sends its request."""
+
+    def _fail(_self: FakeS3, _prefix: str, _delimiter: str | None) -> Any:
         raise RuntimeError(f"listing failed {MARKER}")
 
-    monkeypatch.setattr(_FakeDropbox, "files_list_folder", _fail)
+    monkeypatch.setattr(FakeS3, "_page", _fail)
 
 
 async def test_mapped_500_line_has_a_traceback(
@@ -710,8 +708,8 @@ async def test_mapped_500_line_has_a_traceback(
 
     # An expected refusal is not an error: no traceback.
     _handler, stream = configured_root()
-    empty = SimpleNamespace(entries=[], has_more=False, cursor=None)
-    monkeypatch.setattr(_FakeDropbox, "files_list_folder", lambda _self, _path: empty)
+    empty = {"Contents": [], "CommonPrefixes": [], "IsTruncated": False}
+    monkeypatch.setattr(FakeS3, "_page", lambda _self, _prefix, _delimiter: empty)
     missing = await admin_asgi_client().get("/api/images/random")
     assert missing.status_code == 404
     assert _request_line(stream.getvalue())["status"] == 404

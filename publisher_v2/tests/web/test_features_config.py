@@ -8,7 +8,7 @@ as a single field in the existing /api/config/features endpoint.
 from __future__ import annotations
 
 import pytest
-from caption_pipeline_fakes import make_app_config
+from caption_pipeline_fakes import DROPBOX_SECTION, make_app_config
 from fastapi.testclient import TestClient
 
 from publisher_v2.config.schema import (
@@ -20,7 +20,7 @@ from publisher_v2.config.schema import (
 
 
 def _make_dropbox_config() -> ApplicationConfig:
-    return make_app_config(content=ContentConfig(), features=FeaturesConfig())
+    return make_app_config(dropbox=DROPBOX_SECTION, content=ContentConfig(), features=FeaturesConfig())
 
 
 def _make_managed_config() -> ApplicationConfig:
@@ -75,7 +75,7 @@ def test_features_config_includes_storage_provider_dropbox(monkeypatch: pytest.M
 
 def test_features_config_existing_fields_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     """AC-F2: all existing fields remain (backwards-compatible addition)."""
-    client = _client_with_config(monkeypatch, _make_dropbox_config())
+    client = _client_with_config(monkeypatch, _make_managed_config())
     res = client.get("/api/config/features")
     assert res.status_code == 200
     data = res.json()

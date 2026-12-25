@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import pytest
-from caption_pipeline_fakes import make_app_config
+from caption_pipeline_fakes import FAKE_IMAGE_BYTES, make_app_config
+from web.conftest import FakeS3
 
 from publisher_v2.services.sidecar_parser import parse_sidecar_text
 from publisher_v2.services.storage_protocol import FileMetadata
@@ -95,31 +96,8 @@ async def test_sidecar_with_platform_captions_roundtrips_caption_generated() -> 
 # --- #134: editing a caption must not corrupt caption_generated ---------------
 #
 # Real sidecar writer (generate_and_upload_sidecar), real updater
-# (update_sidecar_with_caption) and real parser, on the real DropboxStorage with
-# only the Dropbox SDK client faked in memory.
-
-
-class _InMemoryDropbox:
-    def __init__(self, *_args, **_kwargs) -> None:
-        self.files: dict[str, bytes] = {}
-
-    def files_upload(self, data: bytes, path: str, **_kwargs) -> None:
-        self.files[path] = data
-
-    def files_get_metadata(self, path: str):
-        import dropbox
-
-        return dropbox.files.FileMetadata(name=path.rsplit("/", 1)[1], id="id:1", rev="0123456789", size=1)
-
-    def files_download(self, path: str):
-        import dropbox
-        from dropbox.exceptions import ApiError
-
-        if path not in self.files:
-            raise ApiError("rid", dropbox.files.DownloadError.path(dropbox.files.LookupError.not_found), None, None)
-        from types import SimpleNamespace
-
-        return None, SimpleNamespace(content=self.files[path])
+# (update_sidecar_with_caption) and real parser, on the real ManagedStorage with
+# only the S3 client faked in memory (FakeS3).
 
 
 def _config():
@@ -127,14 +105,17 @@ def _config():
 
 
 async def test_caption_edit_preserves_caption_generated(monkeypatch) -> None:
-    from publisher_v2.config.schema import DropboxConfig
     from publisher_v2.core.models import ImageAnalysis
+    from publisher_v2.services.managed_storage import ManagedStorage
     from publisher_v2.services.sidecar import generate_and_upload_sidecar, update_sidecar_with_caption
     from publisher_v2.services.sidecar_parser import rehydrate_sidecar_view
-    from publisher_v2.services.storage import DropboxStorage
 
-    monkeypatch.setattr("publisher_v2.services.storage.dropbox.Dropbox", _InMemoryDropbox)
-    storage = DropboxStorage(DropboxConfig(app_key="k", app_secret="s", refresh_token="r", image_folder="/Photos"))
+    s3 = FakeS3()
+    s3.add("Photos/img.jpg", FAKE_IMAGE_BYTES)  # the writer reads the image's metadata
+    monkeypatch.setattr("publisher_v2.services.managed_storage.boto3.client", lambda *a, **k: s3)
+    managed = _config().managed
+    assert managed is not None
+    storage = ManagedStorage(managed)
     platform_captions = {"telegram": "TG caption — ünïcode", "email": "Email caption?"}
     await generate_and_upload_sidecar(
         storage=storage,
@@ -336,7 +317,7 @@ def test_an_unrecoverable_value_names_the_file_it_came_from(caplog) -> None:
 def test_an_unhashable_literal_does_not_crash_the_parser(caplog) -> None:
     """`ast.literal_eval("{{}}")` raises TypeError, which is not a parse error.
 
-    Sidecars come from Dropbox, nothing wraps these call sites in try/except,
+    Sidecars come from storage, nothing wraps these call sites in try/except,
     and four characters on one line would have turned the image listing into a
     500. Before the recovery existed this value was simply kept as raw text.
     """

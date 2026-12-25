@@ -16,7 +16,7 @@ def _base_cfg_v2(*, auth: OrchestratorAuth | None) -> OrchestratorConfigV2:
     return OrchestratorConfigV2(
         features=OrchestratorFeatures(),
         storage=OrchestratorStorage(
-            provider="dropbox",
+            provider="managed",
             credentials_ref="ref",
             paths=OrchestratorStoragePaths(root="/root"),
         ),

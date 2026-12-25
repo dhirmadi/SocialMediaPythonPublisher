@@ -31,10 +31,10 @@ def test_delete_endpoint_success_flow(client: TestClient, monkeypatch: pytest.Mo
 
     svc = get_service()
     # #91 (SEC-11): filename ops validate against the image listing —
-    # stub it so no real Dropbox call happens.
+    # stub it so no real storage call happens.
     from unittest.mock import AsyncMock as _AsyncMock
 
-    monkeypatch.setattr(svc.storage, "list_images", _AsyncMock(return_value=["test.jpg"]))
+    monkeypatch.setattr(svc.storage, "list_images_with_hashes", _AsyncMock(return_value=[("test.jpg", "")]))
 
     async def _fake_delete(filename: str, *, preview_mode: bool = False, dry_run: bool = False) -> None:
         return None

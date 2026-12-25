@@ -176,8 +176,6 @@ async def test_orchestrator_config_source_exposes_client(monkeypatch: pytest.Mon
     monkeypatch.setenv("ORCHESTRATOR_BASE_URL", "https://orch.test")
     monkeypatch.setenv("ORCHESTRATOR_SERVICE_TOKEN", "svc-token")
     monkeypatch.setenv("ORCHESTRATOR_BASE_DOMAIN", "shibari.photo")
-    monkeypatch.setenv("DROPBOX_APP_KEY", "app_key")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "app_secret")
     monkeypatch.setenv("CREDENTIAL_CACHE_ENABLED", "true")
     monkeypatch.setenv("CREDENTIAL_CACHE_TTL_SECONDS", "600")
 

@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from botocore.exceptions import ClientError
+from caption_pipeline_fakes import MANAGED_STORAGE_ENV
 from json_lines import configured_root, events
 
 from publisher_v2.utils.logging import describe_error
@@ -207,19 +208,18 @@ async def test_web_caption_error_logs_describe_error(
     monkeypatch.setenv("STORAGE_PATHS", '{"root": "/Photos", "archive": "archive"}')
     monkeypatch.setenv("PUBLISHERS", "[]")
     monkeypatch.setenv("OPENAI_SETTINGS", "{}")
-    monkeypatch.setenv("DROPBOX_APP_KEY", "test_key")
-    monkeypatch.setenv("DROPBOX_APP_SECRET", "test_app_value")
-    monkeypatch.setenv("DROPBOX_REFRESH_TOKEN", "test_refresh")
+    for key, value in MANAGED_STORAGE_ENV.items():
+        monkeypatch.setenv(key, value)
     monkeypatch.setenv("OPENAI_API_KEY", "sk" + "-test")
 
     error = AIServiceError(f"caption call failed {MARKER}")
     error.__cause__ = _UpstreamError(429, "rate_limit_exceeded")
 
-    with patch("publisher_v2.services.storage.dropbox.Dropbox"):
+    with patch("publisher_v2.services.managed_storage.boto3.client"):
         from publisher_v2.web.service import WebImageService
 
         service = WebImageService()
-        service.storage.list_images = AsyncMock(return_value=["test.jpg"])  # type: ignore[method-assign]
+        service.storage.list_images_with_hashes = AsyncMock(return_value=[("test.jpg", "")])  # type: ignore[method-assign]
         service.storage.download_image = AsyncMock(return_value=b"image-bytes")  # type: ignore[method-assign]
         service.storage.get_temporary_link = AsyncMock(return_value="http://temp")  # type: ignore[method-assign]
         service.storage.download_sidecar_if_exists = AsyncMock(return_value=None)  # type: ignore[method-assign]
