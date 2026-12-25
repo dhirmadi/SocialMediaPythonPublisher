@@ -27,13 +27,13 @@ def print_image_details(
     is_new: bool,
     already_posted: bool = False,
 ) -> None:
-    """Print the selected image, its hash and Dropbox URL, and whether it was posted before."""
+    """Print the selected image, its hash and source URL, and whether it was posted before."""
     print("\n📸 IMAGE SELECTED")
     print("─" * 70)
     print(f"  File:        {filename}")
     print(f"  Folder:      {folder}")
     print(f"  SHA256:      {sha256[:16]}... (truncated)")
-    print(f"  Dropbox URL: {dropbox_url}")
+    print(f"  Source URL:  {dropbox_url}")
 
     if already_posted:
         print("  Status:      ⚠️  Previously posted (would be skipped in real run)")
@@ -268,7 +268,7 @@ def print_preview_footer() -> None:
     print(f"\n{header}")
     print("─" * 70)
     print("  • No content published to any platform")
-    print("  • No images moved or archived on Dropbox")
+    print("  • No images moved or archived in storage")
     print("  • No state/cache updates")
     print("\n  To publish for real, run without --preview flag.")
     print("═" * 70)

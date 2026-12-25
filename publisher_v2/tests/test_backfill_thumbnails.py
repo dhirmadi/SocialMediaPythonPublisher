@@ -13,7 +13,11 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
+import subprocess  # nosec B404 - fixed argv, no shell
+import sys
 import threading
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -27,6 +31,7 @@ from publisher_v2.services import managed_storage
 from publisher_v2.services.managed_storage import ManagedStorage
 
 SIZES = ("w256h256", "w960h640")
+SRC = Path(__file__).resolve().parents[1] / "src"
 
 
 def _png(color: str) -> bytes:
@@ -337,3 +342,39 @@ async def test_backfill_counts_failed_when_store_write_does_not_land(
     summaries = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.strip().startswith("{")]
     summary = next(s for s in summaries if "built" in s)
     assert summary["failed"] == 4 and summary["built"] == 0
+
+
+def test_pub056_backfill_help_runs(tmp_path: Path) -> None:
+    """PUB-056 AC4a: the documented module invocation starts in a fresh interpreter."""
+    done = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv, no shell
+        [sys.executable, "-m", "publisher_v2.tools.backfill_thumbnails", "--help"],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(SRC)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert "--prefix" in done.stdout and "--dry-run" in done.stdout
+
+
+async def test_pub056_storage_env_maps_each_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PUB-056: each ``R2_*`` variable reaches its own client argument, and the bucket every request."""
+    from publisher_v2.tools._managed_storage_env import build_managed_storage_from_env
+
+    for name in ("ACCESS_KEY_ID", "SECRET_ACCESS_KEY", "ENDPOINT_URL", "BUCKET_NAME", "REGION"):
+        monkeypatch.setenv(f"R2_{name}", f"value-of-{name}")
+
+    with patch("publisher_v2.services.managed_storage.boto3") as boto:
+        storage = build_managed_storage_from_env()
+        await storage.put_object("k", b"data", "image/jpeg")
+
+    arguments = boto.client.call_args.kwargs
+    assert {name: value for name, value in arguments.items() if name != "config"} == {
+        "aws_access_key_id": "value-of-ACCESS_KEY_ID",
+        "aws_secret_access_key": "value-of-SECRET_ACCESS_KEY",  # pragma: allowlist secret
+        "endpoint_url": "value-of-ENDPOINT_URL",
+        "region_name": "value-of-REGION",
+    }
+    assert boto.client.return_value.put_object.call_args.kwargs["Bucket"] == "value-of-BUCKET_NAME"

@@ -807,14 +807,14 @@
     <div class="panel hidden" id="panel-grid">
       <div class="grid-toolbar">
         <div class="toolbar-find">
-          <input type="text" id="grid-search" placeholder="Search..." class="hidden" style="flex:1;min-width:8rem;" />
-          <select id="grid-sort" class="hidden">
+          <input type="text" id="grid-search" placeholder="Search..." style="flex:1;min-width:8rem;" />
+          <select id="grid-sort">
             <option value="name">Name</option>
             <option value="last_modified">Date</option>
             <option value="size">Size</option>
           </select>
-          <button id="grid-order-toggle" class="secondary toolbar-order-btn hidden" title="Sort direction">&uarr;</button>
-          <select id="grid-page-size" class="hidden" title="Items per page">
+          <button id="grid-order-toggle" class="secondary toolbar-order-btn" title="Sort direction">&uarr;</button>
+          <select id="grid-page-size" title="Items per page">
             <option value="10">10</option>
             <option value="25" selected>25</option>
             <option value="50">50</option>
@@ -976,19 +976,16 @@
     const GRID_PAGE_SIZE_DEFAULT = 25;
     const GRID_PAGE_SIZE_STORAGE_KEY = "pv2_grid_page_size";
     let gridPageSize = GRID_PAGE_SIZE_DEFAULT;
-    const BROWSE_CACHE_TTL = 60000;
     let viewState = "detail";
     let gridOffset = 0;
     let gridSortValue = "name";
     let gridOrderValue = "asc";
     let gridQ = "";
     let gridImages = [];           // current page filenames (for rendering)
-    let gridEtags = {};            // PUB-092: filename -> listing ETag (managed storage only)
+    let gridEtags = {};            // PUB-092: filename -> listing ETag
     const FINGERPRINT_RE = /^[0-9a-fA-F]{32}(-[0-9]+)?$/;
     let gridTotal = 0;             // total in current window
     let gridTruncated = false;
-    let browseImageList = null;    // Dropbox client-side cache
-    let browseListTimestamp = 0;
     let gridSearchTimeout = null;
 
     // PUB-037: multi-select state
@@ -1015,13 +1012,9 @@
       auto_view_enabled: false,
       library_enabled: false,
       auth_mode: "none",
-      storage_provider: "dropbox",
+      storage_provider: "managed",
     });
     let featureConfig = { ...DEFAULT_FEATURES };
-
-    function isManagedStorage() {
-      return featureConfig.storage_provider === "managed";
-    }
 
     function setViewState(state) {
       viewState = state;
@@ -1087,8 +1080,8 @@
       }
     }
 
-    // GET /api/images/list -> filenames, or null when the server refuses. Callers keep their own
-    // copies: reviewList is edited as images are curated, browseImageList is a TTL cache.
+    // GET /api/images/list -> filenames, or null when the server refuses. The caller keeps its own
+    // copy: reviewList is edited as images are curated.
     async function fetchImageList() {
       const res = await fetch("/api/images/list");
       if (!res.ok) return null;
@@ -1512,16 +1505,10 @@
     }
 
     function updateGridToolbarVisibility() {
-      const managed = isManagedStorage();
-      gridSearch.classList.toggle("hidden", !managed);
-      gridSort.classList.toggle("hidden", !managed);
-      gridOrderToggle.classList.toggle("hidden", !managed);
-      const gridPageSizeEl = document.getElementById("grid-page-size");
-      if (gridPageSizeEl) gridPageSizeEl.classList.toggle("hidden", !managed);
-      const canUpload = managed && isAdmin && featureConfig.library_enabled;
+      const canUpload = isAdmin && featureConfig.library_enabled;
       gridUploadLabel.classList.toggle("hidden", !canUpload);
       // PUB-037: show select toggle only when delete is available
-      const canDelete = managed && isAdmin && featureConfig.delete_enabled;
+      const canDelete = isAdmin && featureConfig.delete_enabled;
       gridSelectToggle.classList.toggle("hidden", !canDelete);
       if (!canDelete && multiSelectMode) exitMultiSelect();
     }
@@ -1639,48 +1626,26 @@
       return `/api/library/objects?${params.toString()}`;
     }
 
-    async function ensureBrowseImageListLoaded(forceRefresh = false) {
-      if (isManagedStorage()) return;
-      const now = Date.now();
-      if (!forceRefresh && browseImageList && (now - browseListTimestamp) <= BROWSE_CACHE_TTL) {
-        return;
-      }
-      const filenames = await fetchImageList();
-      if (!filenames) {
-        throw new Error("Failed to load image list.");
-      }
-      browseImageList = filenames;
-      browseListTimestamp = now;
-    }
-
     async function fetchGrid(anchorKey) {
       try {
-        if (isManagedStorage()) {
-          const res = await fetch(buildLibraryUrl(anchorKey));
-          if (!res.ok) {
-            const err = await res.json().catch(() => ({}));
-            showToast(err.detail || "Failed to load images", "error");
-            gridImages = [];
-            renderGrid();
-            return;
-          }
-          const data = await res.json();
-          gridImages = (data.objects || []).map((o) => o.key);
-          gridEtags = {};
-          for (const o of data.objects || []) {
-            if (typeof o.etag === "string" && FINGERPRINT_RE.test(o.etag)) gridEtags[o.key] = o.etag;
-          }
-          gridTotal = data.total_in_window || 0;
-          gridTruncated = !!data.truncated;
-          if (data.anchor_offset != null) {
-            gridOffset = data.anchor_offset;
-          }
-        } else {
-          await ensureBrowseImageListLoaded();
-          gridTotal = browseImageList.length;
-          gridTruncated = false;
-          gridImages = browseImageList.slice(gridOffset, gridOffset + gridPageSize);
-          gridEtags = {};
+        const res = await fetch(buildLibraryUrl(anchorKey));
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          showToast(err.detail || "Failed to load images", "error");
+          gridImages = [];
+          renderGrid();
+          return;
+        }
+        const data = await res.json();
+        gridImages = (data.objects || []).map((o) => o.key);
+        gridEtags = {};
+        for (const o of data.objects || []) {
+          if (typeof o.etag === "string" && FINGERPRINT_RE.test(o.etag)) gridEtags[o.key] = o.etag;
+        }
+        gridTotal = data.total_in_window || 0;
+        gridTruncated = !!data.truncated;
+        if (data.anchor_offset != null) {
+          gridOffset = data.anchor_offset;
         }
         renderGrid();
       } catch (e) {
@@ -1712,7 +1677,7 @@
       }
       gridEmpty.classList.add("hidden");
 
-      const showDelete = isManagedStorage() && isAdmin && featureConfig.delete_enabled;
+      const showDelete = isAdmin && featureConfig.delete_enabled;
       for (const fname of gridImages) {
         const item = document.createElement("div");
         item.className = "browse-grid-item";
@@ -1831,21 +1796,8 @@
       setViewState("grid");
 
       // GH-59: Open grid on the page containing the currently displayed image
-      if (currentFilename && !isManagedStorage()) {
-        await ensureBrowseImageListLoaded();
-      }
-      if (currentFilename && !isManagedStorage() && browseImageList && browseImageList.length > 0) {
-        // Dropbox: full list is cached client-side — find exact page
-        const idx = browseImageList.indexOf(currentFilename);
-        if (idx !== -1) {
-          gridOffset = Math.floor(idx / gridPageSize) * gridPageSize;
-        }
-        // else: filename was curated away; keep existing gridOffset
-      }
-
-      // Managed storage: ask the server to locate the current image's page
-      const anchor = (currentFilename && isManagedStorage()) ? currentFilename : null;
-      await fetchGrid(anchor);
+      // (the server locates it).
+      await fetchGrid(currentFilename);
 
       // If offset is past the end (images removed since last visit), fall back
       if (gridImages.length === 0 && gridOffset > 0) {
@@ -2457,7 +2409,6 @@
     // Invalidate cached grid data after any curation so the next time the
     // user opens the grid, they see the current state of the library.
     function invalidateGridCache() {
-      browseImageList = null;
       gridImages = [];
       gridTotal = 0;
       gridTruncated = false;
@@ -2600,7 +2551,7 @@
         // CONFIRMATION DIALOG - CRITICAL FOR SAFETY. No body; false stops (user cancelled).
         prepare: async () => {
           const confirmed = confirm(
-            `⚠️ WARNING: This will PERMANENTLY DELETE the image from Dropbox.\n\n` +
+            `⚠️ WARNING: This will PERMANENTLY DELETE the image from storage.\n\n` +
             `File: ${currentFilename}\n\n` +
             `This action CANNOT be undone.\n\n` +
             `Are you absolutely sure?`

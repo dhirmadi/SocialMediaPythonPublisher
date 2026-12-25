@@ -408,6 +408,7 @@ Fixes #123
 # publisher_v2/tests/test_image_manager.py
 import pytest
 from unittest.mock import Mock, patch
+from publisher_v2.services.managed_storage import ManagedStorage
 from publisher_v2.utils.images import resize_image_bytes
 
 class TestImageManager:
@@ -426,18 +427,19 @@ class TestImageManager:
         assert result is not None
         # Add more assertions
 
-    @patch('dropbox.Dropbox')
-    async def test_list_images_returns_only_images(self, mock_dbx):
+    @patch('publisher_v2.services.managed_storage.boto3.client')
+    async def test_list_images_returns_only_images(self, mock_client, managed_config):
         """Test that list_images filters non-image files."""
         # Arrange
-        mock_dbx.files_list_folder.return_value = Mock(entries=[
-            Mock(name='image.jpg'),
-            Mock(name='document.pdf'),
-            Mock(name='photo.png')
-        ])
+        paginator = mock_client.return_value.get_paginator.return_value
+        paginator.paginate.return_value = [{'Contents': [
+            {'Key': 'test/image.jpg'},
+            {'Key': 'test/document.pdf'},
+            {'Key': 'test/photo.png'}
+        ]}]
 
         # Act
-        images = await list_images_in_dropbox(mock_dbx, '/test')
+        images = await ManagedStorage(managed_config).list_images('/test')
 
         # Assert
         assert 'document.pdf' not in images

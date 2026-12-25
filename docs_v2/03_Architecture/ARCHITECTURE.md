@@ -15,18 +15,18 @@ Application Layer (Workflow Orchestrator, Use Cases)
 Domain Layer (Models: Image, Caption, Post, Results)
         ↓
 Infrastructure Layer (Adapters)
-  - Storage: StorageProtocol (DropboxStorage / ManagedStorage)
+  - Storage: StorageProtocol (ManagedStorage, S3-compatible)
   - AI: VisionAnalyzerOpenAI, CaptionGeneratorOpenAI (OpenAI‑only)
   - Publishers: Telegram, Email (pluggable)
         ↓
-External Services (Dropbox, OpenAI, Telegram, SMTP)
+External Services (Cloudflare R2, OpenAI, Telegram, SMTP)
 ```
 
 ## 2. Components
 
 ### Core Services
 - **WorkflowOrchestrator**: Coordinates select → analyze → caption → publish → archive
-- **ImageStorage (Protocol) + DropboxStorage / ManagedStorage**: List, download, temporary link, archive (S3-compatible via PUB-024)
+- **StorageProtocol + ManagedStorage**: List, download, temporary link, archive (Cloudflare R2 or another S3-compatible store, PUB-024)
 - **AIService**: Composes VisionAnalyzer + CaptionGenerator and applies style templates
 - **Publishers**: TelegramPublisher, EmailPublisher
 - **Image catalog** (PUB-131): `pv2_image_catalog`, one vision analysis, closed labels and image features per image, filled by `tools/catalog.py`; read through `ImageCatalogStore`. Phase 2 keeps it current from the web app and the workflow: `services/catalog_hooks.py` (`CatalogHooks`, best effort: a failed catalog write logs a warning and the action succeeds) upserts after a fresh Analyze or a publish that ran vision, moves the row on Keep, publish-archive and library move, and deletes it on Remove and delete; `services/catalog_sync.py` (`CatalogSyncScheduler`) starts a debounced background `run_catalog` sync in the web process after successful uploads (`web/catalog_sync.py`; per-tenant advisory lock, one queued follow-up). Folder names resolve through `config/library_folders.py`, shared with the library router and the CLI. See [Image Catalog Reference](../02_Specifications/IMAGE_CATALOG_REFERENCE.md).
@@ -43,53 +43,10 @@ External Services (Dropbox, OpenAI, Telegram, SMTP)
 ### Utilities
 - Image ops, logging, rate limiting, retries, ID generation, caption formatting
 
-### Dropbox retries and rate limits (#88, #132)
-
-The Dropbox SDK's own retry loops are disabled (`max_retries_on_error=0`,
-`max_retries_on_rate_limit=0`) so there is exactly one retry layer, in
-`services/storage.py`. Before #132 a 429 retried **inside** the SDK with no
-bound at all, so a throttled account could hang a request indefinitely.
-
-Per decorated call: at most 3 attempts and 2 waits. A wait is the server's
-`Retry-After` (`RateLimitError.backoff`) when present, otherwise exponential —
-in practice **1s then 2s**, because at 3 attempts only two waits are ever
-computed and the 8s ceiling is unreachable. **The server's value is capped at
-30 seconds** (`MAX_RATE_LIMIT_BACKOFF_SECONDS`), so the worst case is 2 × 30s.
-
-Those bounds are **per decorated call, not per request**. A single
-`POST /api/images/{f}/analyze` makes several — `list_images` (30s-cached),
-`get_temporary_link`, `download_sidecar_if_exists` — each with its own three
-attempts, so a sustained 429 can cost a multiple of the per-call figure.
-(`list_images` is cached for 30s by default, overridable via
-`web_image_cache_ttl_seconds`.)
-
-That cap is a deliberate deviation with a cost, and worth knowing when
-debugging repeated 429s. Dropbox may legitimately ask for minutes; waiting
-that long would tie up a dyno worker on a request nobody is still waiting for.
-What the cap buys is bounded dyno-side work, **not** a response to the user:
-Heroku's router already cuts the client off at 30s, so a single capped wait
-spends the whole router budget and the client gets Heroku's H12 error
-(**HTTP 503**, not 504) either way while the dyno keeps working.
-
-The two retries that happen inside a window Dropbox asked us to sit out do
-consume calls against an account that is already throttled. The trade favours
-bounded work over minimal call volume; a batch or CLI context would reasonably
-choose the opposite — `tools/migrate_storage.py` makes at least two decorated
-calls per file (the image, then the sidecar), each spending three attempts and
-up to 60s of waits under a sustained 429, with no global circuit breaker.
-
-Each attempt is one or more HTTP calls, each bounded by the 30s connect/read
-timeout — not a total deadline, so a slow but steady download can run longer.
-Sidecar reads on the analyze path (`download_sidecar_if_exists`) are inside
-this layer too, so a transient network error there now costs 3s of backoff
-(1s + 2s) plus two more attempts, each bounded by the 30s HTTP timeout, rather
-than failing immediately. A not-found sidecar still short-circuits before any
-raise, so a missing sidecar is never retried.
-
 ## 3. Interfaces (summaries)
 Storage:
 - list_images(folder) -> list[str]
-- list_images_with_hashes(folder) -> list[tuple[str, str]]  (filename, Dropbox content_hash)
+- list_images_with_hashes(folder) -> list[tuple[str, str]]  (filename, content hash: the ETag)
 - download_image(folder, filename) -> bytes
 - get_temporary_link(folder, filename) -> str
 - get_thumbnail(folder, filename, size, format) -> bytes (server-side thumbnail, Feature 018)
@@ -132,7 +89,7 @@ cookie is unchanged. `/docs`, `/redoc` and `/openapi.json` are not served at all
 - `POST /api/images/{filename}/publish` → PublishResponse (publish to platforms); `409` when a publish for the same image is already running in this process, or (no `DATABASE_URL`) when the image is already in the posted set (#139); `400` when `captions` does not cover exactly the enabled platforms (#147 — enforced in `WebImageService.publish_image`, not only in the route, so every caller gets the same refusal)
 - `POST /api/images/{filename}/keep` → CurationResponse (move to keep folder)
 - `POST /api/images/{filename}/remove` → CurationResponse (move to remove folder)
-- `GET /api/config/features` → dict[str, bool] (high-level feature flags from `.env`)
+- `GET /api/config/features` → dict (high-level feature flags; `storage_provider` is always `managed`)
 - `GET /api/config/publishers` → dict[str, bool] (platform enablement state; keys `telegram`, `email` — PUB-089 dropped `instagram`)
 - `GET /api/config/web_ui_text` → dict (i18n UI text from static config)
 - `GET /api/admin/status` → AdminStatusResponse (admin session status)
@@ -142,7 +99,7 @@ cookie is unchanged. `/docs`, `/redoc` and `/openapi.json` are not served at all
 - `GET /health/ready` → {"status": "ok"} (readiness; may check orchestrator connectivity when configured)
 - `GET /health` → {"status": "ok"} (legacy/compat)
 
-Admin Library API (PUB-031, managed storage only):
+Admin Library API (PUB-031):
 - `GET /api/library/objects` → LibraryListResponse (paginated object list; query params: prefix, cursor, limit)
 - `POST /api/library/upload` → LibraryUploadResponse (multipart upload; MIME allowlist, 20 MB limit, rate limited).
   Query param `overwrite` (bool, default false). 415 when the name's suffix is not `.jpg`/`.jpeg`/`.png`
@@ -158,23 +115,6 @@ Admin Library API (PUB-031, managed storage only):
   an image key, 503 when storage cannot say whether the destination name exists (PUB-063).
   Every refusal happens before any copy or delete (PUB-048 AC6/AC7/AC11)
 
-Migration CLI (PUB-031, standalone tool):
-- `uv run python -m publisher_v2.tools.migrate_storage --source-folder <path> --target-prefix <prefix>`
-- Flags: `--dry-run`, `--limit N`, `--no-resume`, `--archive-folder`
-- Resume is **presence-based** (#142): a target key that already exists is skipped,
-  whatever its content. `--no-resume` forces a re-copy of everything. This retires
-  PUB-031 AC5's "re-copy when the Dropbox `content_hash` differs from the target
-  `ETag`" clause, which was never implementable: R2's ETag is an MD5 and Dropbox's
-  `content_hash` is a block SHA256, so the two could never compare equal and the
-  hash arm never fired. The tool reaches storage only through
-  `ObjectStorageProtocol` (`exists`/`head_object`/`put_object`), so every call is
-  metered. A `head_object` that fails for any reason other than absence — a 403,
-  a throttle — still *reports* absent, so the object is re-copied. That overwrites
-  whatever the target holds, so a newer image or sidecar there is replaced by the
-  Dropbox copy: do not re-run the tool against a bucket the tenant already writes
-  to. What changed is that the fault is no longer silent: `head_object_failed` is
-  logged, and `migration_presence_unknown` when the presence check itself raises.
-
 ## 4. Execution Model
 - Async entrypoint; wrap blocking SDK methods with `asyncio.to_thread`.
 - Parallel publishing with `asyncio.gather(return_exceptions=True)`.
@@ -182,12 +122,12 @@ Migration CLI (PUB-031, standalone tool):
 - Rate limiting per external API.
 
 ## 5. Data Flow (Sequence)
-1) Orchestrator selects candidate image (no duplicate hash, meets filters), preferring Dropbox `content_hash` metadata for de‑duplication and falling back to local SHA256 when needed.
+1) Orchestrator selects candidate image (no duplicate hash, meets filters), preferring the storage content hash (ETag) for de‑duplication and falling back to local SHA256 when needed.
 2) Storage returns tmp link or bytes.
 3) Vision analysis extracts description, tags, mood, safety.
 4) Caption generator produces platform‑aware copy from templates.
 5) Publishers run in parallel on per-platform copies re-encoded without embedded metadata (oriented, ICC profile kept, capped at `resize_width_px`); a platform whose copy fails to render is skipped and recorded failed. Collect results.
-6) If any success and not debug → archive; cleanup temp; update posted state with SHA256 and, when available, Dropbox `content_hash`; log metrics.
+6) If any success and not debug → archive; cleanup temp; update posted state with SHA256 and, when available, the storage content hash (kept in `posted.json` under the historical key `dropbox_content_hashes`); log metrics.
 
 ### Feature Toggle Integration (v2.5+)
 - `FEATURE_ANALYZE_CAPTION=false` → orchestrator skips steps 3–4; preview + web return cached sidecar data when available and log `feature_analyze_caption_skipped`.
@@ -205,7 +145,7 @@ Migration CLI (PUB-031, standalone tool):
 - Request ID: `web/middleware_request_log.py` (outermost) takes a safe `X-Request-ID` or makes a UUID, returns it as `X-Correlation-ID`, and every line, the workflow, worker threads and orchestrator calls carry it. The plain 500 of an unhandled error has no such header; its log lines do carry the ID. A CLI run makes its own; background tasks that outlive a request (catalog sync, usage and storage-ops meters) carry none
 - One `http_request` line per request (`method`, `route` template, `status`, `duration_ms`), except successful health checks; it replaces uvicorn's access line
 - Success/failure counters per platform
-- Timing for analysis, captioning, and publishing
+- Timing for analysis, captioning, publishing and the storage listing (`dropbox_list_images_ms`, a historical field name)
 - Static config load warnings (missing/corrupt YAML files)
 
 ## 8. Configuration Architecture
@@ -215,7 +155,7 @@ Migration CLI (PUB-031, standalone tool):
 ```
 ┌─────────────────────────────────────────────┐
 │ SECRETS (.env only)                         │
-│ - DROPBOX_APP_KEY, OPENAI_API_KEY, etc.    │
+│ - R2_SECRET_ACCESS_KEY, OPENAI_API_KEY, etc.│
 │ - Never in repo, env-only                   │
 └─────────────────────────────────────────────┘
             ↓
@@ -223,7 +163,7 @@ Migration CLI (PUB-031, standalone tool):
 │ DYNAMIC (.env + INI)                        │
 │ - Feature flags: FEATURE_ANALYZE_CAPTION    │
 │ - Platform enablement: [Content].telegram   │
-│ - Folders: [Dropbox].image_folder           │
+│ - Folders: STORAGE_PATHS                    │
 └─────────────────────────────────────────────┘
             ↓
 ┌─────────────────────────────────────────────┐

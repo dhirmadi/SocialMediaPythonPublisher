@@ -342,7 +342,7 @@ class WebImageService:
             )
         else:
             self.orchestrator = None
-        # Short-lived in-memory cache for Dropbox image listings to avoid
+        # Short-lived in-memory cache for image listings to avoid
         # repeated list_images calls on hot paths (see CR 005-004).
         self._image_cache: list[str] | None = None
         self._image_cache_expiry: float | None = None
@@ -626,7 +626,7 @@ class WebImageService:
         self._flow_rows_expiry = None
 
     async def _get_cached_images(self) -> list[str]:
-        """Return a cached list of images when within TTL, otherwise refresh from Dropbox.
+        """Return a cached list of images when within TTL, otherwise refresh from storage.
 
         The single-flight lock prevents a thundering herd when many concurrent
         requests miss the cache simultaneously — only one runs ``list_images``
@@ -828,7 +828,7 @@ class WebImageService:
     async def list_images(self) -> dict[str, Any]:
         """Return a sorted list of all valid image filenames, with their count.
 
-        Uses the short-lived in-memory listing cache to avoid hitting Dropbox
+        Uses the short-lived in-memory listing cache to avoid hitting storage
         too frequently, so a just-added image may not appear immediately.
         """
         images = await self._get_cached_images()
@@ -868,8 +868,8 @@ class WebImageService:
     ) -> tuple[bytes, str]:
         """Return thumbnail bytes and the effective ETag they were rendered from (PUB-092).
 
-        Managed storage reports the ETag of the original behind the bytes; Dropbox reports
-        ``""`` and ignores ``version``.
+        Managed storage reports the ETag of the original behind the bytes; any other
+        storage reports ``""`` and ignores ``version``.
         """
         await self.ensure_known_image(filename)
         thumb_size = self._THUMBNAIL_SIZES.get(size, ThumbnailSize.W960H640)
@@ -964,10 +964,9 @@ class WebImageService:
     ) -> AnalysisResponse:
         # #140: since #93 vision reads bytes, so only the legacy
         # vision_max_dimension == 0 path still needs a link. Fetching one anyway
-        # was a real API call on Dropbox and dead weight on R2 (where presigning
-        # is local signing, not a billed op).
+        # is dead weight (presigning is local signing, not a billed op).
         # Existence is already enforced by the analyze_and_caption wrapper's
-        # ensure_known_image(), which reads the cached listing — so on Dropbox an
+        # ensure_known_image(), which reads the cached listing — so an
         # image deleted since the last listing now fails in the download rather
         # than in the (dropped) temp-link call: same request, different
         # exception, until the TTL lapses.
@@ -1484,7 +1483,7 @@ class WebImageService:
         )
 
     async def verify_curation_folders(self) -> None:
-        """Proactively ensure that configured Keep/Remove folders exist in Dropbox.
+        """Proactively ensure that configured Keep/Remove folders exist in storage.
 
         Safe to call repeatedly (idempotent). Only creates the folders for
         curation actions that are enabled and configured; does nothing when

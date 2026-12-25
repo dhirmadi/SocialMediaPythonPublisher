@@ -13,7 +13,7 @@ alwaysApply: false
 - `publisher_v2/src/publisher_v2/config/loader.py`: config loading and validation
 - `publisher_v2/src/publisher_v2/config/schema.py`: Pydantic v2 config models
 - `publisher_v2/src/publisher_v2/core/`: exceptions, domain models, workflow orchestrator
-- `publisher_v2/src/publisher_v2/services/`: AI, storage (Dropbox), publishers
+- `publisher_v2/src/publisher_v2/services/`: AI, storage (Cloudflare R2), publishers
 - `publisher_v2/src/publisher_v2/utils/`: captions, images, logging, preview, rate_limit, state
 - `publisher_v2/src/publisher_v2/web/`: FastAPI app, auth helpers, web service layer, templates
 
@@ -29,7 +29,7 @@ Keep new modules consistent with this layout; **do not create parallel V2 trees*
 - Enforce rate limits via `AsyncRateLimiter` (keep defaults unless asked to change).
 
 ### Storage
-- Dropbox is the source of truth; prefer server-side moves to archive.
+- Managed storage (Cloudflare R2) is the source of truth; prefer server-side moves to archive.
 
 ### Recording decisions
 - Architecturally significant decisions (new module boundary, new external dependency/datastore,

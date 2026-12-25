@@ -18,7 +18,6 @@ from urllib.parse import urlsplit
 from publisher_v2.config.credential_cache import CredentialCache, SingleFlight
 from publisher_v2.config.credentials import (
     CredentialPayload,
-    DropboxCredentials,
     ManagedStorageCredentials,
     OpenAICredentials,
     SMTPCredentials,
@@ -38,7 +37,6 @@ from publisher_v2.config.schema import (
     Auth0Config,
     CaptionFileConfig,
     ContentConfig,
-    DropboxConfig,
     EmailConfig,
     FeaturesConfig,
     ManagedStorageConfig,
@@ -448,8 +446,6 @@ class OrchestratorConfigSource:
             request_id = current_correlation_id() or str(uuid.uuid4())
             data = await self._client.resolve_credentials(tenant, credentials_ref, request_id=request_id)
             provider = str(data.get("provider") or "")
-            if provider == "dropbox":
-                return DropboxCredentials.model_validate(data)
             if provider == "openai":
                 return OpenAICredentials.model_validate(data)
             if provider == "telegram":
@@ -523,7 +519,7 @@ class OrchestratorConfigSource:
         features = FeaturesConfig(**feature_kwargs(cfg.features))
 
         storage = cfg.storage
-        if storage.provider not in ("dropbox", "managed"):
+        if storage.provider != "managed":
             raise ConfigurationError(f"Unsupported storage provider: {storage.provider}")
 
         root = storage.paths.root
@@ -536,31 +532,15 @@ class OrchestratorConfigSource:
         )
 
         creds_refs: dict[str, str] = {"storage": storage.credentials_ref}
-        dropbox_cfg: DropboxConfig | None = None
-        managed_cfg: ManagedStorageConfig | None = None
-
-        if storage.provider == "managed":
-            data = await self.get_credentials(host, storage.credentials_ref, tenant=tenant)
-            ms_creds = ManagedStorageCredentials.model_validate(data)
-            managed_cfg = ManagedStorageConfig(
-                access_key_id=ms_creds.access_key_id,
-                secret_access_key=ms_creds.secret_access_key,
-                endpoint_url=ms_creds.endpoint_url,
-                bucket=ms_creds.bucket,
-                region=ms_creds.region,
-            )
-        else:
-            data = await self.get_credentials(host, storage.credentials_ref, tenant=tenant)
-            db_creds = DropboxCredentials.model_validate(data)
-            dropbox_cfg = DropboxConfig(
-                app_key=os.environ["DROPBOX_APP_KEY"],
-                app_secret=os.environ["DROPBOX_APP_SECRET"],
-                refresh_token=db_creds.refresh_token,
-                image_folder=root,
-                archive_folder=archive,
-                folder_keep=keep,
-                folder_remove=remove,
-            )
+        data = await self.get_credentials(host, storage.credentials_ref, tenant=tenant)
+        ms_creds = ManagedStorageCredentials.model_validate(data)
+        managed_cfg = ManagedStorageConfig(
+            access_key_id=ms_creds.access_key_id,
+            secret_access_key=ms_creds.secret_access_key,
+            endpoint_url=ms_creds.endpoint_url,
+            bucket=ms_creds.bucket,
+            region=ms_creds.region,
+        )
 
         # Publishers: only enabled entries should be considered
         enabled_pubs = [p for p in cfg.publishers if p.enabled]
@@ -636,13 +616,12 @@ class OrchestratorConfigSource:
             voice_profile_tags=ct.voice_profile_tags if ct else None,
         )
 
-        # #97 stage 1: library flag resolved centrally (env override, else managed presence)
-        features.library_enabled = resolve_library_enabled_env(managed_cfg is not None)
+        # #97 stage 1: library flag resolved centrally (env override, else on)
+        features.library_enabled = resolve_library_enabled_env(True)
 
         web_cfg, auth0_cfg = load_web_and_auth0_from_env()
         auth0_cfg = _apply_orchestrator_auth_policy(auth0_cfg, cfg)
         app_cfg = ApplicationConfig(
-            dropbox=dropbox_cfg,
             managed=managed_cfg,
             storage_paths=storage_paths,
             openai=openai_cfg,

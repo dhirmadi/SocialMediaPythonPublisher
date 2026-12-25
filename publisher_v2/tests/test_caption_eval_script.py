@@ -40,8 +40,10 @@ import time
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import pytest
+from caption_pipeline_fakes import MANAGED_STORAGE_ENV
 from pydantic import ValidationError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -992,3 +994,22 @@ def test_offline_eval_reports_closing_question_share(
     assert code != 0, "a closing_question_share over its bar must fail the build"
     regression = [line for line in output.out.splitlines() if line.startswith("REGRESSION:")]
     assert regression and "closing_question_share" in regression[0]
+
+
+def test_pub056_eval_placeholders_load_managed_storage(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PUB-056 AC5: the script's own placeholders plus the API key load managed storage, and nothing calls it."""
+    mod = _module()
+    # Really absent, so a placeholder the script lacks fails the load; no .env file may fill it in.
+    monkeypatch.setattr("publisher_v2.config.loader.load_dotenv", lambda *args, **kwargs: False)
+    for name in {*mod._UNUSED_ENV_PLACEHOLDERS, *MANAGED_STORAGE_ENV}:
+        monkeypatch.setenv(name, "")  # records an undo for what the script writes to os.environ
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-testkeynotreal1234567890abcdef")
+    s3_clients: list[Any] = []
+    monkeypatch.setattr("boto3.client", lambda *args, **kwargs: s3_clients.append((args, kwargs)))
+
+    managed = mod._load_config().managed
+
+    assert managed is not None
+    assert (urlsplit(managed.endpoint_url).hostname or "").endswith(".invalid")
+    assert s3_clients == []

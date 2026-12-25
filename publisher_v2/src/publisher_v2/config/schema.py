@@ -3,36 +3,8 @@
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
-class DropboxConfig(BaseModel):
-    """Dropbox storage credentials and the folder layout used for curation."""
-
-    model_config = ConfigDict(hide_input_in_errors=True)
-
-    app_key: str = Field(..., description="Dropbox application key")
-    app_secret: str = Field(..., description="Dropbox application secret")
-    refresh_token: str = Field(..., description="OAuth2 refresh token")
-    image_folder: str = Field(..., description="Source image folder path in Dropbox")
-    archive_folder: str = Field(default="archive", description="Archive folder name (relative)")
-    folder_keep: str = Field(
-        default="keep",
-        description="Subfolder name under image_folder for Keep curation moves",
-    )
-    folder_remove: str = Field(
-        default="reject",
-        description="Subfolder name under image_folder for Remove curation moves (alias for legacy folder_reject)",
-    )
-
-    @field_validator("image_folder")
-    @classmethod
-    def validate_folder_path(cls, v: str) -> str:
-        """Require an absolute Dropbox path; raise ValueError when it has no leading slash."""
-        if not v.startswith("/"):
-            raise ValueError("Dropbox folder path must start with /")
-        return v
-
-
 class StoragePathConfig(BaseModel):
-    """Provider-agnostic storage paths. Works for both Dropbox and managed storage."""
+    """Storage folder layout: the image root and the archive, keep and remove folders."""
 
     model_config = ConfigDict(hide_input_in_errors=True)
 
@@ -470,15 +442,11 @@ class Auth0Config(BaseModel):
 
 
 class ApplicationConfig(BaseModel):
-    """Root config: storage, AI, publishers, content, features and web/auth settings.
-
-    Exactly one storage provider (``dropbox`` or ``managed``) must be set.
-    """
+    """Root config: storage, AI, publishers, content, features and web/auth settings."""
 
     model_config = ConfigDict(hide_input_in_errors=True)
 
-    dropbox: DropboxConfig | None = None
-    managed: ManagedStorageConfig | None = None
+    managed: ManagedStorageConfig
     storage_paths: StoragePathConfig
     openai: OpenAIConfig
     platforms: PlatformsConfig
@@ -512,13 +480,4 @@ class ApplicationConfig(BaseModel):
             # and the web endpoint that re-derives on a profile change reads
             # exactly that. Keep "derived" spelled as "unset" everywhere.
             self.features.model_fields_set.discard("voice_matching_enabled")
-        return self
-
-    @model_validator(mode="after")
-    def validate_storage_provider(self) -> "ApplicationConfig":
-        """Require exactly one storage provider: dropbox or managed, never both or neither."""
-        if self.dropbox is None and self.managed is None:
-            raise ValueError("Exactly one storage provider must be set: dropbox or managed")
-        if self.dropbox is not None and self.managed is not None:
-            raise ValueError("Only one storage provider can be set: dropbox or managed (not both)")
         return self

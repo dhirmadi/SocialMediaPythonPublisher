@@ -51,7 +51,7 @@ Feature toggles (env vars, coarse on/off switches independent of config mode):
 | `FEATURE_KEEP_CURATE` | `true` | When `false`, disables Keep curation; web `/keep` returns 403 |
 | `FEATURE_REMOVE_CURATE` | `true` | When `false`, disables Remove curation; web `/remove` returns 403 |
 | `FEATURE_AUTO_VIEW` | `false` | Allows non-admin users to view random images in the web UI |
-| `FEATURE_LIBRARY` | unset (auto-resolve) | `true`/`false` force the admin library panel; when unset, `resolve_library_enabled()` auto-enables it for managed-storage instances and keeps it off for Dropbox-only instances |
+| `FEATURE_LIBRARY` | unset (on) | `true`/`false` force the admin library panel; when unset, it is on |
 | `FEATURE_ALT_TEXT` | `true` | AI-generated alt text is attached to publisher context (`alt_text_enabled`, PUB-026) |
 | `FEATURE_SMART_HASHTAGS` | `true` | AI generates content-aware hashtags instead of only using the static `hashtag_string` (`smart_hashtags_enabled`, PUB-028) |
 | `FEATURE_VOICE_MATCHING` | unset → `true` when a voice profile exists, else `false` | Injects `content.voice_profile` examples into caption prompts for tone matching (`voice_matching_enabled`, PUB-029, PUB-039). Explicit value wins over the profile-derived default (#131) |
@@ -66,11 +66,10 @@ reserved/not-yet-operator-facing rather than a working toggle until a `FEATURE_D
 ## 3. Domain Models (`publisher_v2.core.models`, dataclasses)
 
 - **`AIUsage`**: `response_id: str`, `total_tokens: int`, `prompt_tokens: int`, `completion_tokens: int` — carries OpenAI token usage out of every AI call for billing (PUB-034).
-- **`Image`**: `filename`, `dropbox_path`, `sha256: str | None`, `temp_link: str | None`, `local_path: str | None`, `size_bytes: int | None`, `format: str | None`; `.extension` property.
 - **`ImageAnalysis`**: `description: str`, `mood: str`, `tags: list[str]`, `nsfw: bool`, `safety_labels: list[str]`, `sd_caption: str | None`, plus expanded optional fields (PUB-003, all backward-compatible, `null`/`[]` when unknown): `subject`, `style`, `lighting`, `camera`, `clothing_or_accessories`, `aesthetic_terms: list[str]`, `pose`, `composition`, `background`, `color_palette`, `alt_text` (PUB-026, ≤125 chars, screen-reader description), and the caption-facing `sensory_detail: list[str]` (up to 3) and `mood_note` (#138 — written for the caption writer, deliberately excluded from the sidecar metadata block).
 - **`CaptionSpec`**: `platform`, `style`, `hashtags`, `max_length`, `examples: tuple[str, ...]` (voice-profile examples only since #138 — no static example captions ship with the app, and an `examples:` key left in a `PV2_STATIC_CONFIG_DIR` override is stripped with a warning), `guidance: str`, `smart_hashtags: bool`, `closing: "question" | "statement" | "any"` (#138 — a mandated closing also suppresses the "recent closing pattern to avoid" constraint, which would otherwise forbid it). `CaptionSpec.for_platforms(config)` builds one spec per enabled publisher from the `platform_captions` registry in `ai_prompts.yaml`, prepending voice-profile examples when `voice_matching_enabled` (PUB-039) and propagating `smart_hashtags_enabled` (PUB-028). `CaptionSpec.for_config(config)` is a deprecated single-spec shim kept for backward compatibility.
 - **`PublishResult`**: `success: bool`, `platform: str`, `post_id: str | None`, `error: str | None`.
-- **`WorkflowResult`**: `success`, `image_name`, `caption`, `publish_results: dict[str, PublishResult]`, `archived: bool`, `error: str | None`, `correlation_id: str | None`, `finished_at`, `platform_captions: dict[str, str]`, plus preview-only fields: `image_analysis`, `caption_spec`, `dropbox_url`, `sha256`, `image_folder` (populated only when `preview_mode=True`, otherwise `None` — preview never mutates state but does surface everything the run would have used).
+- **`WorkflowResult`**: `success`, `image_name`, `caption`, `publish_results: dict[str, PublishResult]`, `archived: bool`, `error: str | None`, `correlation_id: str | None`, `finished_at`, `platform_captions: dict[str, str]`, plus preview-only fields: `image_analysis`, `caption_spec`, `source_url`, `sha256`, `image_folder` (populated only when `preview_mode=True`, otherwise `None` — preview never mutates state but does surface everything the run would have used).
 
 ## 4. Caption Files and Sidecars (PUB-001, PUB-004)
 
@@ -89,15 +88,16 @@ exists; phase-2 contextual fields — `lighting`, `pose`, `materials`, `art_styl
 `moderation`, plus any of the PUB-003 expanded fields — gated by the flag). A field with no
 value is omitted entirely, never written as `# field: null`. See
 `.cursor/skills/caption-sidecar-schema/SKILL.md` for the exact worked format and the
-enforcement rule (never rename/repurpose an existing field). In preview/dry/debug modes the
+enforcement rule (never rename/repurpose an existing field). `dropbox_file_id` and `dropbox_rev` are
+historical field names; they hold the storage object key and its ETag. In preview/dry/debug modes the
 sidecar is never written to disk; the full content is printed instead.
 
 ## 5. Interfaces
 
 ### Storage (`publisher_v2.services.storage_protocol.StorageProtocol`)
-Runtime-checkable `Protocol`; `DropboxStorage` and `ManagedStorage` both satisfy it structurally (no explicit inheritance required):
+Runtime-checkable `Protocol`; `ManagedStorage` satisfies it structurally (no explicit inheritance required):
 - `list_images(folder) -> list[str]`
-- `list_images_with_hashes(folder) -> list[tuple[str, str]]` (filename, provider content-hash — dedup fast path)
+- `list_images_with_hashes(folder) -> list[tuple[str, str]]` (filename, ETag — dedup fast path)
 - `download_image(folder, filename) -> bytes`
 - `get_temporary_link(folder, filename) -> str`
 - `get_file_metadata(folder, filename) -> dict[str, str]`
@@ -133,19 +133,9 @@ roadmap; adding either is expected to be a single new class in
 
 ## 6. Adapters
 
-**DropboxStorage** — refresh-token OAuth; ensures archive/keep/remove folders exist
-(`files_create_folder_v2`, ignores "already exists"); prefers Dropbox `content_hash` metadata
-for de-duplication, falls back to local SHA256 when hashes are unavailable.
-
-**ManagedStorage** — S3-compatible adapter (Cloudflare R2 / AWS S3 / MinIO), implements the
-same `StorageProtocol` including thumbnails and sidecar ops (PUB-023, PUB-024). Counts R2
-requests for metering (`drain_ops_count()`, consumed by `StorageOpsMeter`, PUB-045). Comes
-with a standalone migration CLI (PUB-031):
-```
-uv run python -m publisher_v2.tools.migrate_storage --source-folder <path> --target-prefix <prefix> [--dry-run] [--limit N] [--no-resume] [--archive-folder <name>]
-```
-Copies images + sidecars from Dropbox to managed storage; dry-run and idempotent/resumable by
-design; not part of the normal publish workflow.
+**ManagedStorage** — the only storage backend: an S3-compatible adapter (Cloudflare R2 / AWS S3 /
+MinIO) that implements `StorageProtocol` including thumbnails and sidecar ops (PUB-023, PUB-024). Counts R2
+requests for metering (`drain_ops_count()`, consumed by `StorageOpsMeter`, PUB-045).
 
 **OpenAI Vision Analyzer / Caption Generator** — see §5 AI interfaces above for the full
 behavior (cost optimization, platform-adaptive multi-caption, brand voice, context
@@ -166,7 +156,7 @@ config load and exposed via `ApplicationConfig.features` to CLI, `WorkflowOrches
 the web layer alike: `analyze_caption_enabled`, `publish_enabled`, `keep_enabled`,
 `remove_enabled`, `delete_enabled`, `auto_view_enabled`, `library_enabled`,
 `alt_text_enabled`, `smart_hashtags_enabled`, `voice_matching_enabled`,
-`storage_ops_metering_enabled`. Storage/Dropbox access itself is always on and cannot be
+`storage_ops_metering_enabled`. Storage access itself is always on and cannot be
 disabled. Invalid boolean values raise `ConfigurationError` at startup (accepted:
 `true/false`, `1/0`, `yes/no`, `on/off`, case-insensitive).
 
@@ -218,7 +208,7 @@ disabled. Invalid boolean values raise `ConfigurationError` at startup (accepted
 AI output) but **never** publishes, archives, updates posted-state, or writes sidecars/DB rows
 — steps 5–7 are structurally skipped by the same guards used for dry-publish/debug. The
 returned `WorkflowResult` carries the preview-only fields (`image_analysis`, `caption_spec`,
-`dropbox_url`, `sha256`, `image_folder`) for a human-readable preview render.
+`source_url`, `sha256`, `image_folder`) for a human-readable preview render.
 
 **Curation** (`keep_image`, `remove_image`, `delete_image`) are separate orchestrator methods
 gated by `features.keep_enabled`/`remove_enabled`/`delete_enabled` respectively; each moves
@@ -287,10 +277,10 @@ see §12):
 | GET | `/api/config/features` | High-level feature flags |
 | GET | `/api/config/publishers` | Platform enablement state: `{"telegram": bool, "email": bool}`. PUB-089 dropped the `instagram` key (intentional contract change; no bundled-UI or orchestrator consumer) |
 | GET / POST | `/api/config/voice-profile` | Read/write operator voice-profile examples (PUB-029, PUB-039) |
-| GET | `/api/library/objects` | Managed-storage-only: paginated object list (prefix/cursor/limit) |
-| POST | `/api/library/upload` | Managed-storage-only: multipart upload (MIME allowlist, 20 MB limit, rate limited); `?overwrite=` bool, 415 on a non-image suffix, 409 on an existing name (PUB-048) |
-| DELETE | `/api/library/objects/{filename}` | Managed-storage-only: delete image + sidecar; 404 unless the name is an image key in the listing (PUB-048) |
-| POST | `/api/library/objects/{filename}/move` | Managed-storage-only: move between root/keep/remove/archive; `source_folder` body field, 400 on a same-key move, 409 on a destination collision (PUB-048) |
+| GET | `/api/library/objects` | Paginated object list (prefix/cursor/limit) |
+| POST | `/api/library/upload` | Multipart upload (MIME allowlist, 20 MB limit, rate limited); `?overwrite=` bool, 415 on a non-image suffix, 409 on an existing name (PUB-048) |
+| DELETE | `/api/library/objects/{filename}` | Delete image + sidecar; 404 unless the name is an image key in the listing (PUB-048) |
+| POST | `/api/library/objects/{filename}/move` | Move between root/keep/remove/archive; `source_folder` body field, 400 on a same-key move, 409 on a destination collision (PUB-048) |
 
 Web-UI features layered on top of this API (frontend-only unless noted): thumbnail-first
 grid with lazy full-size loading (PUB-018), swipe gestures with distinct Publish/Review modes
@@ -312,7 +302,7 @@ endpoints under `/v1` (never `/api/v1`), all requiring `Authorization: Bearer
    (features, storage, publishers, email_server, ai, captionfile, confirmation, content —
    schema v2). Cached by `ttl_seconds`; `config_version` is an opaque cache-invalidation hash.
 2. **`POST /v1/credentials/resolve`** — resolves an opaque `credentials_ref` to actual secret
-   material (Dropbox refresh token, OpenAI API key, publisher secrets). Never persisted to
+   material (storage access keys, OpenAI API key, publisher secrets). Never persisted to
    disk; `no-store` semantics honored.
 3. **`POST /v1/billing/usage`** (PUB-034, PUB-045) — push-based usage metering. Publisher calls
    this after every billable OpenAI call (`metric="ai_tokens"`, `quantity=total_tokens`) via
@@ -329,7 +319,7 @@ Standalone (non-orchestrator) mode: `usage_meter` and `storage_ops_meter` are `N
 metering calls are made.
 
 ## 11. Reliability
-- Retries with `tenacity` on transient network/API errors (OpenAI, Dropbox, SMTP, Telegram,
+- Retries with `tenacity` on transient network/API errors (OpenAI, managed storage, SMTP, Telegram,
   orchestrator calls); permanent errors (bad request, auth, JSON-decode failure) short-circuit
   immediately rather than burning the retry budget.
 - Async rate limiter per external service (OpenAI default 20 rpm, overridable via
@@ -388,7 +378,7 @@ uv run python publisher_v2/src/publisher_v2/app.py [--env path/to/.env] [--debug
 
 ## 14. Testing
 - Unit: config loader/validator, prompt builders, caption post-processor, smart_truncate, sidecar builders.
-- Integration: adapters with HTTP mocked (Dropbox, OpenAI, orchestrator via `httpx.MockTransport`).
+- Integration: adapters with HTTP mocked (R2/S3, OpenAI, orchestrator via `httpx.MockTransport`).
 - E2E: orchestrator with staged mocks; assert archive decision, result aggregation, and metering calls.
 - Coverage target: ≥80% affected modules, ≥85% overall.
 
@@ -397,7 +387,7 @@ uv run python publisher_v2/src/publisher_v2/app.py [--env path/to/.env] [--debug
 - Respects per-platform length constraints (AI condense pass for short-limit platforms; smart-truncate with ellipsis otherwise).
 - Archives only when at least one platform succeeded and not in debug/dry/preview.
 - Redacts secrets in all log output.
-- Preview mode never mutates Dropbox/managed storage state, posted-hash cache, or sidecar files.
+- Preview mode never mutates managed storage state, posted-hash cache, or sidecar files.
 - A failing publisher never blocks or fails sibling publishers in the same run.
 - Usage-metering failures never fail the underlying workflow.
 

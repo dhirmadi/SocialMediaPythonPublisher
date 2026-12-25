@@ -16,5 +16,5 @@
 - `pytest` + `pytest-asyncio` (async mode `auto`).
 - `pythonpath` is `publisher_v2/src` — import as `from publisher_v2.xxx import yyy`.
 - Async tests work without decorators thanks to `asyncio_mode = "auto"`.
-- Mock external services (Dropbox, OpenAI, Telegram) — never call real APIs in tests.
+- Mock external services (R2/S3, OpenAI, Telegram) — never call real APIs in tests.
 - Run: `uv run pytest -v --tb=short` or `make test` for coverage.

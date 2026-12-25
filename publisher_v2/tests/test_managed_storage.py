@@ -582,8 +582,7 @@ def fast_managed_retries(monkeypatch: pytest.MonkeyPatch) -> None:
 
     #183 extracts the ten near-duplicate ``@retry(...)`` instantiations into a shared
     module-level ``_managed_retry`` whose wait is ``lambda rs: _managed_wait(rs)``,
-    mirroring ``_dropbox_retry``/``_dropbox_wait`` in ``services/storage.py`` so this
-    patch takes effect (see tests/test_storage_error_paths.py::_fast_retries).
+    looked up at call time, so this patch takes effect.
     ``raising=False`` so this file still collects before that refactor lands.
     """
     monkeypatch.setattr(

@@ -282,7 +282,7 @@ def _assert_long_lived_headers(response, v: str, size: str) -> None:  # type: ig
     assert "cookie" in response.headers.get("vary", "").lower()
 
 
-# --- real WebImageService over the boto3 / Dropbox SDK boundary ------------------------------
+# --- real WebImageService over the boto3 boundary ---------------------------------------------
 
 
 @pytest.fixture
@@ -307,67 +307,6 @@ def managed_service(monkeypatch: pytest.MonkeyPatch, tmp_path):  # type: ignore[
         return WebImageService()
 
     return _build, s3
-
-
-class _DropboxSDK:
-    """In-memory ``dropbox.Dropbox`` client: two photos in /Photos with Dropbox content hashes (64 hex)."""
-
-    HASHES = {"a.jpg": FP * 2, "b.jpg": OTHER_FP * 2}
-
-    def __init__(self, *_args: object, **_kwargs: object) -> None:
-        pass
-
-    def files_list_folder(self, path: str):  # type: ignore[no-untyped-def]
-        from types import SimpleNamespace
-
-        import dropbox
-
-        entries = [
-            dropbox.files.FileMetadata(name=name, path_lower=f"{path}/{name}".lower(), content_hash=h)
-            for name, h in self.HASHES.items()
-        ]
-        return SimpleNamespace(entries=entries, has_more=False, cursor=None)
-
-    def files_get_temporary_link(self, path: str):  # type: ignore[no-untyped-def]
-        from types import SimpleNamespace
-
-        return SimpleNamespace(link=f"https://dl.example{path}")
-
-    def files_download(self, path: str):  # type: ignore[no-untyped-def]
-        import dropbox
-        from dropbox.exceptions import ApiError
-
-        err = dropbox.files.DownloadError.path(dropbox.files.LookupError.not_found)
-        raise ApiError("req", err, None, None)
-
-    def files_get_thumbnail_v2(self, **_kwargs: object):  # type: ignore[no-untyped-def]
-        from types import SimpleNamespace
-
-        return None, SimpleNamespace(content=b"\xff\xd8dropbox-thumb")
-
-
-@pytest.fixture
-def dropbox_service(monkeypatch: pytest.MonkeyPatch, tmp_path):  # type: ignore[no-untyped-def]
-    """A real ``WebImageService`` on env-first Dropbox storage with the SDK client faked."""
-    values = {
-        "CONFIG_SOURCE": "env",
-        "HOME": str(tmp_path),
-        "STORAGE_PATHS": '{"root": "/Photos", "archive": "archive"}',
-        "PUBLISHERS": "[]",
-        "OPENAI_SETTINGS": "{}",
-        "OPENAI_API_KEY": "sk-test",  # pragma: allowlist secret
-        "DROPBOX_APP_KEY": "k",
-        "DROPBOX_APP_SECRET": "s",
-        "DROPBOX_REFRESH_TOKEN": "r",
-    }
-    for key, value in values.items():
-        monkeypatch.setenv(key, value)
-    for key in ("ORCHESTRATOR_BASE_URL", "DATABASE_URL", "CONFIG_PATH", "STORAGE_PROVIDER"):
-        monkeypatch.delenv(key, raising=False)
-    with patch("publisher_v2.services.storage.dropbox.Dropbox", _DropboxSDK):
-        from publisher_v2.web.service import WebImageService
-
-        yield WebImageService()
 
 
 async def test_image_response_thumbnail_url_carries_version(managed_service) -> None:  # type: ignore[no-untyped-def]
@@ -402,28 +341,6 @@ async def test_image_response_thumbnail_url_carries_version(managed_service) -> 
         "odd.jpg": "/api/images/odd.jpg/thumbnail",
     }
     assert random_image.thumbnail_url == expected[random_image.filename]
-
-
-async def test_dropbox_thumbnail_url_is_unchanged(dropbox_service) -> None:  # type: ignore[no-untyped-def]
-    """AC4: on Dropbox, ``thumbnail_url`` has no ``v`` and no ``v`` is ever trusted.
-
-    Tried: the listing's own content_hash, its 32-hex halves (valid fingerprints by shape),
-    none, and junk.
-    """
-    service = dropbox_service
-
-    details = await service.get_image_details("a.jpg")
-    assert details.thumbnail_url == "/api/images/a.jpg/thumbnail"
-    details = await service.get_image_details("b.jpg")
-    assert details.thumbnail_url == "/api/images/b.jpg/thumbnail"
-
-    for v in (FP * 2, FP, OTHER_FP, None, "not-a-fingerprint"):
-        assert await service.trusted_thumbnail_version("a.jpg", v) is None
-
-    # Lead decision: on Dropbox the service reports no effective ETag.
-    data, etag = await service.get_thumbnail_with_etag("a.jpg", "w256h256", version=FP)
-    assert data == b"\xff\xd8dropbox-thumb"
-    assert etag == ""
 
 
 async def test_mismatched_version_is_not_trusted(managed_service, client_with_mock) -> None:  # type: ignore[no-untyped-def]

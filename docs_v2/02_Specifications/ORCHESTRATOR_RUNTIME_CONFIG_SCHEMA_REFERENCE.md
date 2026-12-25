@@ -22,7 +22,7 @@ Not in scope:
 ## 1) High-level rules (non-negotiable)
 
 1. **No secrets in runtime config**
-   Runtime config must not contain secret material (OpenAI API keys, refresh tokens, SMTP passwords, Telegram bot tokens).
+   Runtime config must not contain secret material (OpenAI API keys, storage access keys, SMTP passwords, Telegram bot tokens).
 2. **Secrets are references**
    Secrets are delivered only via `/v1/credentials/resolve` using:
    - `credentials_ref` (general secret reference)
@@ -122,7 +122,7 @@ Terminology:
 Suggested order for an orchestrator admin UI that edits schema v2 blocks:
 
 1. **Storage (required first)**
-   - Collect `storage.provider="dropbox"`, `storage.credentials_ref`, and `storage.paths.root` (and optional `archive/keep/remove`).
+   - Collect `storage.provider="managed"`, `storage.credentials_ref`, and `storage.paths.root` (and optional `archive/keep/remove`).
 2. **Features toggles**
    - Set `features.publish_enabled` and `features.analyze_caption_enabled` early; they control which sections should be shown/required.
 3. **AI (only if analyze is enabled)**
@@ -145,13 +145,13 @@ Even for “review-only” tenants, Publisher must still be able to **read image
 
 - `config.features` (all fields present)
 - `config.storage`:
-  - `provider="dropbox"`
+  - `provider="managed"`
   - `credentials_ref` (non-empty string)
-  - `paths.root` (absolute Dropbox path starting with `/`, no `..`)
+  - `paths.root` (absolute storage path starting with `/`, no `..`)
 
 Notes:
 
-- Publisher currently resolves Dropbox credentials **eagerly** during config load. If `storage.credentials_ref` cannot be resolved, the tenant is effectively down.
+- Publisher currently resolves storage credentials **eagerly** during config load. If `storage.credentials_ref` cannot be resolved, the tenant is effectively down.
 
 ### 4.0.2 AI captioning / analysis (`features.analyze_caption_enabled`)
 
@@ -248,8 +248,8 @@ If `keep_enabled=true` and/or `remove_enabled=true`:
 
 | Field | Type | Required | Allowed / Notes |
 |------|------|----------|-----------------|
-| `provider` | string | ✅ | **Must be `"dropbox"`** (only supported provider today) |
-| `credentials_ref` | string | ✅ | Opaque reference resolved to Dropbox refresh token |
+| `provider` | string | ✅ | **Must be `"managed"`** (the only supported provider; any other value is a configuration error) |
+| `credentials_ref` | string | ✅ | Opaque reference resolved to the managed storage credentials (§5.1) |
 | `paths` | object | ✅ | Storage paths (below) |
 
 #### 4.2.1 `config.storage.paths`
@@ -263,7 +263,7 @@ If `keep_enabled=true` and/or `remove_enabled=true`:
 
 Notes:
 
-- These are Dropbox paths (not local filesystem paths).
+- These are folder paths inside the storage bucket (not local filesystem paths).
 - `content.archive` (boolean) is different from `storage.paths.archive` (path).
 
 ### 4.3 `config.publishers[]`
@@ -446,14 +446,17 @@ The response is provider-discriminated and must include:
 - `provider` (enum)
 - `version` (string)
 
-### 5.1 Provider: `dropbox`
+### 5.1 Provider: `managed`
 
 | Field | Type | Required |
 |------|------|----------|
-| `provider` | `"dropbox"` | ✅ |
+| `provider` | `"managed"` | ✅ |
 | `version` | string | ✅ |
-| `refresh_token` | string | ✅ |
-| `expires_at` | string \| null | ❌ |
+| `access_key_id` | string | ✅ |
+| `secret_access_key` | string | ✅ |
+| `endpoint_url` | string | ✅ |
+| `bucket` | string | ✅ |
+| `region` | string | ❌ (default `"auto"`) |
 
 ### 5.2 Provider: `openai`
 

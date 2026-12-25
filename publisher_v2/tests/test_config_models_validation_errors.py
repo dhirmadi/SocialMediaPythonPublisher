@@ -65,7 +65,6 @@ _WRONG = {"v": MARKER}
 
 INVALID_CASES = [
     pytest.param(_openai_config, id="openai_config"),
-    pytest.param(_payload("DropboxCredentials", provider="dropbox", version="1", refresh_token=_WRONG), id="dropbox"),
     pytest.param(_payload("OpenAICredentials", provider="openai", version="1", api_key=_WRONG), id="openai"),
     pytest.param(_payload("TelegramCredentials", provider="telegram", version="1", bot_token=_WRONG), id="telegram"),
     pytest.param(_payload("SMTPCredentials", provider="smtp", version="1", password=_WRONG), id="smtp"),
@@ -95,11 +94,6 @@ def test_config_model_validation_error_omits_input(build: Callable[[], Any]) -> 
 
 
 VALID_CASES = [
-    pytest.param(
-        "DropboxCredentials",
-        {"provider": "dropbox", "version": "1", "refresh_token": FAKE_VALUE},  # pragma: allowlist secret
-        id="dropbox",
-    ),
     pytest.param(
         "OpenAICredentials",
         {"provider": "openai", "version": "1", "api_key": FAKE_VALUE},  # pragma: allowlist secret

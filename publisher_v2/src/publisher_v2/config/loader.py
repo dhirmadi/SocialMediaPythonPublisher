@@ -29,7 +29,6 @@ from publisher_v2.config.schema import (
     Auth0Config,
     CaptionFileConfig,
     ContentConfig,
-    DropboxConfig,
     EmailConfig,
     FeaturesConfig,
     ManagedStorageConfig,
@@ -79,8 +78,8 @@ def _env_auto_view_enabled() -> bool:
 def resolve_library_enabled_env(managed_present: bool) -> bool:
     """Resolve features.library_enabled (#97 stage 1, formerly config/features.py).
 
-    FEATURE_LIBRARY env var takes precedence; otherwise auto-enable when a
-    managed storage backend is configured.
+    FEATURE_LIBRARY env var takes precedence; otherwise the result is
+    ``managed_present``. Both callers pass True: managed storage is the only backend.
     """
     env_val = os.environ.get("FEATURE_LIBRARY", "").strip().lower()
     if env_val in ("true", "1", "yes"):
@@ -182,7 +181,7 @@ def _validate_path_no_traversal(path: str, field: str) -> None:
 
 
 def _load_storage_paths_from_env() -> dict | None:
-    """Parse STORAGE_PATHS JSON env var for Dropbox folder configuration.
+    """Parse STORAGE_PATHS JSON env var for the storage folder layout.
 
     Returns:
         Dict with root, archive, keep, remove paths (all resolved to absolute).
@@ -489,39 +488,27 @@ def load_application_config(config_file_path: str | None = None, env_path: str |
 
     try:
         # =====================================================================
-        # STORAGE / DROPBOX CONFIG
+        # STORAGE CONFIG
         # =====================================================================
         storage_paths = _load_storage_paths_from_env()
         if storage_paths is None:
-            raise ConfigurationError("STORAGE_PATHS env var is required (INI [Dropbox] support removed, #97 stage 4)")
+            raise ConfigurationError("STORAGE_PATHS env var is required")
         image_folder = storage_paths["root"]
         archive_folder = storage_paths["archive"]
         folder_keep = storage_paths["keep"]
         folder_remove = storage_paths["remove"]
         storage_source = "STORAGE_PATHS"
 
-        storage_provider = (os.environ.get("STORAGE_PROVIDER") or "dropbox").strip().lower()
-        dropbox: DropboxConfig | None = None
-        managed: ManagedStorageConfig | None = None
-
-        if storage_provider == "managed":
-            managed = ManagedStorageConfig(
-                access_key_id=os.environ["R2_ACCESS_KEY_ID"],
-                secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
-                endpoint_url=os.environ["R2_ENDPOINT_URL"],
-                bucket=os.environ["R2_BUCKET_NAME"],
-                region=os.environ.get("R2_REGION", "auto"),
-            )
-        else:
-            dropbox = DropboxConfig(
-                app_key=os.environ["DROPBOX_APP_KEY"],
-                app_secret=os.environ["DROPBOX_APP_SECRET"],
-                refresh_token=os.environ["DROPBOX_REFRESH_TOKEN"],
-                image_folder=image_folder,
-                archive_folder=archive_folder,
-                folder_keep=folder_keep,
-                folder_remove=folder_remove,
-            )
+        storage_provider = os.environ.get("STORAGE_PROVIDER", "").strip().lower() or "managed"
+        if storage_provider != "managed":
+            raise ConfigurationError(f"Unsupported STORAGE_PROVIDER: {storage_provider!r} (expected 'managed')")
+        managed = ManagedStorageConfig(
+            access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+            secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+            endpoint_url=os.environ["R2_ENDPOINT_URL"],
+            bucket=os.environ["R2_BUCKET_NAME"],
+            region=os.environ.get("R2_REGION", "auto"),
+        )
 
         storage_path_cfg = StoragePathConfig(
             image_folder=image_folder,
@@ -654,7 +641,7 @@ def load_application_config(config_file_path: str | None = None, env_path: str |
                 var_name="FEATURE_STORAGE_OPS_METERING",
             ),
             delete_enabled=parse_bool_env(os.environ.get("FEATURE_DELETE"), False, var_name="FEATURE_DELETE"),
-            library_enabled=resolve_library_enabled_env(managed is not None),
+            library_enabled=resolve_library_enabled_env(True),
             **voice_matching_kwargs,
         )
 
@@ -689,7 +676,6 @@ def load_application_config(config_file_path: str | None = None, env_path: str |
             raise ConfigurationError(f"Missing required Auth0 environment variable: {exc}") from exc
 
     return ApplicationConfig(
-        dropbox=dropbox,
         managed=managed,
         storage_paths=storage_path_cfg,
         openai=openai_cfg,

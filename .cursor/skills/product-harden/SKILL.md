@@ -138,7 +138,7 @@ doc's mapping, not silently rename without recording it.
 ### Mock boundaries
 | External service | Mock strategy | Existing fixture |
 |-----------------|---------------|------------------|
-| Dropbox | `unittest.mock.patch` | `tests/conftest.py::mock_dropbox` |
+| R2 / S3 | in-memory boto3 client fake | `tests/web/conftest.py::managed_real_app` (`FakeS3`) |
 | OpenAI | `unittest.mock.patch` | `tests/conftest.py::mock_openai` |
 | ... | ... | ... |
 

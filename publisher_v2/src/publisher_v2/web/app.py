@@ -804,7 +804,7 @@ async def api_get_thumbnail(
 ) -> Response:
     """Return a thumbnail of the specified image.
 
-    Thumbnails are generated server-side by Dropbox and cached by
+    Thumbnails are generated server-side and cached by
     the browser. This provides fast loading for previews while
     full-size images remain accessible to admin sessions via temp_url.
 
@@ -893,10 +893,8 @@ async def api_get_features_config(
     # #137: Auth0 is the only admin login; the (tenant-scoped) service config decides.
     auth_mode = "auth0" if service.config.auth0 is not None else "none"
 
-    # #97 stage 1: resolved at config load (env override, else auto for managed storage)
+    # #97 stage 1: resolved at config load (env override, else on)
     library_enabled = service.config.features.library_enabled
-
-    storage_provider = "managed" if service.config.managed is not None else "dropbox"
 
     return {
         "analyze_caption_enabled": features.analyze_caption_enabled,
@@ -907,7 +905,7 @@ async def api_get_features_config(
         "auto_view_enabled": features.auto_view_enabled,
         "library_enabled": library_enabled,
         "auth_mode": auth_mode,
-        "storage_provider": storage_provider,
+        "storage_provider": "managed",
     }
 
 
