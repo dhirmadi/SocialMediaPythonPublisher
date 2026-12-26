@@ -75,8 +75,9 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-053 | Web UI | [Shared-Dyno Isolation](PUB-053_shared-dyno-isolation.md) | P1 | L | PUB-047, PUB-083 | Proposal |
 | PUB-054 | Foundation | [Publish State Integrity](PUB-054_publish-state-integrity.md) | P1 | M | PUB-047 | Proposal |
 | PUB-055 | Ops | [CI Security Gates](archive/PUB-055_ci-security-gates.md) | P1 | S | — | Done |
-| PUB-056 | Storage | [Dropbox Removal or Storage Typing](PUB-056_dropbox-removal-or-typing.md) | P1 | M | PUB-047, PUB-053 | Proposal |
-| PUB-057 | Config | [Configuration Consolidation](PUB-057_configuration-consolidation.md) | P1 | L | PUB-056 | Proposal |
+| PUB-056 | Storage | [Remove the Dropbox Backend and Consolidate Storage](archive/PUB-056_dropbox-removal-or-typing.md) | P1 | M | PUB-047, PUB-063 | Done |
+| PUB-138 | Storage | [One Storage Protocol and a Library Router That Uses It](PUB-138_one-storage-protocol-and-library-router.md) | P1 | M | PUB-056 (Done), PUB-107 | Proposal |
+| PUB-057 | Config | [Configuration Consolidation](PUB-057_configuration-consolidation.md) | P1 | L | PUB-138 | Proposal |
 | PUB-058 | Foundation | [Workflow Stages and Layering](PUB-058_workflow-stages-and-layering.md) | P1 | L | PUB-047, PUB-054 | Proposal |
 | PUB-059 | Web UI | [Web App Factory, Routers and Typed Platform Captions](PUB-059_web-factory-and-typed-captions.md) | P2 | M | PUB-057, PUB-058 | Proposal |
 | PUB-060 | Foundation | [Test and Docs Hygiene](PUB-060_test-and-docs-hygiene.md) | P2 | M | PUB-059 | Proposal |
@@ -189,8 +190,8 @@ deferred — pick it up after stabilization or when convenient.
 | 1 | [PUB-077](PUB-077_db-pool-budget.md) | Fit the DB pool into the shared 20-connection Postgres | P1 | S | Not hypothetical — the orchestrator already hit `TooManyConnectionsError` once (#246) sharing this database. The control plane failing takes every tenant down. Highest-urgency stabilization item. |
 | 2 | [PUB-054](PUB-054_publish-state-integrity.md) | Publish state integrity (tenant-keyed state, dedup, lease) | P1 | M | Cross-tenant 409 leakage, "success with nothing published" loops, and double-post risk on crash. Also unblocks PUB-058 (dependency). |
 | 3 | [PUB-064](PUB-064_harness-voice-path-coverage.md) | Make the caption harness exercise the voice path | P1 | S | Cheap, isolated fix for a harness that is currently structurally blind to the PUB-050 feature it's supposed to be measuring — every caption-quality decision downstream (including PUB-052) is flying without instruments until this lands. |
-| 4 | [PUB-056](PUB-056_dropbox-removal-or-typing.md) | Dropbox removal or storage typing | P1 | M | Resolves the `type: ignore` / `isinstance` / `hasattr` scattered around the web layer; blocks PUB-057. |
-| 5 | [PUB-057](PUB-057_configuration-consolidation.md) | Configuration consolidation | P1 | L | One config model, one bool parser, a written precedence table. Needs PUB-056 first; blocks PUB-059. |
+| 4 | [PUB-138](PUB-138_one-storage-protocol-and-library-router.md) | One storage protocol (split from PUB-056, whose parts A and B shipped) | P1 | M | Removes the `type: ignore` and `isinstance` checks around the web layer; blocks PUB-057. |
+| 5 | [PUB-057](PUB-057_configuration-consolidation.md) | Configuration consolidation | P1 | L | One config model, one bool parser, a written precedence table. Needs PUB-138 first; blocks PUB-059. |
 | 6 | [PUB-058](PUB-058_workflow-stages-and-layering.md) | Workflow stages and layering | P1 | L | Turns a 766-line `execute()` into named stages the CLI and web path share. Needs PUB-054 first; blocks PUB-059. |
 | 7 | [PUB-059](PUB-059_web-factory-and-typed-captions.md) | Web app factory, routers, typed platform captions | P2 | M | Needs PUB-057 + PUB-058. Directly re-scopes PUB-027/PUB-030 to cheap, so it gates the features track below. |
 | 8 | [PUB-060](PUB-060_test-and-docs-hygiene.md) | Test and docs hygiene | P2 | M | Needs PUB-059 (removes several `conftest.py` resets it would otherwise fight). Last because it's cleanup of the state the items above leave behind, not a risk fix. |
@@ -205,7 +206,7 @@ deferred — pick it up after stabilization or when convenient.
 | 4 | [PUB-027](PUB-027_bluesky-publisher.md) | Bluesky publisher | P1 | S | Blocked on PUB-059 (typed captions make this a cheap add instead of an eight-file change). Queue immediately behind PUB-052. |
 | 5 | [PUB-030](PUB-030_mastodon-fediverse-publisher.md) | Mastodon / Fediverse publisher | P1 | S | Same blocker as PUB-027; sibling item, same effort. |
 
-> **Optional early pull:** The PUB-056 → 057 → 058 → 059 chain is ~3 months of serial work before
+> **Optional early pull:** The PUB-138 → 057 → 058 → 059 chain is ~3 months of serial work before
 > PUB-027/030 become cheap S-effort items. Consider pulling **one** publisher (e.g. PUB-027) ahead
 > of PUB-059, accepting the "eight-file change" cost once to ship real user value sooner. The second
 > platform then becomes the cheap add after PUB-059 lands. This trades a bit of throwaway wiring for
