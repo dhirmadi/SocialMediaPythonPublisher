@@ -40,12 +40,14 @@ AUTH0_CLIENT_VALUE = "client-" + "c" * 16
 PUBLISH_URL = "/api/images/img.jpg/publish"
 VOICE_URL = "/api/config/voice-profile"
 MOVE_URL = "/api/library/objects/img.jpg/move"
+DELIVERY_URL = "/api/images/img.jpg/delivery"  # PUB-110
 
 # (url, a body the route accepts)
 JSON_ROUTES: dict[str, tuple[str, dict[str, Any]]] = {
     "publish": (PUBLISH_URL, {"caption": "hello"}),
     "voice-profile": (VOICE_URL, {"voice_profile": ["a line."]}),
     "library-move": (MOVE_URL, {"target_folder": "keep"}),
+    "delivery": (DELIVERY_URL, {"platform": "email", "choice": "arrived", "token": "t"}),
 }
 
 # Dyno configurations whose anonymous answer differs per route (401, 403 or 503).
@@ -129,8 +131,9 @@ class _Web:
             await client.aclose()
 
     def nothing_changed(self) -> None:
-        """No publish, no stored voice profile, no storage move."""
+        """No publish, no delivery choice, no stored voice profile, no storage move."""
         self.stub.publish_image.assert_not_awaited()
+        self.stub.resolve_delivery.assert_not_awaited()
         assert self.stub.config.content.voice_profile is None
         assert self.s3.copied == []
         assert self.s3.deleted == []
@@ -659,7 +662,10 @@ def _all_routes(routes: list[Any]) -> Iterator[Any]:
 
 
 def test_marked_endpoints_use_guarded_route() -> None:
-    """Every endpoint marked to check credentials before the body is served by ``GuardedRoute``."""
+    """Every endpoint marked to check credentials before the body is served by ``GuardedRoute``.
+
+    PUB-110 AC13 added the delivery choice, which also checks the admin before it reads the body.
+    """
     from fastapi.routing import APIRoute
 
     from publisher_v2.web.app import app
@@ -674,6 +680,7 @@ def test_marked_endpoints_use_guarded_route() -> None:
 
     assert marked == {
         ("/api/images/{filename}/publish", frozenset({"POST"})),
+        ("/api/images/{filename}/delivery", frozenset({"POST"})),
         ("/api/config/voice-profile", frozenset({"POST"})),
         ("/api/library/objects/{filename}/move", frozenset({"POST"})),
     }

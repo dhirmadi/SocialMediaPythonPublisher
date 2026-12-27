@@ -29,7 +29,7 @@ from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponen
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings
 from publisher_v2.config.schema import OpenAIConfig
 from publisher_v2.config.static_loader import get_static_config
-from publisher_v2.core.exceptions import AIServiceError, CaptionReplyError, VisionReplyError
+from publisher_v2.core.exceptions import AIServiceError, AIUnavailableError, CaptionReplyError, VisionReplyError
 from publisher_v2.core.models import AIUsage, CaptionSpec, ImageAnalysis
 from publisher_v2.services.catalog_labels import CatalogLabels, normalise_labels
 from publisher_v2.utils.caption_links import has_unlisted_link
@@ -2536,7 +2536,7 @@ class _NullAnalyzer:
     """Fails loudly when AI is invoked despite being disabled (#95)."""
 
     async def analyze(self, url_or_bytes: str | bytes) -> tuple[ImageAnalysis, AIUsage | None]:
-        raise AIServiceError(
+        raise AIUnavailableError(
             "AI analysis is disabled for this tenant (features.analyze_caption_enabled=false); "
             "this call should have been feature-gated"
         )
@@ -2546,7 +2546,7 @@ class _NullGenerator:
     """Fails loudly when caption generation is invoked despite being disabled (#144).
 
     Matches the ``_NullAnalyzer`` treatment from #95: a mis-gated call raises
-    AIServiceError instead of ``AttributeError: 'NoneType' object has no ...``.
+    AIUnavailableError instead of ``AttributeError: 'NoneType' object has no ...``.
     """
 
     _DISABLED = (
@@ -2555,13 +2555,13 @@ class _NullGenerator:
     )
 
     async def generate(self, analysis: ImageAnalysis, spec: Any) -> tuple[str, AIUsage | None]:
-        raise AIServiceError(self._DISABLED)
+        raise AIUnavailableError(self._DISABLED)
 
     async def generate_multi(self, analysis: ImageAnalysis, specs: Any, **kwargs: Any) -> Any:
-        raise AIServiceError(self._DISABLED)
+        raise AIUnavailableError(self._DISABLED)
 
     async def generate_with_sd(self, analysis: ImageAnalysis, spec: Any, **kwargs: Any) -> Any:
-        raise AIServiceError(self._DISABLED)
+        raise AIUnavailableError(self._DISABLED)
 
 
 class NullAIService:

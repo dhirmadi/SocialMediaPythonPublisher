@@ -173,8 +173,9 @@ async def _publish(service: WebImageService, filename: str = "a.jpg", **kwargs: 
     return await service.publish_image(filename, **kwargs)
 
 
-def _failed(reason: str) -> dict[str, Any]:
-    return {"success": False, "post_id": None, "error": reason}
+def _failed(reason: str, *, retryable: bool = True) -> dict[str, Any]:
+    """The whole result of a platform that was certainly not sent; PUB-110 added ``status`` and ``retryable``."""
+    return {"success": False, "post_id": None, "error": reason, "status": "failed", "retryable": retryable}
 
 
 # --- fixtures -------------------------------------------------------------------------------------
@@ -583,7 +584,8 @@ async def test_no_store_partial_refuses_repost(sends: None) -> None:
 
     first = await _publish(service)
 
-    assert first.results.get("email") == _failed(UNAVAILABLE)
+    # PUB-110 AC7: Telegram has the post, and without a store that blocks the whole image.
+    assert first.results.get("email") == _failed(UNAVAILABLE, retryable=False)
     assert first.archived is False
     assert storage.archives == 0
     assert "a.jpg" in await storage.list_images("/Photos")

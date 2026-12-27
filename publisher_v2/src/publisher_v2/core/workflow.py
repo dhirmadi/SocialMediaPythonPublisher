@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from publisher_v2.db.caption_draft_store import CaptionDraftStore
     from publisher_v2.db.caption_store import CaptionStore
     from publisher_v2.db.image_catalog_store import ImageCatalogStore
-    from publisher_v2.db.publish_store import PublishStore
+    from publisher_v2.db.publish_store import PlatformState, PublishStore
     from publisher_v2.services.catalog_hooks import CatalogHooks
 
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings
@@ -33,13 +33,17 @@ from publisher_v2.config.schema import ApplicationConfig
 from publisher_v2.config.static_loader import get_static_config
 from publisher_v2.core.exceptions import (
     AIServiceError,
+    AIUnavailableError,
     CaptionReplyError,
+    FinishOnlyError,
+    PublishingError,
     PublishStoreUnavailableError,
     StorageError,
     VisionReplyError,
 )
 from publisher_v2.core.graceful_stop import GracefulStop
 from publisher_v2.core.models import CaptionSpec, ImageAnalysis, PublishResult, WorkflowResult
+from publisher_v2.db.publish_store import SEND_STARTED as _SEND_STARTED
 from publisher_v2.services.ai import AIService
 from publisher_v2.services.flow_pick import PickOutcome, pick_order
 from publisher_v2.services.publishers.base import Publisher
@@ -128,6 +132,13 @@ class _PlannedSend:
 # a 409 so the operator sees the reason instead of an empty result set.
 ALREADY_PUBLISHED_ERROR = "Already published: "
 
+# WorkflowResult.error when the chosen image, or every image, has left the folder.
+SELECTED_NOT_FOUND_ERROR = "Selected file not found: "
+NO_IMAGES_ERROR = "No images found"
+
+# WorkflowResult.error of a ``finish_only`` run that would still have to send something.
+NOT_EVERYTHING_PUBLISHED = "not_everything_published"
+
 # PublishResult.error for a platform whose publish copy could not be rendered.
 _VARIANT_FAILED = "variant render failed"
 
@@ -136,9 +147,6 @@ NO_VALID_CAPTION = "no valid caption"
 
 # PublishResult.error for a platform that was not sent because its row could not be marked first.
 _NOT_STARTED = "publish not started: the publish record could not be updated"
-
-# Row error between the mark before the send and the outcome (PUB-109).
-_SEND_STARTED = "send started; outcome not recorded"
 
 # PUB-109: the part of the time after a cancel that publishers get to stop in. The rest is for
 # recording the outcomes.
@@ -150,6 +158,19 @@ def _row_status(result: PublishResult) -> str:
     if result.success:
         return "published"
     return "unknown" if result.ambiguous else "failed"
+
+
+def _blocked_result(platform: str, state: PlatformState | None) -> PublishResult:
+    """The result of a platform this run could not claim, from the state of its row read just after."""
+    if state is not None and state.status == "published":
+        return PublishResult(success=True, platform=platform, skipped="already_published")
+    return PublishResult(
+        success=False,
+        platform=platform,
+        error="publish lease unavailable (in progress or unknown state)",
+        # Any other change since the claim means that another run had it.
+        skipped="unconfirmed" if state is not None and state.status == "unconfirmed" else "busy",
+    )
 
 
 def _cancelled_result(platform: str) -> PublishResult:
@@ -340,7 +361,7 @@ class WorkflowOrchestrator:
             images_with_hashes = list(await self.storage.list_images_with_hashes(image_folder))
             dropbox_list_ms = elapsed_ms(list_start)
             if not images_with_hashes:
-                return _ImageSelection("", b"", "", "", dropbox_list_ms, None, error="No images found")
+                return _ImageSelection("", b"", "", "", dropbox_list_ms, None, error=NO_IMAGES_ERROR)
 
             selection_start = now_monotonic()
             posted_hashes = load_posted_hashes()
@@ -371,7 +392,7 @@ class WorkflowOrchestrator:
                         "",
                         dropbox_list_ms,
                         elapsed_ms(selection_start),
-                        error=f"Selected file not found: {select_filename}",
+                        error=f"{SELECTED_NOT_FOUND_ERROR}{select_filename}",
                     )
                 selected_image = select_filename
                 for name, ch in images_with_hashes:
@@ -445,7 +466,7 @@ class WorkflowOrchestrator:
             images = list(await self.storage.list_images(image_folder))
             dropbox_list_ms = elapsed_ms(list_start)
             if not images:
-                return _ImageSelection("", b"", "", "", dropbox_list_ms, None, error="No images found")
+                return _ImageSelection("", b"", "", "", dropbox_list_ms, None, error=NO_IMAGES_ERROR)
 
             selection_start = now_monotonic()
             posted_hashes = load_posted_hashes()
@@ -462,7 +483,7 @@ class WorkflowOrchestrator:
                         "",
                         dropbox_list_ms,
                         elapsed_ms(selection_start),
-                        error=f"Selected file not found: {select_filename}",
+                        error=f"{SELECTED_NOT_FOUND_ERROR}{select_filename}",
                     )
                 selected_image = select_filename
                 content = await self.storage.download_image(image_folder, selected_image)
@@ -517,6 +538,7 @@ class WorkflowOrchestrator:
         preview_mode: bool = False,
         caption_override: str | None = None,
         caption_overrides: dict[str, str] | None = None,
+        finish_only: bool = False,
     ) -> WorkflowResult:
         """Run the full workflow once and return its outcome.
 
@@ -538,6 +560,9 @@ class WorkflowOrchestrator:
                 result (analysis, spec, source URL, hash, folder).
             caption_override: Replace the generated caption for every platform.
             caption_overrides: Per-platform caption replacements; blank values are ignored.
+            finish_only: Archive an image that every platform already has. When anything would
+                still have to be sent, the run stops with ``NOT_EVERYTHING_PUBLISHED`` before it
+                takes a lease or writes a caption.
 
         Returns:
             A WorkflowResult. Expected non-outcomes (nothing to publish, an image already
@@ -552,13 +577,25 @@ class WorkflowOrchestrator:
         correlation_id = current_correlation_id()
         if correlation_id is not None:
             return await self._execute(
-                correlation_id, select_filename, dry_publish, preview_mode, caption_override, caption_overrides
+                correlation_id,
+                select_filename,
+                dry_publish,
+                preview_mode,
+                caption_override,
+                caption_overrides,
+                finish_only,
             )
         correlation_id = str(uuid.uuid4())
         token = correlation_id_var.set(correlation_id)
         try:
             return await self._execute(
-                correlation_id, select_filename, dry_publish, preview_mode, caption_override, caption_overrides
+                correlation_id,
+                select_filename,
+                dry_publish,
+                preview_mode,
+                caption_override,
+                caption_overrides,
+                finish_only,
             )
         finally:
             correlation_id_var.reset(token)
@@ -571,6 +608,7 @@ class WorkflowOrchestrator:
         preview_mode: bool,
         caption_override: str | None,
         caption_overrides: dict[str, str] | None,
+        finish_only: bool,
     ) -> WorkflowResult:
         """The run itself, under ``correlation_id``; see ``execute``."""
         caption = ""
@@ -625,6 +663,18 @@ class WorkflowOrchestrator:
                 dry_publish=dry_publish,
             )
 
+        def _nothing_done(error: str) -> WorkflowResult:
+            _log_timing()
+            return WorkflowResult(
+                success=False,
+                image_name=selected_image,
+                caption="",
+                publish_results={},
+                archived=False,
+                error=error,
+                correlation_id=correlation_id,
+            )
+
         try:
             # 1. Select image
             # #139: preview and dry-publish publish nothing, so the file-based
@@ -635,16 +685,7 @@ class WorkflowOrchestrator:
             image_selection_ms = sel.selection_ms
 
             if sel.error:
-                _log_timing()
-                return WorkflowResult(
-                    success=False,
-                    image_name="",
-                    caption="",
-                    publish_results={},
-                    archived=False,
-                    error=sel.error,
-                    correlation_id=correlation_id,
-                )
+                return _nothing_done(sel.error)
 
             selected_image = sel.image_name
             selected_hash = sel.sha256
@@ -684,6 +725,9 @@ class WorkflowOrchestrator:
                 and not preview_mode
             )
             publish_targets = list(enabled_publishers)
+            if finish_only and not (will_publish and self._publish_store is not None and lease.content_hash):
+                # Only the claim can tell that every platform has the post.
+                return _nothing_done(NOT_EVERYTHING_PUBLISHED)
             if will_publish and self._publish_store is not None and lease.content_hash:
                 # Stamped before the claim round-trip so the release fence below
                 # can only ever over-estimate how fresh this run's lease is.
@@ -697,7 +741,12 @@ class WorkflowOrchestrator:
                 # the finally below for a token-fenced release, then re-raise.
                 claim = asyncio.create_task(
                     self._claim_publish_targets(
-                        lease.content_hash, enabled_publishers, publish_results, correlation_id, lease.tokens
+                        lease.content_hash,
+                        enabled_publishers,
+                        publish_results,
+                        correlation_id,
+                        lease.tokens,
+                        finish_only=finish_only,
                     )
                 )
                 try:
@@ -712,7 +761,7 @@ class WorkflowOrchestrator:
                     lease.pending = set(lease.tokens)
                     # Retrieve the outcome (no "exception never retrieved"); the
                     # outer cancellation is what propagates.
-                    with contextlib.suppress(PublishStoreUnavailableError, asyncio.CancelledError):
+                    with contextlib.suppress(PublishingError, asyncio.CancelledError):
                         claim.result()
                     raise
                 except PublishStoreUnavailableError:
@@ -723,16 +772,9 @@ class WorkflowOrchestrator:
                     # be reached, so nothing is leased and nothing may be published.
                     # Not re-raised: the /publish call site reads success/error off
                     # the result, and the CLI maps success=False to exit 1.
-                    _log_timing()
-                    return WorkflowResult(
-                        success=False,
-                        image_name=selected_image,
-                        caption="",
-                        publish_results={},
-                        archived=False,
-                        error="publish_store_unavailable",
-                        correlation_id=correlation_id,
-                    )
+                    return _nothing_done("publish_store_unavailable")
+                except FinishOnlyError:
+                    return _nothing_done(NOT_EVERYTHING_PUBLISHED)
                 lease.pending = {p.platform_name for p in publish_targets}
                 # Nothing left to publish: skip the AI stage entirely (it only
                 # feeds the publish + sidecar path for this run).
@@ -808,7 +850,7 @@ class WorkflowOrchestrator:
                             timeout=max(0.05, ai_stage_deadline - now_monotonic()),
                         )
                 except TimeoutError as exc:
-                    raise AIServiceError("ai stage timeout") from exc
+                    raise AIUnavailableError("ai stage timeout") from exc
                 except AIServiceError as exc:
                     # PUB-132: a failed vision call still cost tokens.
                     if self._usage_meter and exc.usage:
@@ -1002,7 +1044,7 @@ class WorkflowOrchestrator:
                             timeout=max(0.05, ai_stage_deadline - now_monotonic()),
                         )
                     except TimeoutError as exc:
-                        raise AIServiceError("ai stage timeout") from exc
+                        raise AIUnavailableError("ai stage timeout") from exc
                     except CaptionReplyError as exc:
                         # Every platform is reported failed below instead of aborting the run.
                         platform_captions, sd_caption, angles = {}, None, {}
@@ -1021,7 +1063,7 @@ class WorkflowOrchestrator:
                             timeout=max(0.05, ai_stage_deadline - now_monotonic()),
                         )
                     except TimeoutError as exc:
-                        raise AIServiceError("ai stage timeout") from exc
+                        raise AIUnavailableError("ai stage timeout") from exc
                 if self._usage_meter and caption_usages:
                     await self._usage_meter.emit_all(caption_usages)
                 caption_generation_ms = elapsed_ms(caption_start)
@@ -1554,7 +1596,8 @@ class WorkflowOrchestrator:
             for platform, task in tasks.items()
         }
         if self._publish_store is not None:
-            await stop.finish(self._mark_results(lease, sent))
+            recorded = await stop.finish(self._mark_results(lease, sent)) or set()
+            sent = {p: r if p in recorded else dataclasses.replace(r, recorded=False) for p, r in sent.items()}
         return {**results, **sent}
 
     def _save_posted(self, results: Iterable[PublishResult], sha256: str, content_hash: str) -> None:
@@ -1590,15 +1633,21 @@ class WorkflowOrchestrator:
         publish_results: dict[str, PublishResult],
         correlation_id: str,
         lease_tokens: dict[str, datetime],
+        *,
+        finish_only: bool = False,
     ) -> list[Publisher]:
         """Lease platforms for this run (#85) and pre-fill publish_results.
 
         Already-published platforms are recorded as successes (they WERE
         published — a retry run can then complete the archive); platforms
         leased by another run or stuck in ``unknown`` are recorded as failures
-        and never re-published automatically. PUB-047 #186: a store failure now
-        fails *closed* — it raises :class:`PublishStoreUnavailableError` instead
-        of falling back to publishing everywhere unleased.
+        and never re-published automatically; ``skipped`` tells the two apart.
+        PUB-047 #186: a store failure now fails *closed* — it raises
+        :class:`PublishStoreUnavailableError` instead of falling back to
+        publishing everywhere unleased.
+
+        With ``finish_only`` it raises :class:`FinishOnlyError`, before any lease is
+        taken, when a platform is not published yet.
 
         ``lease_tokens`` belongs to the run (PUB-109) and is filled by the store as each
         lease is taken (PUB-086), so a claim cut short by its timeout or a cancellation
@@ -1608,13 +1657,18 @@ class WorkflowOrchestrator:
         store = self._publish_store
         if store is None:  # pragma: no cover — caller guards
             return list(enabled_publishers)
-        to_claim: list[str] = []
+        blocked: dict[str, PublishResult] = {}
 
         async def _claim() -> set[str]:
-            nonlocal to_claim
             posted = await store.posted_platforms(self._tenant, lease_hash)
             to_claim = [p.platform_name for p in enabled_publishers if p.platform_name not in posted]
+            if finish_only and to_claim:
+                raise FinishOnlyError("not every platform is published")
             lease_tokens.update(await store.acquire_lease(self._tenant, lease_hash, to_claim, owned=lease_tokens))
+            not_owned = [name for name in to_claim if name not in lease_tokens]
+            if not_owned:
+                states = await store.platform_states(self._tenant, lease_hash)
+                blocked.update({name: _blocked_result(name, states.get(name)) for name in not_owned})
             return posted
 
         try:
@@ -1623,6 +1677,8 @@ class WorkflowOrchestrator:
             # it still bounds CaptionStore and every other DB call that is not
             # wrapped in a claim budget, so don't "simplify" either one away.
             already_published = await asyncio.wait_for(_claim(), timeout=self._settings.publish_claim_timeout_seconds)
+        except FinishOnlyError:
+            raise
         except Exception as exc:
             log_json(
                 self.logger,
@@ -1633,15 +1689,9 @@ class WorkflowOrchestrator:
             )
             raise PublishStoreUnavailableError("publish store unavailable during lease claim") from exc
         owned = set(lease_tokens)
-        blocked = set(to_claim) - owned
         for name in already_published:
-            publish_results[name] = PublishResult(success=True, platform=name)
-        for name in blocked:
-            publish_results[name] = PublishResult(
-                success=False,
-                platform=name,
-                error="publish lease unavailable (in progress or unknown state)",
-            )
+            publish_results[name] = PublishResult(success=True, platform=name, skipped="already_published")
+        publish_results.update(blocked)
         if already_published or blocked:
             log_json(
                 self.logger,

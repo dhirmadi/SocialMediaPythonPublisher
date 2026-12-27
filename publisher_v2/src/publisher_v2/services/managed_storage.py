@@ -32,7 +32,7 @@ from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponen
 
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings
 from publisher_v2.config.schema import ManagedStorageConfig
-from publisher_v2.core.exceptions import StorageConflictError, StorageError
+from publisher_v2.core.exceptions import StorageConflictError, StorageError, StorageNotFoundError
 from publisher_v2.services.storage_protocol import DeleteOutcome, FileMetadata, ThumbnailFormat, ThumbnailSize
 from publisher_v2.utils.logging import log_json, safe_error_code
 from publisher_v2.utils.memory_io import reader_over
@@ -100,11 +100,6 @@ def _is_missing_key_error(exc: ClientError) -> bool:
     """True for the 404 answers that only mean "no such object"."""
     code = str((exc.response or {}).get("Error", {}).get("Code", ""))
     return code in ("NoSuchKey", "404", "NotFound")
-
-
-def _says_missing(exc: StorageError) -> bool:
-    """True when the S3 answer behind ``exc`` only means "no such object"."""
-    return isinstance(exc.__cause__, ClientError) and _is_missing_key_error(exc.__cause__)
 
 
 def _stem(filename: str) -> str:
@@ -180,11 +175,15 @@ _managed_retry = retry(
 
 
 async def _call[T](fn: Callable[[], T], what: str) -> T:
-    """Run ``fn`` in a thread, once; an S3 or transport error becomes ``StorageError("<what>: ...")``."""
+    """Run ``fn`` in a thread, once; an S3 or transport error becomes ``StorageError("<what>: ...")``.
+
+    "No such object" becomes its subclass ``StorageNotFoundError``.
+    """
     try:
         return await asyncio.to_thread(fn)
     except (ClientError, BotoCoreError) as exc:
-        raise StorageError(f"{what}: {exc}") from exc
+        missing = isinstance(exc, ClientError) and _is_missing_key_error(exc)
+        raise (StorageNotFoundError if missing else StorageError)(f"{what}: {exc}") from exc
 
 
 @_managed_retry
@@ -467,7 +466,7 @@ class ManagedStorage:
                 try:
                     await self._copy_key(src_key, dst_key, what)
                 except StorageError as exc:
-                    if src_key == pairs[0][0] or not _says_missing(exc):
+                    if src_key == pairs[0][0] or not isinstance(exc, StorageNotFoundError):
                         raise
                 else:
                     copied.append(src_key)
@@ -609,7 +608,7 @@ class ManagedStorage:
                 try:
                     await self._delete_key(self._sidecar_key(folder, filename), what)
                 except StorageError as exc:
-                    if not _says_missing(exc):
+                    if not isinstance(exc, StorageNotFoundError):
                         raise
             await self._delete_key(key, what)
             return DeleteOutcome(found=True, sidecar_removed=remove_sidecar)

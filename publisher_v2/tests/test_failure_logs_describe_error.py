@@ -297,10 +297,14 @@ def test_service_error_logs_describe_error_and_returns_500_ref(
     assert MARKER not in captured.err
 
 
-def test_service_error_not_found_message_still_maps_to_404(
+def test_service_error_not_found_message_does_not_choose_the_status(
     caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A service error whose message says "not found" still answers 404 and logs nothing of it."""
+    """A service error whose message says "not found" is a 500 like any other, logged without its message.
+
+    PUB-110 AC5 changed this test: the status follows the type of the exception. It used to pin a 404
+    that was read from the message and was not logged at all.
+    """
     from fastapi import HTTPException
     from fastapi.responses import Response
 
@@ -308,16 +312,23 @@ def test_service_error_not_found_message_still_maps_to_404(
     from publisher_v2.web.app import RequestTelemetry, raise_for_service_error
 
     telemetry = RequestTelemetry(correlation_id="cid-404", start_time=now_monotonic())
-    caplog.set_level(logging.DEBUG)
+    _handler, stream = configured_root(logging.DEBUG)
+    logging.getLogger().addHandler(caplog.handler)
 
     for message in (f"path/not_found {MARKER}", f"Image Not Found {MARKER}"):
         with pytest.raises(HTTPException) as raised:
             raise_for_service_error(RuntimeError(message), "analyze", Response(), telemetry)
-        assert raised.value.status_code == 404
-        assert raised.value.detail == "Image not found"
+        assert raised.value.status_code == 500
+        assert "cid-404" in raised.value.detail
+        assert MARKER not in raised.value.detail
 
-    assert not _records(caplog, "analyze_error")
-    _assert_marker_absent(caplog, capsys)
+    lines = _records(caplog, "analyze_error")
+    assert [payload["correlation_id"] for _record, payload in lines] == ["cid-404", "cid-404"]
+    assert all(record.levelno == logging.ERROR for record, _payload in lines)
+    # As above: the configured handler's output counts, caplog's own formatter prints the message.
+    captured = capsys.readouterr()
+    assert MARKER not in stream.getvalue() + captured.out + captured.err
+    assert not any(MARKER in record.getMessage() for record in caplog.records)
 
 
 # ---------------------------------------------------------------------------------------------

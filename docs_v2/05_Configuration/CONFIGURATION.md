@@ -282,7 +282,7 @@ uv run python -m publisher_v2.tools.catalog --mode sync --host <tenant host>    
   20 `tie_type` labels by hand. If fewer than about 70% are right, `tie_type` stays stored but is
   documented as unreliable, and the later planner must not rely on it.
 
-### Posts awaiting a delivery check (PUB-109)
+### Posts awaiting a delivery check (PUB-109, PUB-110)
 
 With `DATABASE_URL` set, a post that may have been delivered (a timeout, a connection lost while
 sending, a run that was stopped in the middle) gets the status `unknown` in `pv2_publish_record`. It is
@@ -292,7 +292,20 @@ least one is `unknown`, automatic selection passes over the image. Each time, on
 of every image passed over; the table itself has no filenames. If nothing else is left, the run ends with
 `No new images to post (N awaiting a delivery check)`.
 
-To release an image, take `tenant` and `content_hash` from that line and see which platforms are waiting:
+**From the page.** Open the image as an admin. Each platform that is waiting has two buttons. Check on the
+platform whether the post arrived, then choose:
+
+- **It arrived**: the platform counts as published. When every platform has the post, Publish finishes the image
+  without sending anything.
+- **Send again**: the next Publish sends it to that platform only. This is refused until 5 minutes after the
+  outcome was recorded, because a slow mail server can still deliver in that time.
+
+The buttons themselves send nothing. They are not shown while the post is still being sent. Two images with
+identical bytes share one record, so a choice counts for both. Each choice writes one INFO line
+`web_delivery_choice` with the image, the platform and the choice.
+
+**From the command line**, for a setup without the web page, take `tenant` and `content_hash` from the
+WARNING line and see which platforms are waiting:
 
 ```sql
 SELECT platform, status, error, leased_at, finished_at

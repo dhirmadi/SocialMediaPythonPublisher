@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from publisher_v2.core.exceptions import StorageError
+from publisher_v2.core import exceptions
 from publisher_v2.services.managed_storage import THUMBNAIL_RENDER_VERSION
 from publisher_v2.web.app import app
 from publisher_v2.web.dependencies import get_request_service
@@ -137,30 +137,37 @@ def test_thumbnail_endpoint_rejects_invalid_size(client_with_mock):
     ("error", "path", "status", "detail"),
     [
         pytest.param(
-            "Failed to get thumbnail: path/not_found",
+            "StorageNotFoundError",
             "/api/images/nonexistent.jpg/thumbnail",
             404,
-            "not found",
+            "image not found",
             id="thumbnail_endpoint_404_not_found",
         ),
         pytest.param(
-            "Connection timeout",
+            "StorageError",
             "/api/images/test.jpg/thumbnail",
-            500,
-            "internal error",
-            id="thumbnail_endpoint_500_on_error",
+            503,
+            "(ref ",
+            id="thumbnail_endpoint_503_on_storage_fault",
         ),
     ],
 )
 def test_thumbnail_endpoint_storage_error_status(client_with_mock, error, path, status, detail):
-    """Thumbnail endpoint returns 404 for missing images and 500 on unexpected errors."""
+    """Thumbnail endpoint returns 404 for a missing image and 503 on a storage fault.
+
+    PUB-110 AC5 changed this test: the type of the error decides, not its message (which says "not
+    found" in both cases here), and a storage fault was a 500.
+    """
     client, mock_service = client_with_mock
-    mock_service._error = StorageError(error)
+    kind = getattr(exceptions, error, None)
+    assert kind is not None, f"core/exceptions.py has no {error} yet"
+    mock_service._error = kind("Failed to get thumbnail: path/not_found")
 
     response = client.get(path)
 
     assert response.status_code == status
     assert detail in response.json()["detail"].lower()
+    assert "path/not_found" not in response.text
 
 
 def test_thumbnail_endpoint_requires_admin_when_auto_view_disabled(monkeypatch: pytest.MonkeyPatch):

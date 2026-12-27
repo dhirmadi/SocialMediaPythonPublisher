@@ -100,14 +100,22 @@ class TestGetImageDetailsExceptionHandling:
     """Tests for get_image_details exception handling (lines 155-163)."""
 
     @pytest.mark.asyncio
-    async def test_raises_file_not_found_on_storage_error(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-        """Verify get_image_details raises FileNotFoundError on storage errors."""
+    async def test_storage_error_is_not_reported_as_file_not_found(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        """Verify get_image_details lets a storage error through.
+
+        PUB-110 AC5 changed this test: it used to pin that every storage error becomes FileNotFoundError,
+        which told the operator during an outage that the image is gone.
+        """
+        from publisher_v2.core.exceptions import StorageError
+
         service = _managed_service(monkeypatch)
 
         # Mock storage to raise an error
-        service.storage.get_temporary_link = AsyncMock(side_effect=Exception("Storage error"))  # type: ignore[method-assign]
+        service.storage.get_temporary_link = AsyncMock(side_effect=StorageError("Storage error"))  # type: ignore[method-assign]
 
-        with pytest.raises(FileNotFoundError, match="not found"):
+        with pytest.raises(StorageError, match="Storage error"):
             await service.get_image_details("nonexistent.jpg")
 
 

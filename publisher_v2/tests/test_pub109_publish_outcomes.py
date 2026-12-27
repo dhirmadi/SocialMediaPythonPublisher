@@ -427,7 +427,11 @@ async def test_pub109_ambiguous_without_store_recorded_posted() -> None:
 
 @pytest.mark.parametrize("with_store", [True, False], ids=["store", "no-store"])
 async def test_pub109_publish_timeout_is_ambiguous(store: _SpyStore, with_store: bool) -> None:
-    """Classification table: the workflow's own timeout is ambiguous and keeps its error text."""
+    """Classification table: the workflow's own timeout is ambiguous and keeps its error text.
+
+    PUB-110 added ``recorded`` and ``skipped``: the outcome was stored (or there is no store to lose it),
+    and the claim did not skip the platform.
+    """
     email = _Platform("email", _InFlight())
     storage = _Library()
     orchestrator = _orchestrator(
@@ -442,6 +446,8 @@ async def test_pub109_publish_timeout_is_ambiguous(store: _SpyStore, with_store:
         "post_id": None,
         "error": "publish timeout",
         "ambiguous": True,
+        "recorded": True,
+        "skipped": None,
     }
     if with_store:
         assert (await _statuses(store)) == {"email": "unknown"}

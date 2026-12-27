@@ -22,7 +22,8 @@ import time
 import urllib.parse
 from collections import OrderedDict, deque
 from collections.abc import AsyncIterator
-from typing import Any, cast
+from datetime import UTC, datetime
+from typing import Any, Literal, cast
 from weakref import WeakKeyDictionary
 
 from dotenv import load_dotenv
@@ -41,20 +42,31 @@ from publisher_v2.config.schema import ApplicationConfig  # noqa: E402
 from publisher_v2.config.source import ConfigSource, RuntimeConfig  # noqa: E402
 from publisher_v2.config.static_loader import get_static_config  # noqa: E402
 from publisher_v2.core.exceptions import (  # noqa: E402
+    AIServiceError,
+    AIUnavailableError,
     AlreadyPublishedError,
     CaptionCoverageError,
     CredentialResolutionError,
+    DeliveryChoiceError,
+    FinishOnlyError,
     OrchestratorUnavailableError,
+    PlatformSelectionError,
     PublishInProgressError,
     TenantNotFoundError,
 )
-from publisher_v2.core.models import CaptionSpec  # noqa: E402
-from publisher_v2.core.workflow import ALREADY_PUBLISHED_ERROR, WorkflowOrchestrator  # noqa: E402
+from publisher_v2.core.models import CaptionSpec, PublishResult, WorkflowResult  # noqa: E402
+from publisher_v2.core.workflow import (  # noqa: E402
+    ALREADY_PUBLISHED_ERROR,
+    NO_IMAGES_ERROR,
+    NOT_EVERYTHING_PUBLISHED,
+    SELECTED_NOT_FOUND_ERROR,
+    WorkflowOrchestrator,
+)
 from publisher_v2.db import get_session_factory  # noqa: E402
 from publisher_v2.db.caption_draft_store import CaptionDraftStore  # noqa: E402
 from publisher_v2.db.caption_store import CaptionStore  # noqa: E402
 from publisher_v2.db.image_catalog_store import FlowRow, ImageCatalogStore  # noqa: E402
-from publisher_v2.db.publish_store import PublishStore  # noqa: E402
+from publisher_v2.db.publish_store import PlatformState, PublishStore  # noqa: E402
 from publisher_v2.services.ai import (  # noqa: E402
     AIService,
     CaptionGeneratorOpenAI,
@@ -89,7 +101,70 @@ from publisher_v2.services.storage_protocol import (  # noqa: E402
 from publisher_v2.services.usage_meter import UsageMeter  # noqa: E402
 from publisher_v2.utils.captions import angle_history_depth  # noqa: E402
 from publisher_v2.utils.logging import describe_error, log_json  # noqa: E402
-from publisher_v2.web.models import AnalysisResponse, CurationResponse, ImageResponse, PublishResponse  # noqa: E402
+from publisher_v2.web.models import (  # noqa: E402
+    AnalysisResponse,
+    CurationResponse,
+    DeliveryState,
+    ImageResponse,
+    PublishResponse,
+)
+
+# How long opening an image may wait for its delivery state.
+_DELIVERY_LOOKUP_SECONDS = 2.0
+
+
+def _delivery_token(etag: str, leased_at: datetime) -> str:
+    """Names one delivery of one version of an image."""
+    if leased_at.tzinfo is None:  # SQLite returns UTC without a zone
+        leased_at = leased_at.replace(tzinfo=UTC)
+    return hashlib.sha256(f"{etag}|{leased_at.astimezone(UTC).isoformat()}".encode()).hexdigest()
+
+
+def _delivery_map(etag: str, states: dict[str, PlatformState]) -> dict[str, DeliveryState]:
+    return {
+        platform: DeliveryState(
+            status=state.status,
+            token=_delivery_token(etag, state.leased_at) if state.status == "unconfirmed" else None,
+        )
+        for platform, state in states.items()
+    }
+
+
+def _publish_status(result: PublishResult, *, debug: bool) -> str:
+    """The status an operator sees; ARCHITECTURE.md lists them."""
+    if debug and result.success:
+        return "not_sent"
+    if result.skipped:
+        return result.skipped
+    if result.success:
+        return "published"
+    return "unconfirmed" if result.ambiguous else "failed"
+
+
+def _platform_results(
+    result: WorkflowResult, enabled: set[str], *, has_store: bool, debug: bool
+) -> dict[str, dict[str, Any]]:
+    """The answer per platform, with what an operator can do next."""
+    # A platform that was published earlier and is switched off now says nothing about this publish.
+    # Whatever this run did itself is always reported.
+    outcomes = {
+        name: outcome
+        for name, outcome in result.publish_results.items()
+        if name in enabled or outcome.skipped != "already_published"
+    }
+    # Without a database one post, or a possible one, blocks the whole image.
+    blocked = not has_store and not debug and any(r.success or r.ambiguous for r in outcomes.values())
+    results: dict[str, dict[str, Any]] = {}
+    for name, outcome in outcomes.items():
+        status = _publish_status(outcome, debug=debug)
+        results[name] = {
+            "success": outcome.success,
+            "post_id": outcome.post_id,
+            "error": outcome.error,
+            "status": status,
+            "retryable": status == "failed" and outcome.recorded and not blocked,
+        }
+    return results
 
 
 def _platform_caption_dict(view: dict[str, Any], key: str) -> dict[str, str] | None:
@@ -244,6 +319,9 @@ class WebImageService:
     # treats drafts as a no-op, like having no database.
     _caption_draft_store: CaptionDraftStore | None = None
 
+    # Goes up with every change of the folder: a listing that started before one is not cached.
+    _listing_generation = 0
+
     def __init__(
         self,
         runtime: RuntimeConfig | None = None,
@@ -362,10 +440,9 @@ class WebImageService:
             self.orchestrator = None
         # Short-lived in-memory cache for image listings to avoid
         # repeated list_images calls on hot paths (see CR 005-004).
-        self._image_cache: list[str] | None = None
+        # Filename -> ETag; the ETag is "" for a storage that is not managed (PUB-092).
+        self._image_cache: dict[str, str] | None = None
         self._image_cache_expiry: float | None = None
-        # PUB-092: filename -> ETag from the same listing (managed storage only).
-        self._image_etags: dict[str, str] = {}
         # PUB-133: flow snapshot cached with the listing TTL; ``_flow_rng`` is a test seam (None: fresh Random).
         self._flow_rows: list[FlowRow] | None = None
         self._flow_rows_expiry: float | None = None
@@ -637,14 +714,14 @@ class WebImageService:
         a file uploaded seconds ago cannot be moved until the TTL lapses — while
         the library panel, which lists storage directly, already shows it.
         """
+        self._listing_generation += 1
         self._image_cache = None
         self._image_cache_expiry = None
-        self._image_etags = {}
         self._flow_rows = None
         self._flow_rows_expiry = None
 
-    async def _get_cached_images(self) -> list[str]:
-        """Return a cached list of images when within TTL, otherwise refresh from storage.
+    async def _get_cached_images(self) -> dict[str, str]:
+        """Return the listing as filename -> ETag, cached when within TTL, otherwise refreshed from storage.
 
         The single-flight lock prevents a thundering herd when many concurrent
         requests miss the cache simultaneously — only one runs ``list_images``
@@ -652,7 +729,7 @@ class WebImageService:
         """
         now = time.monotonic()
         if self._image_cache is not None and self._image_cache_expiry is not None and now < self._image_cache_expiry:
-            return list(self._image_cache)
+            return self._image_cache
 
         # Lazy-init the lock — async constructs prefer this so __init__ stays sync.
         lock = getattr(self, "_image_cache_lock", None)
@@ -669,21 +746,20 @@ class WebImageService:
                 and self._image_cache_expiry is not None
                 and now < self._image_cache_expiry
             ):
-                return list(self._image_cache)
+                return self._image_cache
             folder = self.config.storage_paths.image_folder
+            generation = self._listing_generation
             if isinstance(self.storage, ManagedStorage):
-                # PUB-092: the same single listing, now keeping each ETag beside the name.
-                pairs = await self.storage.list_images_with_hashes(folder)
-                images = [name for name, _etag in pairs]
-                self._image_etags = dict(pairs)
+                images = dict(await self.storage.list_images_with_hashes(folder))
             else:
-                images = await self.storage.list_images(folder)
-            self._image_cache = list(images)
-            self._image_cache_expiry = now + self._image_cache_ttl_seconds
+                images = dict.fromkeys(await self.storage.list_images(folder), "")
+            if generation == self._listing_generation:
+                self._image_cache = images
+                self._image_cache_expiry = now + self._image_cache_ttl_seconds
             return images
 
-    async def _build_image_response(self, filename: str, temp_link: str) -> ImageResponse:
-        """Build an ImageResponse from a filename and temp link.
+    async def _build_image_response(self, filename: str, temp_link: str, etag: str) -> ImageResponse:
+        """Build an ImageResponse from a filename, its temp link and its ETag in the listing.
 
         Shared helper: handles sidecar loading and thumbnail URL generation
         consistently. A missing sidecar is not an error — the caption fields
@@ -707,7 +783,6 @@ class WebImageService:
             caption_generated = _generated_captions(view)
 
         thumbnail_url = f"/api/images/{urllib.parse.quote(filename, safe='')}/thumbnail"
-        etag = self._image_etags.get(filename) if isinstance(self.storage, ManagedStorage) else None
         if is_fingerprint(etag):
             # PUB-092 AC3: the preview URL names the photo version it shows, plus the
             # render version so a browser does not reuse an earlier render.
@@ -744,7 +819,7 @@ class WebImageService:
         if self.config.features.publish_enabled:
             # PUB-133: publish mode shows the best fit for the flow first; curate mode stays random.
             ranked = (await self._flow_pick(images)).order
-        candidates = [img for img in (ranked or images) if img not in self._recently_shown]
+        candidates = [img for img in (ranked or list(images)) if img not in self._recently_shown]
         if not candidates:
             # Full cycle complete — reset and use all images
             self._recently_shown.clear()
@@ -756,7 +831,7 @@ class WebImageService:
 
         folder = self.config.storage_paths.image_folder
         temp_link = await self.storage.get_temporary_link(folder, selected)
-        return await self._build_image_response(selected, temp_link)
+        return await self._build_image_response(selected, temp_link, images[selected])
 
     async def _flow_snapshot(self) -> list[FlowRow]:
         """The catalog's flow rows, cached for the listing TTL and cleared with the listing."""
@@ -766,14 +841,16 @@ class WebImageService:
         store = self.image_catalog_store
         if store is None:
             return []
+        generation = self._listing_generation
         rows = await store.flow_snapshot(self._tenant)
-        self._flow_rows = rows
-        self._flow_rows_expiry = now + self._image_cache_ttl_seconds
+        if generation == self._listing_generation:
+            self._flow_rows = rows
+            self._flow_rows_expiry = now + self._image_cache_ttl_seconds
         return rows
 
-    async def _flow_pick(self, images: list[str]) -> PickOutcome:
+    async def _flow_pick(self, images: dict[str, str]) -> PickOutcome:
         """PUB-133: ranked order of the listing for the flow, or random with the fallback reason; logs one line."""
-        candidates = [(name, self._image_etags.get(name, "")) for name in images]
+        candidates = list(images.items())
         rows: list[FlowRow] | None = None
         fallback: str | None = None
         error: str | None = None
@@ -801,17 +878,19 @@ class WebImageService:
 
     _IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png")
 
-    async def ensure_known_image(self, filename: str) -> None:
+    async def ensure_known_image(self, filename: str) -> dict[str, str]:
         """#91 (SEC-11): only names from the image listing may reach storage.
 
         Blocks sidecar names (.txt), traversal-ish names and anything not in
         the current folder listing. Raises FileNotFoundError (mapped to 404).
+        Returns the listing it looked in, as filename -> ETag.
         """
         if not filename or not filename.lower().endswith(self._IMAGE_SUFFIXES):
             raise FileNotFoundError(f"Image {filename} not found")
         images = await self._get_cached_images()
         if filename not in images:
             raise FileNotFoundError(f"Image {filename} not found")
+        return images
 
     async def ensure_known_object(self, folder: str, filename: str) -> None:
         """PUB-048 (AC7): existence check for an image outside the root listing.
@@ -833,16 +912,74 @@ class WebImageService:
 
     async def get_image_details(self, filename: str) -> ImageResponse:
         """Fetch details for a specific image by filename."""
-        await self.ensure_known_image(filename)
-        folder = self.config.storage_paths.image_folder
-        # Check existence via temp link (will raise if not found)
-        try:
-            temp_link = await self.storage.get_temporary_link(folder, filename)
-        except Exception:
-            # Propagate or wrap as needed, but storage error usually implies not found/access issue
-            raise FileNotFoundError(f"Image {filename} not found") from None
+        images = await self.ensure_known_image(filename)
+        temp_link = await self.storage.get_temporary_link(self.config.storage_paths.image_folder, filename)
+        return await self._build_image_response(filename, temp_link, images[filename])
 
-        return await self._build_image_response(filename, temp_link)
+    def _enabled_platforms(self) -> set[str]:
+        """The platforms switched on in the configuration, also those without a usable credential."""
+        return set(CaptionSpec.for_platforms(self.config)) - {"generic"}
+
+    async def _platform_states(self, store: PublishStore, etag: str) -> dict[str, PlatformState]:
+        """The state of each enabled platform that has a publish record for this image version."""
+        states = await store.platform_states(self._tenant, etag)
+        enabled = self._enabled_platforms()
+        return {platform: state for platform, state in states.items() if platform in enabled}
+
+    async def delivery_status(self, filename: str) -> dict[str, DeliveryState] | None:
+        """What the publish records say about an image, or None when that is not known.
+
+        Never raises and takes at most ``_DELIVERY_LOOKUP_SECONDS``: the image must load without it.
+        """
+        store = self._publish_store
+        if store is None:
+            return None
+        try:
+            async with asyncio.timeout(_DELIVERY_LOOKUP_SECONDS):
+                etag = (await self._get_cached_images()).get(filename)
+                return _delivery_map(etag, await self._platform_states(store, etag)) if etag else None
+        except Exception as exc:
+            log_json(self.logger, logging.WARNING, "delivery_lookup_failed", image=filename, error=describe_error(exc))
+            return None
+
+    async def resolve_delivery(
+        self, filename: str, platform: str, choice: Literal["arrived", "send_again"], token: str
+    ) -> dict[str, DeliveryState]:
+        """Record what the operator found for an unconfirmed delivery; sends and archives nothing.
+
+        Raises:
+            FileNotFoundError: ``filename`` is not in the image folder.
+            PermissionError: Publishing is switched off.
+            PublishInProgressError: Another operation holds the image.
+            DeliveryChoiceError: This delivery is not waiting for a check, or it changed since the page showed it.
+        """
+        await self.ensure_known_image(filename)
+        if not self.config.features.publish_enabled:
+            raise PermissionError("Publish feature is disabled via FEATURE_PUBLISH toggle")
+        store = self._publish_store
+        if store is None:
+            raise DeliveryChoiceError("Without a database a delivery cannot be released from here.")
+        async with image_lock(self._tenant, filename):
+            # A fresh listing: an image replaced under the same name must not match the old record.
+            self.invalidate_image_listing()
+            etag = (await self.ensure_known_image(filename))[filename]
+            states = await self._platform_states(store, etag) if etag else {}
+            state = states.get(platform)
+            if state is None or state.status != "unconfirmed":
+                raise DeliveryChoiceError("This platform is not waiting for a check. Open the image again.")
+            if token != _delivery_token(etag, state.leased_at):
+                raise DeliveryChoiceError("The image or its delivery changed since you opened it. Open it again.")
+            status: Literal["published", "failed"] = "published" if choice == "arrived" else "failed"
+            if not await store.resolve_unknown(self._tenant, etag, platform, status, state.leased_at):
+                raise DeliveryChoiceError(
+                    "Nothing was changed. The delivery changed in the meantime, or it ended less than "
+                    "5 minutes ago and can still arrive. Check the platform and try again later."
+                    if choice == "send_again"
+                    else "Nothing was changed: the delivery changed in the meantime. Open the image again."
+                )
+        log_json(self.logger, logging.INFO, "web_delivery_choice", image=filename, platform=platform, choice=choice)
+        states[platform] = PlatformState(status=status, leased_at=state.leased_at)
+        return _delivery_map(etag, states)
 
     async def list_images(self) -> dict[str, Any]:
         """Return a sorted list of all valid image filenames, with their count.
@@ -909,8 +1046,7 @@ class WebImageService:
             v = v.removesuffix(f".{THUMBNAIL_RENDER_VERSION}")
         if not isinstance(self.storage, ManagedStorage) or not is_fingerprint(v):
             return None
-        await self._get_cached_images()
-        return v if self._image_etags.get(filename) == v else None
+        return v if (await self._get_cached_images()).get(filename) == v else None
 
     async def analyze_and_caption(
         self, filename: str, correlation_id: str | None = None, force_refresh: bool = False
@@ -924,6 +1060,7 @@ class WebImageService:
 
         Raises:
             FileNotFoundError: ``filename`` is not in the current image listing.
+            AIUnavailableError: A fresh analysis is needed and there is no AI service for it.
         """
         await self.ensure_known_image(filename)
         try:
@@ -978,6 +1115,41 @@ class WebImageService:
             out[platform] = int(entry.max_caption_length or limits.generic.max_caption_length or 0)
         return out
 
+    async def _stored_analysis(self, filename: str) -> tuple[AnalysisResponse | None, bool]:
+        """The answer the sidecar can give, and whether it is complete; ``(None, False)`` without a caption.
+
+        #80: only a real social caption (published/edited ``caption`` or a ``caption_generated``
+        entry) counts; the SD prompt on line one is a Stable Diffusion prompt, never a caption.
+        """
+        blob = await self.storage.download_sidecar_if_exists(self.config.storage_paths.image_folder, filename)
+        if not blob:
+            return None, False
+        view = rehydrate_sidecar_view(blob.decode("utf-8", errors="ignore"), source=filename)
+        caption = self._select_cached_social_caption(view)
+        if not caption:
+            return None, False
+        # PUB-051: with SD prompts on, an empty SD line is incomplete so Analyze generates one —
+        # unless the sidecar holds an operator caption, which a regeneration would overwrite.
+        sd_missing = (
+            getattr(self.config.openai, "sd_caption_enabled", True)
+            and not view.get("sd_caption")
+            and not _has_operator_caption(view)
+        )
+        stored = AnalysisResponse(
+            filename=filename,
+            description="",
+            mood="",
+            tags=[],
+            nsfw=False,
+            caption=caption,
+            sd_caption=view.get("sd_caption") or None,
+            sidecar_written=False,
+            cached=True,
+            platform_captions=_generated_captions(view),
+            platform_limits=self._platform_limits(),
+        )
+        return stored, not sd_missing
+
     async def _analyze_and_caption_impl(
         self, filename: str, correlation_id: str | None = None, force_refresh: bool = False
     ) -> AnalysisResponse:
@@ -993,47 +1165,21 @@ class WebImageService:
         if self.config.openai.vision_max_dimension <= 0:
             temp_link = await self.storage.get_temporary_link(self.config.storage_paths.image_folder, filename)
 
-        # Sidecar-first cache path when not forcing refresh. #80: only a real
-        # social caption (published/edited `caption` or a `caption_generated`
-        # entry) may be served from cache — the SD prompt on line one is a
-        # Stable Diffusion prompt, never a caption. Without a social caption,
-        # fall through to the AI path.
-        if not force_refresh:
-            blob = await self.storage.download_sidecar_if_exists(self.config.storage_paths.image_folder, filename)
-            if blob:
-                text = blob.decode("utf-8", errors="ignore")
-                view = rehydrate_sidecar_view(text, source=filename)
-                cached_caption = self._select_cached_social_caption(view)
-                # PUB-051: with SD prompts on, an empty SD line is a miss so Analyze generates one —
-                # unless the sidecar holds an operator caption, which a regeneration would overwrite.
-                sd_missing = (
-                    getattr(self.config.openai, "sd_caption_enabled", True)
-                    and not view.get("sd_caption")
-                    and not _has_operator_caption(view)
-                )
-                if cached_caption and not sd_missing:
-                    log_json(
-                        self.logger,
-                        logging.INFO,
-                        "web_analyze_sidecar_cache_hit",
-                        image=filename,
-                        correlation_id=correlation_id,
-                    )
-                    return AnalysisResponse(
-                        filename=filename,
-                        description="",
-                        mood="",
-                        tags=[],
-                        nsfw=False,
-                        caption=cached_caption,
-                        sd_caption=view.get("sd_caption") or None,
-                        sidecar_written=False,
-                        cached=True,
-                        platform_captions=_generated_captions(view),
-                        platform_limits=self._platform_limits(),
-                    )
+        # Sidecar-first cache path when not forcing refresh.
+        stored, complete = (None, False) if force_refresh else await self._stored_analysis(filename)
+        enabled = self.config.features.analyze_caption_enabled
+        ai = await self._ensure_ai_service() if enabled and not complete else None
+        if stored is not None and ai is None:
+            log_json(
+                self.logger,
+                logging.INFO,
+                "web_analyze_sidecar_cache_hit",
+                image=filename,
+                correlation_id=correlation_id,
+            )
+            return stored
 
-        if not self.config.features.analyze_caption_enabled:
+        if not enabled:
             log_json(
                 self.logger,
                 logging.INFO,
@@ -1051,27 +1197,8 @@ class WebImageService:
                 sd_caption=None,
                 sidecar_written=False,
             )
-
-        # Ensure AI is available (or degrade to disabled).
-        ai = await self._ensure_ai_service()
         if ai is None:
-            log_json(
-                self.logger,
-                logging.INFO,
-                "web_feature_analyze_disabled",
-                image=filename,
-                correlation_id=correlation_id,
-            )
-            return AnalysisResponse(
-                filename=filename,
-                description="",
-                mood="",
-                tags=[],
-                nsfw=False,
-                caption="",
-                sd_caption=None,
-                sidecar_written=False,
-            )
+            raise AIUnavailableError("no AI service for this tenant")
 
         # Run analysis when cache is bypassed or missing.
         log_json(
@@ -1083,8 +1210,6 @@ class WebImageService:
         )
         # #84: same hard AI-stage deadline as the workflow — a hung upstream
         # must fail the request, not hold the dyno past Heroku's H12 window.
-        from publisher_v2.core.exceptions import AIServiceError
-
         ai_stage_deadline = time.monotonic() + self._settings.ai_stage_timeout_seconds
         # #93 (PERF-2): pass bytes so vision never re-downloads the image; the
         # legacy presigned-URL path remains for vision_max_dimension == 0.
@@ -1112,7 +1237,7 @@ class WebImageService:
                     timeout=max(0.05, ai_stage_deadline - time.monotonic()),
                 )
         except TimeoutError as exc:
-            raise AIServiceError("ai stage timeout") from exc
+            raise AIUnavailableError("ai stage timeout") from exc
         except AIServiceError as exc:
             # PUB-132: a failed vision call still cost tokens; meter them, then fail as before.
             if self._usage_meter and exc.usage:
@@ -1218,7 +1343,7 @@ class WebImageService:
                     timeout=max(0.05, ai_stage_deadline - time.monotonic()),
                 )
             except TimeoutError as timeout_exc:
-                raise AIServiceError("ai stage timeout") from timeout_exc
+                raise AIUnavailableError("ai stage timeout") from timeout_exc
             except AIServiceError as fallback_exc:
                 if self._usage_meter and fallback_exc.usage:
                     await self._usage_meter.emit(fallback_exc.usage)
@@ -1318,16 +1443,32 @@ class WebImageService:
         platforms: list[str] | None = None,
         caption_override: str | None = None,
         caption_overrides: dict[str, str] | None = None,
+        finish_only: bool = False,
     ) -> PublishResponse:
         """Publish a specific image by delegating to the existing WorkflowOrchestrator.
 
-        Platforms list is currently advisory only; for MVP we respect the
-        enabled flags from config and still reuse the orchestrator behaviour.
+        ``platforms`` cannot select: a list that is not exactly the enabled set is
+        refused, because everything would go out anyway. ``finish_only`` archives an
+        image that every platform already has and never sends.
 
         When caption_override is provided, the orchestrator skips AI caption
         generation and uses the caller-supplied text instead. ``caption_overrides``
         (#147) does the same per platform and wins over ``caption_override``.
+
+        Raises:
+            PlatformSelectionError: ``platforms`` is not the enabled set.
+            CaptionCoverageError: ``caption_overrides`` does not cover the enabled set.
+            FileNotFoundError: The image is not, or no longer, in the folder.
+            PublishInProgressError: Another operation holds the image.
+            AlreadyPublishedError: No database, and the image was published before.
+            FinishOnlyError: ``finish_only`` while a platform does not have the post.
         """
+        if platforms is not None:
+            wanted = self._enabled_platforms()
+            if not platforms or set(platforms) != wanted:
+                raise PlatformSelectionError(
+                    f"platforms must be left out or name exactly the enabled platforms: {', '.join(sorted(wanted))}"
+                )
         if caption_overrides:
             # #147: validated here, not only in the route — every caller of this
             # method (route, scripts, future callers) must get the same refusal,
@@ -1375,8 +1516,10 @@ class WebImageService:
         execute_kwargs: dict[str, Any] = {"caption_override": caption_override}
         if caption_overrides:
             execute_kwargs["caption_overrides"] = caption_overrides
+        if finish_only:
+            execute_kwargs["finish_only"] = True
         try:
-            async with image_lock(self._tenant, filename):
+            async with self._curating(filename):
                 result = await orchestrator.execute(
                     select_filename=filename,
                     dry_publish=False,
@@ -1386,27 +1529,40 @@ class WebImageService:
         except PublishInProgressError:
             log_json(self.logger, logging.INFO, "web_publish_already_in_progress", image=filename)
             raise
-        if result.error and result.error.startswith(ALREADY_PUBLISHED_ERROR):
+        self._raise_for_refused_run(result, filename)
+        return await self._publish_response(result, filename)
+
+    def _raise_for_refused_run(self, result: WorkflowResult, filename: str) -> None:
+        """Raise for a run that stopped for a reason with its own status code."""
+        error = result.error or ""
+        if error.startswith(ALREADY_PUBLISHED_ERROR):
             # #139: no publish store, and this image is already in the posted set.
             log_json(self.logger, logging.INFO, "web_publish_already_published", image=filename)
-            raise AlreadyPublishedError(result.error)
-        # Convert results to simple dict form
-        results: dict[str, dict[str, Any]] = {}
-        for name, pr in result.publish_results.items():
-            results[name] = {
-                "success": pr.success,
-                "post_id": pr.post_id,
-                "error": pr.error,
-            }
+            raise AlreadyPublishedError(error)
+        if error == NO_IMAGES_ERROR or error.startswith(SELECTED_NOT_FOUND_ERROR):
+            raise FileNotFoundError(error)
+        if error == NOT_EVERYTHING_PUBLISHED:
+            raise FinishOnlyError("Nothing was sent: this image cannot be finished now")
 
-        any_success = result.success
-        archived = result.archived
-
+    async def _publish_response(self, result: WorkflowResult, filename: str) -> PublishResponse:
+        debug = self.config.content.debug
+        results = _platform_results(
+            result, self._enabled_platforms(), has_store=self._publish_store is not None, debug=debug
+        )
+        succeeded = [r["success"] for r in results.values()]
+        error = result.error
+        if error is None and not results:
+            error = "no_platform_enabled"
+        elif error is None and debug:
+            error = "debug_mode"
         return PublishResponse(
             filename=filename,
             results=results,
-            archived=archived,
-            any_success=any_success,
+            archived=result.archived,
+            any_success=any(succeeded),
+            partial=any(succeeded) and not all(succeeded),
+            error=error,
+            delivery=await self.delivery_status(filename) if results and not result.archived else None,
         )
 
     @contextlib.asynccontextmanager

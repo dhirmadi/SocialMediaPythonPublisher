@@ -75,6 +75,13 @@ ADMIN_ROUTES: tuple[AdminRoute, ...] = (
     AdminRoute("GET", "/api/images/{filename}/thumbnail", VIEW),
     AdminRoute("POST", "/api/images/{filename}/analyze", AUTH_FIRST),
     AdminRoute("POST", "/api/images/{filename}/publish", AUTH_FIRST),
+    # PUB-110: "It arrived" / "Send again" for a platform whose delivery is not confirmed.
+    AdminRoute(
+        "POST",
+        "/api/images/{filename}/delivery",
+        AUTH_FIRST,
+        {"json": {"platform": "email", "choice": "arrived", "token": "t"}},
+    ),
     AdminRoute("POST", "/api/images/{filename}/keep", AUTH_FIRST),
     AdminRoute("POST", "/api/images/{filename}/remove", AUTH_FIRST),
     AdminRoute("POST", "/api/images/{filename}/delete", AUTH_FIRST),
@@ -475,6 +482,9 @@ class _StubService:
             return_value=CurationResponse(filename="img.jpg", action="delete", destination_folder="")
         )
         self.ensure_known_image = AsyncMock(return_value=None)
+        # PUB-110: the delivery state an admin gets with an image, and the choice about it.
+        self.delivery_status = AsyncMock(return_value=None)
+        self.resolve_delivery = AsyncMock(return_value={})
 
     def invalidate_image_listing(self) -> None:
         """No cached listing to drop in the stub."""
