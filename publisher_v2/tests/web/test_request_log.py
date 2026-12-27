@@ -32,6 +32,7 @@ from starlette.routing import Route
 
 from publisher_v2.core.exceptions import OrchestratorUnavailableError, TenantNotFoundError
 from publisher_v2.web.app import app
+from publisher_v2.web.dependencies import get_request_service
 
 from .conftest import (
     FETLIFE_PUBLISHER,
@@ -719,12 +720,20 @@ async def test_mapped_500_line_has_a_traceback(
 def test_unhandled_error_writes_one_traceback_line_with_the_id(
     monkeypatch: pytest.MonkeyPatch, real_app_env: Callable[..., RealAppEnv], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """An error no route maps gives uvicorn's one traceback line, under the request's ID."""
-    real_app_env(env={"FEATURE_AUTO_VIEW": "true"})
-    _break_listing(monkeypatch)
+    """An error no route maps gives uvicorn's one traceback line, under the request's ID.
+
+    PUB-110 AC5 gave ``/api/images/list``, used here before, the error mapping. The error now comes from
+    looking up the tenant's service, which happens before any route's own handling.
+    """
+    real_app_env()
+
+    def _no_service() -> Any:
+        raise RuntimeError(f"service lookup failed {MARKER}")
+
+    monkeypatch.setitem(app.dependency_overrides, get_request_service, _no_service)
 
     with _served() as base_url:
-        res = httpx.get(f"{base_url}/api/images/list", headers={"X-Request-ID": "req-unhandled"}, timeout=10)
+        res = httpx.get(f"{base_url}/api/config/features", headers={"X-Request-ID": "req-unhandled"}, timeout=10)
 
     assert (res.status_code, res.text) == (500, "Internal Server Error")
     captured = capsys.readouterr()
@@ -736,7 +745,7 @@ def test_unhandled_error_writes_one_traceback_line_with_the_id(
     assert line["correlation_id"] == "req-unhandled"
     assert "RuntimeError" in line["traceback"].splitlines()
     [request_line] = [entry for entry in entries if entry["message"] == "http_request"]
-    assert (request_line["route"], request_line["status"]) == ("/api/images/list", 500)
+    assert (request_line["route"], request_line["status"]) == ("/api/config/features", 500)
     assert request_line["correlation_id"] == "req-unhandled"
 
 

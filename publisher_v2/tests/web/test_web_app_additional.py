@@ -141,12 +141,17 @@ def test_random_image_not_found_and_error(client_factory) -> None:
 
 
 def test_analyze_image_error_paths(client_factory) -> None:
+    """PUB-110 AC5 changed the first half: a message that says "not found" no longer makes a 404, the type does."""
     service = _StubWebService()
 
     client = client_factory(service, admin=True)
+    service.analyze_error = FileNotFoundError("gone")
+    missing = client.post("/api/images/sample/analyze")
+    assert missing.status_code == 404
+
     service.analyze_error = RuntimeError("image not found in service")
     resp = client.post("/api/images/sample/analyze")
-    assert resp.status_code == 404
+    assert resp.status_code == 500
 
     service.analyze_error = RuntimeError("boom")
     resp2 = client.post("/api/images/sample/analyze")

@@ -98,10 +98,21 @@ returned `200` for a cookie alone. A request with no or an invalid admin cookie 
 cookie is unchanged. `/docs`, `/redoc` and `/openapi.json` are not served at all (`404`).
 
 - `GET /` → HTML UI (with i18n text injection from static config)
+- `GET /api/images/list` → ImageListResponse (filenames in the image folder)
 - `GET /api/images/random` → ImageResponse (random image with metadata, includes `thumbnail_url`; `temp_url`, the link to the stored original, is set for admin sessions and `null` otherwise)
+- `GET /api/images/{filename}` → ImageResponse (one image). For admin sessions this and `/random` also carry
+  `delivery` (PUB-110): `{platform: {status, token}}` for each enabled platform with a publish record, status
+  `published`, `failed`, `unconfirmed` or `busy`. `token` is set only when `unconfirmed`. `delivery` is `null` for
+  other viewers, without a database, and when the lookup fails or takes longer than 2 seconds
 - `GET /api/images/{filename}/thumbnail` → JPEG thumbnail bytes (fast preview, Feature 018)
-- `POST /api/images/{filename}/analyze` → AnalysisResponse (run AI analysis). #147: `platform_captions` carries one caption per enabled platform and is the field to read. The legacy scalar `caption` is now **the email caption when email is enabled** (it was the first platform's), so a machine client that reads `caption` for Telegram gets a text trimmed to email's 240-character limit — read `platform_captions["telegram"]` instead. After a publish, both fields serve what that run submitted (`caption_submitted` in the sidecar) in preference to the AI's `caption_generated`.
-- `POST /api/images/{filename}/publish` → PublishResponse (publish to platforms); `409` when a publish or another operation on the same image, or on an image with the same stem, is already running in this process (PUB-107), or (no `DATABASE_URL`) when the image is already in the posted set (#139); `400` when `captions` does not cover exactly the enabled platforms (#147 — enforced in `WebImageService.publish_image`, not only in the route, so every caller gets the same refusal)
+- `POST /api/images/{filename}/analyze` → AnalysisResponse (run AI analysis). #147: `platform_captions` carries one caption per enabled platform and is the field to read. The legacy scalar `caption` is now **the email caption when email is enabled** (it was the first platform's), so a machine client that reads `caption` for Telegram gets a text trimmed to email's 240-character limit — read `platform_captions["telegram"]` instead. After a publish, both fields serve what that run submitted (`caption_submitted` in the sidecar) in preference to the AI's `caption_generated`. `503` when the AI service is unavailable and no stored caption can be served; with `FEATURE_ANALYZE_CAPTION=false` the answer stays `200` with empty captions (PUB-110)
+- `POST /api/images/{filename}/publish` → PublishResponse (publish to platforms); `409` when a publish or another operation on the same image, or on an image with the same stem, is already running in this process (PUB-107), or (no `DATABASE_URL`) when the image is already in the posted set (#139); `400` when `captions` does not cover exactly the enabled platforms (#147 — enforced in `WebImageService.publish_image`, not only in the route, so every caller gets the same refusal). See "Publish answers" below
+- `POST /api/images/{filename}/delivery` → the new `delivery` map (PUB-110, admin only). Body
+  `{"platform", "choice": "arrived" | "send_again", "token"}`: records what the operator found for an `unconfirmed`
+  platform. `arrived` makes the record `published`, `send_again` makes it `failed` so that the next publish sends it.
+  Sends and archives nothing. `409` with the reason when the platform is not waiting for a check, the image or the
+  delivery changed since the token was issued, `send_again` comes within 5 minutes of the outcome, there is no
+  database, or another operation holds the image; `403` with `FEATURE_PUBLISH=false`
 - `POST /api/images/{filename}/keep` → CurationResponse (move to keep folder; a taken name gets a number)
 - `POST /api/images/{filename}/remove` → CurationResponse (move to remove folder; a taken name gets a number)
 - `POST /api/images/{filename}/delete` → CurationResponse (delete the caption file, then the image)
@@ -116,6 +127,37 @@ cookie is unchanged. `/docs`, `/redoc` and `/openapi.json` are not served at all
 - `GET /health/live` → {"status": "ok"} (liveness)
 - `GET /health/ready` → {"status": "ok"} (readiness; may check orchestrator connectivity when configured)
 - `GET /health` → {"status": "ok"} (legacy/compat)
+
+Publish answers (PUB-110):
+- `results` leaves out a platform that was published earlier and is switched off now.
+- `any_success`: at least one of them has the post. `partial`: another one does not. `archived`: the image was moved.
+- `results[platform]`: `success`, `post_id`, `error`, `status` and `retryable`. Only a `failed` platform can be
+  retryable, meaning that the next publish sends it.
+
+  | `status` | Meaning | `success` |
+  |---|---|---|
+  | `published` | Sent by this request | true |
+  | `already_published` | Sent earlier, nothing sent now | true |
+  | `failed` | Certainly not delivered. Not retryable when the outcome could not be recorded, or when there is no database and another platform has, or may have, the post | false |
+  | `unconfirmed` | May have been delivered; check the platform | false |
+  | `busy` | Another run holds it or is sending it | false |
+  | `not_sent` | Debug mode, nothing was sent | true |
+- `error`: `publish_store_unavailable`, `no_platform_enabled` or `debug_mode` when nothing was sent, else `null`.
+- `delivery`: as in ImageResponse, for an image that is still in the folder.
+- `platforms` in the request may be left out or `null`; any list that is not exactly the enabled set gets `400`.
+- `finish_only: true` only archives an image that every platform already has. When anything would still have to be
+  sent, without a database, or in debug mode, the answer is `409` and nothing is claimed, generated or sent.
+
+Status codes of the image routes (PUB-110) follow the type of the error, never its message:
+- `404` "Image not found": the image or its stored object is missing, also when it left the folder since the last listing.
+- `502`: the AI service gave no usable answer.
+- `503`: the AI service is unavailable or ran into the time limit, or storage, a credential or the orchestrator failed.
+- `500`: anything else.
+- Every `502`, `503` and `500` is logged once at ERROR with the traceback. The answer has a fixed text and the
+  correlation ID, never the text of the error.
+
+The image listing is cached for 30 seconds by default. Publish, keep, remove, delete and library writes clear it, and
+a listing that started before such a change is used once but not cached.
 
 Admin Library API (PUB-031):
 

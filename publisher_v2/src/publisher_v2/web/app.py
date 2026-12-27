@@ -26,10 +26,18 @@ from publisher_v2.config.runtime_settings import load_runtime_settings
 from publisher_v2.config.source import get_config_source
 from publisher_v2.config.static_loader import get_static_config
 from publisher_v2.core.exceptions import (
+    AIServiceError,
+    AIUnavailableError,
     AlreadyPublishedError,
     CaptionCoverageError,
+    CredentialResolutionError,
+    DeliveryChoiceError,
+    FinishOnlyError,
     OrchestratorUnavailableError,
+    PlatformSelectionError,
     PublishInProgressError,
+    StorageError,
+    StorageNotFoundError,
 )
 from publisher_v2.utils.logging import describe_error, elapsed_ms, log_json, now_monotonic, setup_logging
 from publisher_v2.web.auth import (
@@ -52,6 +60,8 @@ from publisher_v2.web.models import (
     AdminStatusResponse,
     AnalysisResponse,
     CurationResponse,
+    DeliveryChoiceRequest,
+    DeliveryState,
     ErrorResponse,
     ImageListResponse,
     ImageResponse,
@@ -261,17 +271,32 @@ async def endpoint_telemetry(
     )
 
 
+# First match wins, so a subclass comes before its parent. The text is all a caller gets to see.
+_FAULTS: tuple[tuple[tuple[type[Exception], ...], int, str], ...] = (
+    ((AIUnavailableError,), status.HTTP_503_SERVICE_UNAVAILABLE, "AI service unavailable, please try again later"),
+    ((AIServiceError,), status.HTTP_502_BAD_GATEWAY, "The AI service gave no usable answer"),
+    ((StorageError,), status.HTTP_503_SERVICE_UNAVAILABLE, "Storage unavailable, please try again later"),
+    (
+        (CredentialResolutionError, OrchestratorUnavailableError),
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "Service unavailable, please try again later",
+    ),
+    ((Exception,), status.HTTP_500_INTERNAL_SERVER_ERROR, "Internal error"),
+)
+
+
 def raise_for_service_error(
     exc: Exception, event_name: str, response: Response, telemetry: RequestTelemetry
 ) -> NoReturn:
     """Map service-layer exceptions to HTTP responses, with error telemetry.
 
-    An unmapped exception is logged as ``describe_error(exc)`` (class, HTTP status
-    and error code) with its ``error_type``, traceback and correlation_id, and answers 500
-    with only the correlation_id, so an operator can match the error to the log.
+    The type decides, never the message. A fault (``_FAULTS``, 5xx) is logged as
+    ``describe_error(exc)`` (class, HTTP status and error code) with its ``error_type``,
+    traceback and correlation_id, and answers with a fixed text and the correlation_id, so
+    an operator can match the error to the log.
     """
     # Route by typed exception first — these don't leak sensitive context.
-    if isinstance(exc, FileNotFoundError):
+    if isinstance(exc, FileNotFoundError | StorageNotFoundError):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
     if isinstance(exc, PermissionError):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
@@ -281,13 +306,13 @@ def raise_for_service_error(
     if isinstance(exc, AlreadyPublishedError):
         # #139: no-DB installs refuse to publish the same image twice.
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Image already published")
-    if isinstance(exc, CaptionCoverageError):
+    if isinstance(exc, CaptionCoverageError | PlatformSelectionError):
         # #147: a per-platform caption dict that does not cover the enabled set.
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-    msg = str(exc)
-    if "not found" in msg.lower() or "path/not_found" in msg.lower():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
+    if isinstance(exc, FinishOnlyError | DeliveryChoiceError):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
 
+    status_code, text = next((code, text) for types, code, text in _FAULTS if isinstance(exc, types))
     ms = elapsed_ms(telemetry.start_time)
     response.headers["X-Correlation-ID"] = telemetry.correlation_id
     log_json(
@@ -300,10 +325,7 @@ def raise_for_service_error(
         exc_info=exc,
         **{f"{event_name}_ms": ms},
     )
-    raise HTTPException(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        detail=f"Internal error (ref {telemetry.correlation_id})",
-    )
+    raise HTTPException(status_code=status_code, detail=f"{text} (ref {telemetry.correlation_id})")
 
 
 # Templates (server-rendered HTML with a small bit of JS)
@@ -521,15 +543,17 @@ async def api_list_images(
 ) -> ImageListResponse:
     # Permissions checked by dependency
     # Service method returns dict, pydantic validates
-    data = await service.list_images()
-    return ImageListResponse(**data)
+    try:
+        return ImageListResponse(**await service.list_images())
+    except Exception as exc:
+        raise_for_service_error(exc, "web_list_images", response, telemetry)
 
 
-def _with_original_link_for_admin(img: ImageResponse, request: Request) -> ImageResponse:
-    """Keep ``temp_url`` (the original link) for admin sessions; other viewers get the thumbnail only."""
-    if is_admin_session(request):
-        return img
-    return img.model_copy(update={"temp_url": None})
+async def _for_viewer(img: ImageResponse, request: Request, service: WebImageService) -> ImageResponse:
+    """Admin sessions get ``temp_url`` (the original link) and ``delivery``; other viewers get neither."""
+    if not is_admin_session(request):
+        return img.model_copy(update={"temp_url": None})
+    return img.model_copy(update={"delivery": await service.delivery_status(img.filename)})
 
 
 @app.get(
@@ -547,7 +571,7 @@ async def api_get_random_image(
     try:
         img = await service.get_random_image()
         await endpoint_telemetry("web_random_image", response, telemetry, filename=img.filename)
-        return _with_original_link_for_admin(img, request)
+        return await _for_viewer(img, request, service)
     except Exception as exc:
         raise_for_service_error(exc, "web_random_image", response, telemetry)
 
@@ -568,7 +592,7 @@ async def api_get_image_details(
     try:
         result = await service.get_image_details(filename)
         await endpoint_telemetry("web_get_image", response, telemetry, filename=filename)
-        return _with_original_link_for_admin(result, request)
+        return await _for_viewer(result, request, service)
     except Exception as exc:
         raise_for_service_error(exc, "web_get_image", response, telemetry)
 
@@ -634,17 +658,17 @@ async def api_publish_image(
     # #147: per-platform captions from the UI editors; blank entries are dropped.
     raw_captions = body.captions if body else None
     caption_overrides = {p: c.strip() for p, c in (raw_captions or {}).items() if c and c.strip()} or None
+    options: dict[str, Any] = {"caption_override": caption_override}
+    if caption_overrides:
+        options["caption_overrides"] = caption_overrides
+    if body and body.finish_only:
+        options["finish_only"] = True
     # #147: the "must cover exactly the enabled platforms" check lives in
     # WebImageService.publish_image, so every caller gets it; its
     # CaptionCoverageError is mapped to 400 below. Duplicating it here would
     # leave that mapping untested while looking covered.
     try:
-        if caption_overrides:
-            resp = await service.publish_image(
-                filename, platforms, caption_override=caption_override, caption_overrides=caption_overrides
-            )
-        else:
-            resp = await service.publish_image(filename, platforms, caption_override=caption_override)
+        resp = await service.publish_image(filename, platforms, **options)
         await endpoint_telemetry(
             "web_publish",
             response,
@@ -656,6 +680,36 @@ async def api_publish_image(
         return resp
     except Exception as exc:
         raise_for_service_error(exc, "web_publish", response, telemetry)
+
+
+@app.post(
+    "/api/images/{filename}/delivery",
+    response_model=dict[str, DeliveryState],
+    responses={
+        404: {"model": ErrorResponse},
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+    },
+)
+@check_before_body(auth_then_admin)
+async def api_resolve_delivery(
+    filename: str,
+    request: Request,
+    response: Response,
+    body: DeliveryChoiceRequest,
+    service: WebImageService = Depends(get_request_service),
+    telemetry: RequestTelemetry = Depends(get_request_telemetry),
+) -> dict[str, DeliveryState]:
+    """Record whether an unconfirmed post arrived or may be sent again; sends nothing itself."""
+    await require_auth(request)
+    require_admin(request)
+    try:
+        delivery = await service.resolve_delivery(filename, body.platform, body.choice, body.token)
+        await endpoint_telemetry("web_delivery", response, telemetry, filename=filename)
+        return delivery
+    except Exception as exc:
+        raise_for_service_error(exc, "web_delivery", response, telemetry)
 
 
 @app.post(

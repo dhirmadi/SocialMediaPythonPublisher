@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from publisher_v2.config.schema import ApplicationConfig
@@ -147,6 +147,8 @@ class PublishResult:
     otherwise. ``ambiguous`` is never true on success: it marks a send that may
     have been delivered although it did not succeed, so it is not repeated
     automatically. Without it a failure means certainly not delivered.
+    ``recorded`` is false when the outcome of a send could not be stored.
+    ``skipped`` says why this run did not send to the platform at all.
     """
 
     success: bool
@@ -154,6 +156,8 @@ class PublishResult:
     post_id: str | None = None
     error: str | None = None
     ambiguous: bool = False
+    recorded: bool = True
+    skipped: Literal["already_published", "unconfirmed", "busy"] | None = None
 
 
 @dataclass(frozen=True, slots=True)

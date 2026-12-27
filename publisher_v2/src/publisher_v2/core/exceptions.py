@@ -44,6 +44,10 @@ class StorageError(SocialMediaPublisherError):
     """Error accessing cloud storage."""
 
 
+class StorageNotFoundError(StorageError):
+    """The storage answered that the object does not exist."""
+
+
 class StorageConflictError(StorageError):
     """The destination of a move is taken; nothing was written (PUB-107).
 
@@ -65,6 +69,10 @@ class AIServiceError(SocialMediaPublisherError):
     """
 
     usage: AIUsage | None = None
+
+
+class AIUnavailableError(AIServiceError):
+    """No AI service can be used right now, or the AI stage ran into its time limit (retryable)."""
 
 
 class VisionReplyError(AIServiceError):
@@ -121,6 +129,18 @@ class CaptionCoverageError(PublishingError):
     Anything less lets a platform fall back to another platform's text — the
     truncated-copy-to-email bug #147 exists to close.
     """
+
+
+class PlatformSelectionError(PublishingError):
+    """The requested platforms are not exactly the enabled ones. The message is shown to the caller."""
+
+
+class FinishOnlyError(PublishingError):
+    """A request that may only finish an image would have to send something. The message is shown to the caller."""
+
+
+class DeliveryChoiceError(PublishingError):
+    """The choice about an unconfirmed delivery cannot be applied. The message is shown to the caller."""
 
 
 class UsageMeteringError(SocialMediaPublisherError):

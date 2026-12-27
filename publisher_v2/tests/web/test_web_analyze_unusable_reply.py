@@ -90,7 +90,10 @@ async def _drafts(factory: async_sessionmaker[AsyncSession]) -> list[tuple[str, 
 async def test_analyze_refused_returns_500_and_writes_nothing(
     client: httpx.AsyncClient, real_app: RealAppEnv, drafts_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """AC15: a forced re-analyze refused on both passes is a 500; the good sidecar and drafts stay as they were."""
+    """AC15: a forced re-analyze refused on both passes is an error; the good sidecar and drafts stay as they were.
+
+    PUB-110 AC5 made the answer 502 instead of 500; the name stays, PUB-132's summary refers to it.
+    """
     first = await client.post("/api/images/img.jpg/analyze")
     assert first.status_code == 200, first.text
     good_sidecar = real_app.files[SIDECAR]
@@ -101,7 +104,7 @@ async def test_analyze_refused_returns_500_and_writes_nothing(
 
     res = await client.post("/api/images/img.jpg/analyze", params={"force_refresh": "true"})
 
-    assert res.status_code == 500, res.text
+    assert res.status_code == 502, res.text  # PUB-110 AC5: an AI error, was 500
     assert SENTINEL not in res.text
     new_calls = real_app.openai.calls[calls_before:]
     assert len(new_calls) == 2 and all(is_vision_call(c) for c in new_calls), "two vision passes, no caption call"
@@ -123,7 +126,7 @@ async def test_analyze_refused_meters_failed_vision_usage(client: httpx.AsyncCli
 
     metered = [c.kwargs["quantity"] for c in orchestrator_client.post_usage.call_args_list]
     assert sum(metered) == 500, metered
-    assert res.status_code == 500, res.text
+    assert res.status_code == 502, res.text  # PUB-110 AC5: an AI error, was 500
 
 
 async def test_analyze_meters_a_caption_reply_that_does_not_parse(

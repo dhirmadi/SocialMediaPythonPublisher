@@ -656,6 +656,15 @@
       color: #9ca3af;
       margin-bottom: 0.25rem;
     }
+    #delivery-panel {
+      margin: 0.75rem 0;
+    }
+    #delivery-panel p {
+      margin: 0 0 0.5rem;
+    }
+    .delivery-item + .delivery-item {
+      margin-top: 0.75rem;
+    }
     .caption-text {
       width: 100%;
       background: #111827;
@@ -787,6 +796,8 @@
       <div id="status" class="status">
         {{ web_ui_text.status.ready or "Ready." }}
       </div>
+      <!-- PUB-110: one block per platform whose delivery an admin has to check. -->
+      <div id="delivery-panel" class="hidden"></div>
       <div id="details"></div>
     </div>
 
@@ -914,6 +925,7 @@
     const imagePlaceholder = document.getElementById("image-placeholder");
     const statusEl = document.getElementById("status");
     const detailsEl = document.getElementById("details");
+    const deliveryPanel = document.getElementById("delivery-panel");
     const captionEditorsEl = document.getElementById("caption-editors");
     const btnNext = document.getElementById("btn-next");
     const btnFullSize = document.getElementById("btn-fullsize");
@@ -968,6 +980,7 @@
     const deleteQueueDismiss = document.getElementById("delete-queue-dismiss");
 
     let currentFilename = null;
+    let currentDelivery = {};   // PUB-110: platform -> {status, token} of the image on screen
     let currentFullUrl = null;  // Store full-size URL for "Full Size" button
 
     // PUB-033 grid state
@@ -1050,6 +1063,7 @@
         // Stable Diffusion prompt, not a social caption.
         setCaptions(data.caption_generated, data.platform_limits, data.caption);
         setCachedState(false);
+        setDelivery(data.delivery);
         const meta = data.metadata ? JSON.stringify(data.metadata, null, 2) : "None";
         setDetails(`<div><strong>File:</strong> ${escapeHtml(data.filename)}</div><pre><code>${escapeHtml(meta)}</code></pre>`);
         setActivity("Image loaded.");
@@ -1215,6 +1229,47 @@
       detailsEl.innerHTML = html || "";
     }
 
+    function platformLabel(platform) {
+      return PLATFORM_LABELS[platform] || platform;
+    }
+
+    // PUB-110: remember the delivery state of the image and offer the choices for each platform to check.
+    function setDelivery(delivery) {
+      currentDelivery = delivery || {};
+      // The server refuses a choice while publishing is switched off.
+      const waiting = featureConfig.publish_enabled
+        ? Object.entries(currentDelivery).filter(([, state]) => state.token)
+        : [];
+      deliveryPanel.replaceChildren(...waiting.map(([platform, state]) => deliveryItem(platform, state.token)));
+      deliveryPanel.classList.toggle("hidden", waiting.length === 0);
+    }
+
+    function deliveryItem(platform, token) {
+      const item = document.createElement("div");
+      item.className = "delivery-item";
+      item.dataset.platform = platform;
+      const text = document.createElement("p");
+      text.textContent = `${platformLabel(platform)} may have this post already. Check there first, then choose:`;
+      const buttons = document.createElement("div");
+      buttons.className = "controls";
+      for (const [label, choice] of [["It arrived", "arrived"], ["Send again", "send_again"]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "secondary";
+        button.textContent = label;
+        button.addEventListener("click", () => apiResolveDelivery(platform, choice, token));
+        buttons.appendChild(button);
+      }
+      item.append(text, buttons);
+      return item;
+    }
+
+    // True when Publish has nothing left to send for the image on screen.
+    function publishedEverywhere() {
+      const platforms = Object.keys(platformLimits);
+      return platforms.length > 0 && platforms.every((platform) => currentDelivery[platform]?.status === "published");
+    }
+
     // #147: per-platform caption editors. Each platform gets its own textarea
     // and a counter bound to that platform's limit (platform_limits.yaml).
     const PLATFORM_LABELS = { telegram: "Telegram", email: "FetLife (email)" };
@@ -1253,7 +1308,7 @@
         // with the same text under every platform.
         if (fromLegacy) block.dataset.fromLegacy = "1";
         const label = document.createElement("label");
-        label.textContent = PLATFORM_LABELS[platform] || platform;
+        label.textContent = platformLabel(platform);
         label.htmlFor = `caption-text-${platform}`;
         const area = document.createElement("textarea");
         area.className = "caption-text";
@@ -1345,6 +1400,7 @@
         imagePlaceholder.classList.remove("hidden");
       }
       currentFullUrl = null;
+      setDelivery(null);
       // Hide Full Size button when no image is loaded
       if (btnFullSize) {
         btnFullSize.classList.add("hidden");
@@ -1398,6 +1454,7 @@
     }
 
     function disableButtons(disabled) {
+      for (const button of deliveryPanel.querySelectorAll("button")) button.disabled = disabled;
       const nextShouldBeDisabled = disabled || (!isAdmin && !featureConfig.auto_view_enabled);
       btnNext.disabled = nextShouldBeDisabled;
       if (btnAnalyze) {
@@ -1447,12 +1504,14 @@
         btnAdminLogout.classList.remove("hidden");
         btnLoginCta.classList.add("hidden");
         adminUnavailable.classList.add("hidden");
+        setDelivery(currentDelivery); // the feature flags may have changed since the image loaded
       } else {
         adminControls.classList.add("hidden");
         panelActivity.classList.add("hidden");
         captionPanel.classList.add("hidden");
         btnBackToGrid.classList.add("hidden");
         btnAdminLogout.classList.add("hidden");
+        setDelivery(null);
         detailsEl.innerHTML = "<div>Admin-only details are hidden.</div>";
 
         // Only show login buttons if auth is configured
@@ -1584,6 +1643,10 @@
         query: forceRefresh ? "?force_refresh=true" : "",
       };
       return postImageAction("analyze", opts, (data) => {
+        if (!data.caption && !Object.keys(data.platform_captions || {}).length) {
+          setActivity("Analyze gave no captions; your text was kept.");
+          return;
+        }
         // #80: never fall back to sd_caption — it's an SD prompt, not a caption.
         setCaptions(data.platform_captions, data.platform_limits, data.caption);
         setCachedState(Boolean(data.cached));
@@ -2418,6 +2481,27 @@
     }
 
     function showPublishConfirm(captions, isPlaceholder) {
+      if (isPlaceholder) {
+        return showConfirm(
+          "Publish without a reviewed caption?",
+          "AI will generate a new caption at publish time.",
+          "Confirm & Publish"
+        );
+      }
+      // #147: show exactly what each platform will get, with its length/limit.
+      const preview = Object.entries(captions)
+        .map(([platform, text]) => {
+          const limit = platformLimits[platform];
+          const head = `${platformLabel(platform)} (${text.length}${limit ? " / " + limit : ""})`;
+          const body = text.length > 300 ? text.substring(0, 300) + "..." : text;
+          return `${head}\n${body}`;
+        })
+        .join("\n\n");
+      return showConfirm("Publish with these captions?", preview, "Confirm & Publish");
+    }
+
+    // Ask in a dialog on the page; resolves to true or false. Every text goes in as text, not as HTML.
+    function showConfirm(title, message, confirmLabel) {
       return new Promise((resolve) => {
         const overlay = document.createElement("div");
         overlay.className = "modal";
@@ -2425,39 +2509,24 @@
         dialog.className = "modal-dialog";
 
         const heading = document.createElement("h2");
-        heading.textContent = isPlaceholder
-          ? "Publish without a reviewed caption?"
-          : "Publish with these captions?";
+        heading.textContent = title;
 
         const preview = document.createElement("p");
-        if (isPlaceholder) {
-          preview.style.color = "#9ca3af";
-          preview.textContent = "AI will generate a new caption at publish time.";
-        } else {
-          preview.style.whiteSpace = "pre-wrap";
-          preview.style.wordBreak = "break-word";
-          preview.style.maxHeight = "12rem";
-          preview.style.overflowY = "auto";
-          // #147: show exactly what each platform will get, with its length/limit.
-          preview.textContent = Object.entries(captions)
-            .map(([platform, text]) => {
-              const limit = platformLimits[platform];
-              const head = `${PLATFORM_LABELS[platform] || platform} (${text.length}${limit ? " / " + limit : ""})`;
-              const body = text.length > 300 ? text.substring(0, 300) + "..." : text;
-              return `${head}\n${body}`;
-            })
-            .join("\n\n");
-        }
+        preview.style.whiteSpace = "pre-wrap";
+        preview.style.wordBreak = "break-word";
+        preview.style.maxHeight = "12rem";
+        preview.style.overflowY = "auto";
+        preview.textContent = message;
 
         const footer = document.createElement("div");
         footer.className = "modal-footer";
         const cancelBtn = document.createElement("button");
         cancelBtn.className = "secondary";
         cancelBtn.textContent = "Cancel";
-        const publishBtn = document.createElement("button");
-        publishBtn.textContent = "Confirm & Publish";
+        const confirmBtn = document.createElement("button");
+        confirmBtn.textContent = confirmLabel;
         footer.appendChild(cancelBtn);
-        footer.appendChild(publishBtn);
+        footer.appendChild(confirmBtn);
 
         dialog.appendChild(heading);
         dialog.appendChild(preview);
@@ -2467,13 +2536,22 @@
 
         const cleanup = (val) => { overlay.remove(); resolve(val); };
         cancelBtn.addEventListener("click", () => cleanup(false));
-        publishBtn.addEventListener("click", () => cleanup(true));
+        confirmBtn.addEventListener("click", () => cleanup(true));
         overlay.addEventListener("click", (e) => { if (e.target === overlay) cleanup(false); });
       });
     }
 
     // #147: the publish body, after the caption checks and the confirm dialog; false when stopped.
     async function preparePublish() {
+      if (publishedEverywhere()) {
+        const confirmed = await showConfirm(
+          "Finish this image?",
+          "Every platform already has this post. Nothing will be sent; this only finishes the image.",
+          "Confirm & Finish"
+        );
+        if (!confirmed) setActivity("Publish cancelled.");
+        return confirmed && { finish_only: true };
+      }
       const captions = collectCaptions();
       // #147: every editor still showing the legacy single caption, unedited —
       // send the legacy shape rather than a per-platform dict of identical text.
@@ -2488,7 +2566,7 @@
       const missing = isPlaceholder ? [] : missingCaptionPlatforms(captions);
       if (missing.length) {
         // #147: never publish one platform's text to another; fill every caption or none.
-        const names = missing.map((platform) => PLATFORM_LABELS[platform] || platform).join(", ");
+        const names = missing.map(platformLabel).join(", ");
         setActivity(`Write a caption for ${names}, or clear all captions to let AI write them.`);
         return false;
       }
@@ -2505,18 +2583,89 @@
           : { captions };
     }
 
+    const PUBLISH_ERRORS = {
+      publish_store_unavailable:
+        "Nothing was sent: the publish records could not be reached. You can try again in a moment.",
+      no_platform_enabled: "Nothing was sent: no platform is enabled.",
+      debug_mode: "Debug mode is on: nothing was sent.",
+    };
+
+    // PUB-110: what happened on each platform and what Publish would do next, in plain sentences.
+    function publishSummary(data) {
+      if (data.error) return PUBLISH_ERRORS[data.error] || `Nothing was sent: ${data.error}`;
+      const results = Object.entries(data.results || {});
+      const having = (wanted) => results.filter(([, result]) => wanted(result)).map(([platform]) => platform);
+      const names = (platforms) => platforms.map(platformLabel).join(", ");
+
+      const sent = having((r) => r.status === "published");
+      const earlier = having((r) => r.status === "already_published");
+      if (earlier.length === results.length) {
+        return `Nothing new was sent: every platform already has this post.${data.archived ? " Image archived." : ""}`;
+      }
+      if (sent.length + earlier.length === results.length) {
+        return `Publish complete${data.archived ? " and archived." : "."}`;
+      }
+
+      const failed = having((r) => r.status === "failed" && r.retryable);
+      const stuck = having((r) => r.status === "failed" && !r.retryable);
+      const unconfirmed = having((r) => r.status === "unconfirmed");
+      const locked = unconfirmed.filter((platform) => !data.delivery?.[platform]?.token);
+      const busy = having((r) => r.status === "busy");
+      const lines = [];
+      if (sent.length) lines.push(`Sent to ${names(sent)}.`);
+      if (earlier.length) lines.push(`Sent earlier to ${names(earlier)}.`);
+      if (failed.length) lines.push(`Not delivered to ${names(failed)}. Publish will send it only to ${names(failed)}.`);
+      if (stuck.length) lines.push(`Not delivered to ${names(stuck)}; it cannot be sent from here.`);
+      if (unconfirmed.length) lines.push(`${names(unconfirmed)} may have the post: check there before sending again.`);
+      if (locked.length) lines.push(`${names(locked)} cannot be released from here.`);
+      if (busy.length) lines.push(`Another run is busy with ${names(busy)}.`);
+      return lines.join(" ");
+    }
+
     function apiPublish() {
       const opts = { busy: "Publishing image\u2026", gerund: "publishing", prepare: preparePublish };
       return postImageAction("publish", opts, async (data) => {
-        const results = JSON.stringify(data.results || {}, null, 2);
-        if (data.any_success) {
-          setActivity(`Publish complete${data.archived ? " and archived." : "."}`);
+        const summary = publishSummary(data);
+        setActivity(summary);
+        if (data.any_success && !data.partial && !data.error) {
+          const statuses = Object.values(data.results || {}).map((result) => result.status);
+          // The next image writes its own status line, so this also goes where it stays readable.
+          if (statuses.every((status) => status === "already_published")) showToast(summary);
           await advanceAfterCurate();
-        } else {
-          // No platform succeeded — stay on the image so the user can investigate
-          setDetails(`<div><strong>Publish results:</strong></div><pre><code>${escapeHtml(results)}</code></pre>`);
-          setActivity("Publish completed but no platforms reported success; see details.");
+          return;
         }
+        // Without results nothing was tried, so what the page knew still holds.
+        if (Object.keys(data.results || {}).length) setDelivery(data.delivery);
+        const results = JSON.stringify(data.results || {}, null, 2);
+        setDetails(`<div><strong>Publish results:</strong></div><pre><code>${escapeHtml(results)}</code></pre>`);
+      });
+    }
+
+    // PUB-110: tell the server what the operator found on the platform. This sends nothing.
+    function apiResolveDelivery(platform, choice, token) {
+      const label = platformLabel(platform);
+      const again = choice === "send_again";
+      const opts = {
+        busy: "Saving your choice\u2026",
+        gerund: "saving the choice for the",
+        expired: "Admin session expired or publish disabled, please log in again.",
+        prepare: async () => {
+          const confirmed =
+            !again ||
+            (await showConfirm(
+              `Allow ${label} to be sent again?`,
+              `Only do this when the post is not on ${label}; otherwise it appears twice. ` +
+                "Nothing is sent now: the next Publish sends it.",
+              "Confirm & Allow resend"
+            ));
+          if (!confirmed) setActivity("Nothing was changed.");
+          return confirmed && { platform, choice, token };
+        },
+      };
+      return postImageAction("delivery", opts, (delivery) => {
+        setDelivery(delivery);
+        const next = publishedEverywhere() ? " Press Publish to finish the image." : "";
+        setActivity(again ? `The next Publish sends to ${label} again.` : `Saved: ${label} has the post.${next}`);
       });
     }
 
