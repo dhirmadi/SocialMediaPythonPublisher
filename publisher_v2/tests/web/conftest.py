@@ -323,6 +323,11 @@ class FakeS3:
     of its bytes, returned consistently by ``put_object``, ``head_object``, ``get_object``
     and the listings (a copy keeps its source's ETag). The constant ``'"e"'`` used before
     is not a valid fingerprint, so it could never drive the thumbnail store.
+
+    PUB-107, per ``(boto3 operation, key)``; a copy is named by its source key, a listing by its
+    ``Prefix``: ``faults`` raises instead of answering until the entry is removed, ``lost_answers``
+    raises (until removed) AFTER the call took effect. ``before`` is called with the same pair at the
+    start of every call, in the calling thread, so a test can hold or fail it.
     """
 
     # Above this, a body is kept by size only: keeping a copy would add to the
@@ -335,6 +340,9 @@ class FakeS3:
         self.copied: list[tuple[str, str]] = []
         self.deleted: list[str] = []
         self.calls: Counter[str] = Counter()
+        self.faults: dict[tuple[str, str], Exception] = {}
+        self.lost_answers: dict[tuple[str, str], Exception] = {}
+        self.before: Callable[[str, str], None] | None = None
         # Key -> quoted ETag. Kept beside ``objects`` so a body stored by size only still
         # has the ETag of the bytes that were actually uploaded.
         self._etags: dict[str, str] = {}
@@ -363,13 +371,24 @@ class FakeS3:
         """The bytes of put number ``index`` (empty for a body kept by size only)."""
         return bytes(self.puts[index]["Body"])
 
+    def _enter(self, operation: str, key: str) -> None:
+        self.calls[operation] += 1
+        if self.before is not None:
+            self.before(operation, key)
+        if (operation, key) in self.faults:
+            raise self.faults[(operation, key)]
+
+    def _lose_answer(self, operation: str, key: str) -> None:
+        if (operation, key) in self.lost_answers:
+            raise self.lost_answers[(operation, key)]
+
     # -- boto3 client surface --
 
     def put_object(self, **kwargs: Any) -> dict[str, Any]:
         # Consume a file-like Body inside the call, the way botocore does: the caller
         # is entitled to close it on return, and a fake that read it afterwards would
         # fail against correct code.
-        self.calls["put_object"] += 1
+        self._enter("put_object", kwargs["Key"])
         body = kwargs["Body"]
         digest = hashlib.md5(usedforsecurity=False)
         if hasattr(body, "read"):
@@ -398,37 +417,40 @@ class FakeS3:
         etag = f'"{digest.hexdigest()}"'
         self.objects[kwargs["Key"]] = (data, size)
         self._etags[kwargs["Key"]] = etag
+        self._lose_answer("put_object", kwargs["Key"])
         return {"ETag": etag}
 
     def head_object(self, **kwargs: Any) -> dict[str, Any]:
-        self.calls["head_object"] += 1
         key = kwargs["Key"]
+        self._enter("head_object", key)
         if key not in self.objects:
             raise _s3_error("404", "HeadObject")
         return {"ContentLength": self.objects[key][1], "ETag": self._etag(key), "LastModified": None}
 
     def get_object(self, **kwargs: Any) -> dict[str, Any]:
-        self.calls["get_object"] += 1
         key = kwargs["Key"]
+        self._enter("get_object", key)
         if key not in self.objects:
             raise _s3_error("NoSuchKey", "GetObject")
         data, size = self.objects[key]
         return {"Body": io.BytesIO(data), "ContentLength": len(data), "ETag": self._etag(key), "Size": size}
 
     def copy_object(self, **kwargs: Any) -> dict[str, Any]:
-        self.calls["copy_object"] += 1
         src = kwargs["CopySource"]["Key"]
+        self._enter("copy_object", src)
         if src not in self.objects:
             raise _s3_error("NoSuchKey", "CopyObject")
         self.copied.append((src, kwargs["Key"]))
         self.objects[kwargs["Key"]] = self.objects[src]
         self._etags[kwargs["Key"]] = self._etag(src)
+        self._lose_answer("copy_object", src)
         return {}
 
     def delete_object(self, **kwargs: Any) -> dict[str, Any]:
-        self.calls["delete_object"] += 1
+        self._enter("delete_object", kwargs["Key"])
         self.deleted.append(kwargs["Key"])
         self.objects.pop(kwargs["Key"], None)
+        self._lose_answer("delete_object", kwargs["Key"])
         return {}
 
     def _page(self, prefix: str, delimiter: str | None) -> dict[str, Any]:
@@ -449,7 +471,7 @@ class FakeS3:
         }
 
     def list_objects_v2(self, **kwargs: Any) -> dict[str, Any]:
-        self.calls["list_objects_v2"] += 1
+        self._enter("list_objects_v2", kwargs.get("Prefix", ""))
         return self._page(kwargs.get("Prefix", ""), kwargs.get("Delimiter"))
 
     def get_paginator(self, _name: str) -> Any:
@@ -457,7 +479,7 @@ class FakeS3:
 
         class _Paginator:
             def paginate(self, **kwargs: Any) -> list[dict[str, Any]]:
-                fake.calls["list_objects_v2"] += 1
+                fake._enter("list_objects_v2", kwargs.get("Prefix", ""))
                 return [fake._page(kwargs.get("Prefix", ""), kwargs.get("Delimiter"))]
 
         return _Paginator()

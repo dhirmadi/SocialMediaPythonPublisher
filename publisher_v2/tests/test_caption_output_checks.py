@@ -338,8 +338,9 @@ class _Rig:
         self.config.platforms.email_enabled = True
         self.archived: list[str] = []
 
-        async def _archive(_folder: str, filename: str, _target: str) -> None:
+        async def _archive(_folder: str, filename: str, _target: str) -> str:
             self.archived.append(filename)
+            return filename
 
         monkeypatch.setattr(self.storage, "archive_image", _archive)
         self.orchestrator = WorkflowOrchestrator(

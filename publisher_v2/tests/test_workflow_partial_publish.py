@@ -40,8 +40,9 @@ class _ArchiveTrackingStorage(BaseDummyStorage):
         super().__init__(**kwargs)
         self.archived: list[str] = []
 
-    async def archive_image(self, folder: str, filename: str, archive_folder: str) -> None:
+    async def archive_image(self, folder: str, filename: str, archive_folder: str) -> str:
         self.archived.append(filename)
+        return filename
 
 
 class _ScriptedPublisher(Publisher):

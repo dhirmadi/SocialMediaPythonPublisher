@@ -22,7 +22,7 @@ import io
 import json
 import threading
 from collections import Counter
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from contextlib import asynccontextmanager
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -207,7 +207,13 @@ class CatalogS3:
     raises ``NoSuchKey``, as S3 does. A key in
     ``hide_from_head`` answers HEAD with 404 although it exists (a write racing the check).
     ``put_object`` honours ``IfNoneMatch="*"``: 412 ``PreconditionFailed`` when the key exists.
-    ``add(..., etag=...)`` sets a non-MD5 ETag (e.g. multipart ``"abc-2"``) for those bytes.
+    ``add(..., etag=...)`` sets a non-MD5 ETag (e.g. multipart ``"abc-2"``) for those bytes; a copy keeps
+    it, unless ``rehash_on_copy`` is set (S3 may give the copy of a multipart upload a new ETag).
+
+    PUB-107: ``fail_list[prefix]`` fails a listing whose ``Prefix`` starts with it; ``outage`` fails every call;
+    ``lost_answers[(operation, key)]`` holds errors raised, one per call, AFTER the call took effect (a
+    copy is named by its destination key); ``page_size`` splits listings into pages; ``before`` is called
+    with ``(operation, key)`` at the start of every call, in the calling thread, so a test can hold it.
     """
 
     def __init__(self) -> None:
@@ -218,6 +224,12 @@ class CatalogS3:
         self.fail_head: dict[str, ClientError] = {}
         self.fail_copy: dict[str, ClientError | BotoCoreError] = {}
         self.fail_delete: dict[str, ClientError] = {}
+        self.fail_list: dict[str, ClientError | BotoCoreError] = {}
+        self.outage: BotoCoreError | None = None
+        self.lost_answers: dict[tuple[str, str], list[ClientError | BotoCoreError]] = {}
+        self.page_size: int | None = None
+        self.rehash_on_copy = False
+        self.before: Callable[[str, str], None] | None = None
         self.hide_from_head: set[str] = set()
         self.put_kwargs: list[dict[str, Any]] = []
         self._etags: dict[str, str] = {}
@@ -248,6 +260,15 @@ class CatalogS3:
     def _record(self, operation: str, key: str) -> None:
         with self._lock:
             self.calls.append((operation, key))
+        if self.before is not None:
+            self.before(operation, key)
+        if self.outage is not None:
+            raise self.outage
+
+    def _lose_answer(self, operation: str, key: str) -> None:
+        errors = self.lost_answers.get((operation, key))
+        if errors:
+            raise errors.pop(0)
 
     @staticmethod
     def error(code: str, operation: str, status: int) -> ClientError:
@@ -297,7 +318,9 @@ class CatalogS3:
             raise self.fail_copy[src]
         if src not in self.objects:
             raise self.error("NoSuchKey", "CopyObject", 404)
-        self.objects[kwargs["Key"]] = self.objects[src]
+        etag = self._etags.get(src)
+        self.add(kwargs["Key"], self.objects[src], None if self.rehash_on_copy else etag)
+        self._lose_answer("copy_object", kwargs["Key"])
         return {}
 
     def delete_object(self, **kwargs: Any) -> dict[str, Any]:
@@ -305,9 +328,13 @@ class CatalogS3:
         if kwargs["Key"] in self.fail_delete:
             raise self.fail_delete[kwargs["Key"]]
         self.objects.pop(kwargs["Key"], None)
+        self._lose_answer("delete_object", kwargs["Key"])
         return {}
 
     def _page(self, prefix: str, delimiter: str | None) -> dict[str, Any]:
+        for failing, error in self.fail_list.items():
+            if prefix.startswith(failing):
+                raise error
         contents: list[dict[str, Any]] = []
         common: set[str] = set()
         for key in sorted(self.objects):
@@ -321,17 +348,36 @@ class CatalogS3:
             contents.append({"Key": key, "Size": len(body), "LastModified": None, "ETag": self._quoted_etag(key)})
         return {"Contents": contents, "CommonPrefixes": [{"Prefix": p} for p in sorted(common)], "IsTruncated": False}
 
+    def _page_from(self, token: str | None, **kwargs: Any) -> dict[str, Any]:
+        """The listing page that starts at ``token``: the whole listing unless ``page_size`` is set."""
+        page = self._page(kwargs.get("Prefix", ""), kwargs.get("Delimiter"))
+        if self.page_size is None:
+            return page
+        start = int(token or 0)
+        end = start + self.page_size
+        contents = page["Contents"]
+        if end < len(contents):
+            page = {**page, "IsTruncated": True, "NextContinuationToken": str(end)}
+        return {**page, "Contents": contents[start:end]}
+
     def list_objects_v2(self, **kwargs: Any) -> dict[str, Any]:
         self._record("list_objects_v2", kwargs.get("Prefix", ""))
-        return self._page(kwargs.get("Prefix", ""), kwargs.get("Delimiter"))
+        return self._page_from(kwargs.pop("ContinuationToken", None), **kwargs)
 
     def get_paginator(self, _name: str) -> Any:
         fake = self
 
         class _Paginator:
-            def paginate(self, **kwargs: Any) -> list[dict[str, Any]]:
-                fake._record("list_objects_v2", kwargs.get("Prefix", ""))
-                return [fake._page(kwargs.get("Prefix", ""), kwargs.get("Delimiter"))]
+            def paginate(self, **kwargs: Any) -> Iterator[dict[str, Any]]:
+                """As in boto: each page is one request, sent when the page is taken."""
+                token: str | None = None
+                while True:
+                    fake._record("list_objects_v2", kwargs.get("Prefix", ""))
+                    page = fake._page_from(token, **kwargs)
+                    yield page
+                    token = page.get("NextContinuationToken")
+                    if token is None:
+                        return
 
         return _Paginator()
 
@@ -341,6 +387,18 @@ class CatalogS3:
 
     def close(self) -> None:
         return None
+
+
+def script_listing(client: MagicMock, keys: Iterable[str]) -> None:
+    """Make a ``MagicMock`` S3 client list ``keys`` (honouring ``Prefix`` and ``Delimiter``), as one page.
+
+    For tests that script single calls of a mock client (PUB-107: moves and deletes list first).
+    """
+    fake = CatalogS3()
+    for key in keys:
+        fake.add(key, key.encode())
+    client.list_objects_v2.side_effect = fake.list_objects_v2
+    client.get_paginator.return_value.paginate.side_effect = fake.get_paginator("list_objects_v2").paginate
 
 
 def managed_config() -> ManagedStorageConfig:

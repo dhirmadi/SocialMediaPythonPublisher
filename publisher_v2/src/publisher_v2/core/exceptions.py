@@ -10,7 +10,7 @@ publishing) and the leaf types carry the retry semantics: a
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from publisher_v2.core.models import AIUsage
@@ -42,6 +42,19 @@ class CredentialResolutionError(SocialMediaPublisherError):
 
 class StorageError(SocialMediaPublisherError):
     """Error accessing cloud storage."""
+
+
+class StorageConflictError(StorageError):
+    """The destination of a move is taken; nothing was written (PUB-107).
+
+    ``reason`` is ``exists`` for the same filename and ``shared_name`` for another image or a
+    caption file with the same stem.
+    """
+
+    def __init__(self, message: str, *, reason: Literal["exists", "shared_name"]) -> None:
+        """Store why the destination is taken."""
+        super().__init__(message)
+        self.reason = reason
 
 
 class AIServiceError(SocialMediaPublisherError):

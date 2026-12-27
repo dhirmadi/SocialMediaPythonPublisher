@@ -12,8 +12,9 @@ class _DummyStorage:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, str]] = []
 
-    async def move_image_with_sidecars(self, folder: str, filename: str, target_subfolder: str) -> None:
+    async def move_image_with_sidecars(self, folder: str, filename: str, target_subfolder: str) -> str:
         self.calls.append((folder, filename, target_subfolder))
+        return filename
 
 
 class _DummyPublisher(Publisher):

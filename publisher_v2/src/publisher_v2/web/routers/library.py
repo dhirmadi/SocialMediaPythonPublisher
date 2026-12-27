@@ -9,11 +9,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import os
 import time
 import unicodedata
+from collections.abc import AsyncIterator, Iterator
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from publisher_v2.config.library_folders import resolve_folder
 from publisher_v2.config.runtime_settings import RuntimeSettings
 from publisher_v2.config.schema import StoragePathConfig
-from publisher_v2.core.exceptions import StorageError
+from publisher_v2.core.exceptions import PublishInProgressError, StorageConflictError, StorageError
 from publisher_v2.services.catalog_hooks import CatalogHooks
 from publisher_v2.services.storage_protocol import ObjectStorageProtocol
 from publisher_v2.utils.logging import log_json, safe_error_code
@@ -31,7 +31,7 @@ from publisher_v2.web.auth import require_admin, require_auth
 from publisher_v2.web.catalog_sync import request_catalog_sync
 from publisher_v2.web.dependencies import get_request_service
 from publisher_v2.web.routing import GuardedRoute, auth_then_admin, check_before_body
-from publisher_v2.web.service import WebImageService
+from publisher_v2.web.service import WebImageService, image_lock
 from publisher_v2.web.settings import get_runtime_settings
 
 logger = logging.getLogger("publisher_v2.web.library")
@@ -471,6 +471,43 @@ def _catalog_hooks(service: Any) -> CatalogHooks | None:
     return hooks if isinstance(hooks, CatalogHooks) else None
 
 
+def _log_storage_fault(event: str, operation: str, exc: StorageError) -> None:
+    """Log the class and S3 error code of a storage fault; neither goes into the response."""
+    cause = exc.__cause__ or exc
+    fields = {"operation": operation, "error_type": type(cause).__name__}
+    if isinstance(cause, ClientError):
+        fields["code"] = safe_error_code(cause.response.get("Error", {}).get("Code")) or "unknown"
+    log_json(logger, logging.WARNING, event, **fields)
+
+
+def _conflict(detail: str, reason: Literal["exists", "shared_name", "busy"]) -> HTTPException:
+    """A 409 that names its reason in ``X-Conflict-Reason`` (PUB-107)."""
+    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail, headers={"X-Conflict-Reason": reason})
+
+
+@contextlib.contextmanager
+def _storage_faults_as_503(operation: str) -> Iterator[None]:
+    """Answer 503, without the storage error text, when storage fails (PUB-107)."""
+    try:
+        yield
+    except StorageError as exc:
+        _log_storage_fault("library_storage_failed", operation, exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Storage did not respond as expected. Please retry."
+        ) from None
+
+
+@contextlib.asynccontextmanager
+async def _exclusive(service: WebImageService, filename: str, operation: str) -> AsyncIterator[None]:
+    """Hold the image's lock from the first check to the last write; 409 when it is held, 503 on a storage fault."""
+    try:
+        async with image_lock(service._tenant, filename):
+            with _storage_faults_as_503(operation):
+                yield
+    except PublishInProgressError:
+        raise _conflict("Another operation on this image is in progress", "busy") from None
+
+
 async def _object_exists_or_503(storage: ObjectStorageProtocol, key: str, operation: str) -> bool:
     """Whether ``key`` exists, for a write guard; 503 when the store cannot say (PUB-063).
 
@@ -479,11 +516,7 @@ async def _object_exists_or_503(storage: ObjectStorageProtocol, key: str, operat
     try:
         return await storage.object_exists(key)
     except StorageError as exc:
-        cause = exc.__cause__ or exc
-        fields = {"operation": operation, "error_type": type(cause).__name__}
-        if isinstance(cause, ClientError):
-            fields["code"] = safe_error_code(cause.response.get("Error", {}).get("Code")) or "unknown"
-        log_json(logger, logging.WARNING, "library_existence_check_failed", **fields)
+        _log_storage_fault("library_existence_check_failed", operation, exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Could not confirm whether the file exists. Please retry.",
@@ -497,15 +530,20 @@ async def _upload_to_storage(
     folder = service.config.storage_paths.image_folder
     key = f"{folder.strip('/')}/{filename}".lstrip("/")
     storage: ObjectStorageProtocol = service.storage  # type: ignore[assignment]
-    # PUB-048 AC9: a silent overwrite of an existing image is data loss. The
-    # check-then-write is a known, accepted TOCTOU race (see the roadmap item).
+    # PUB-048 AC9: a silent overwrite of an existing image is data loss.
     if not overwrite and await _object_exists_or_503(storage, key, "upload"):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"File already exists: {filename}. Retry with ?overwrite=true to replace it.",
+        raise _conflict(f"File already exists: {filename}. Retry with ?overwrite=true to replace it.", "exists")
+    # PUB-107 AC10: images that share a stem would share one caption file.
+    others = [n for n in await storage.names_with_stem(folder, filename) if n != filename and not n.endswith(".txt")]
+    if others:
+        raise _conflict(
+            f"Another photo already uses this name with a different extension: {others[0]}. Rename your file.",
+            "shared_name",
         )
-    await storage.put_object(key, data, content_type)
-    _invalidate_listing(service)
+    try:
+        await storage.put_object(key, data, content_type)
+    finally:
+        _invalidate_listing(service)
     hooks = _catalog_hooks(service)
     if overwrite and hooks is not None:
         await hooks.mark_changed(filename)
@@ -517,26 +555,16 @@ async def _delete_from_storage(service: WebImageService, filename: str) -> dict[
     # PUB-048 AC10: only image names the root listing knows may be deleted —
     # without this, a raw sidecar key (or any unlisted object) was deletable.
     await service.ensure_known_image(filename)
-    storage: ObjectStorageProtocol = service.storage  # type: ignore[assignment]
-    folder = service.config.storage_paths.image_folder
-    key = f"{folder.strip('/')}/{filename}".lstrip("/")
-
-    if await storage.head_object(key) is None:
+    try:
+        outcome = await service.storage.delete_file_with_sidecar(service.config.storage_paths.image_folder, filename)
+    finally:
+        _invalidate_listing(service)
+    if not outcome.found:
         raise FileNotFoundError(f"File not found: {filename}")
-    await storage.delete_object(key)
-    _invalidate_listing(service)
     hooks = _catalog_hooks(service)
     if hooks is not None:
         await hooks.removed(filename)
-
-    stem = os.path.splitext(filename)[0]
-    sidecar_key = f"{folder.strip('/')}/{stem}.txt".lstrip("/")
-    sidecar_deleted = False
-    if await storage.head_object(sidecar_key) is not None:
-        with contextlib.suppress(Exception):
-            await storage.delete_object(sidecar_key)
-            sidecar_deleted = True
-    return {"deleted": filename, "sidecar_deleted": sidecar_deleted}
+    return {"deleted": filename, "sidecar_deleted": outcome.sidecar_removed}
 
 
 def resolve_library_folder(paths: StoragePathConfig, logical: str) -> str:
@@ -567,8 +595,7 @@ async def _move_in_storage(
     src_key = f"{src_folder.strip('/')}/{filename}".lstrip("/")
     dst_key = f"{dest_folder.strip('/')}/{filename}".lstrip("/")
 
-    # PUB-048 AC6: move_object copies then deletes unconditionally, and R2/MinIO
-    # accept a same-key copy — so a self-move destroys the object and its sidecar.
+    # PUB-048 AC6: a self-move is a mistake in the request, not a conflict.
     if src_key == dst_key:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -576,25 +603,28 @@ async def _move_in_storage(
         )
 
     storage: ObjectStorageProtocol = service.storage  # type: ignore[assignment]
-    # PUB-048 AC11: move_object copies then deletes, so moving onto an existing
-    # name destroys the destination object. Refuse before any copy or delete.
+    # PUB-048 AC11: refuse an existing name before any copy or delete.
     # No overwrite escape hatch (deliberate): delete the destination first.
+    exists = _conflict(
+        f"File already exists in {target_folder}: {filename}. If an earlier move failed halfway, this copy is the "
+        f"complete one: keep it and remove the one in {source_folder}. Otherwise delete it first to replace it.",
+        "exists",
+    )
     if await _object_exists_or_503(storage, dst_key, "move"):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"File already exists in {target_folder}: {filename}. Delete it first to replace it.",
-        )
-    await storage.move_object(src_key, dst_key)
-    _invalidate_listing(service)
+        raise exists
+    try:
+        await storage.move_between_folders(src_folder, dest_folder, filename)
+    except StorageConflictError as exc:
+        if exc.reason == "exists":
+            raise exists from None
+        raise _conflict(
+            f"Another photo or a caption file in {target_folder} already uses the name of {filename}.", "shared_name"
+        ) from None
+    finally:
+        _invalidate_listing(service)
     hooks = _catalog_hooks(service)
     if hooks is not None:
         await hooks.moved(filename, source=source_folder, target=target_folder)
-
-    stem = os.path.splitext(filename)[0]
-    sidecar_src = f"{src_folder.strip('/')}/{stem}.txt".lstrip("/")
-    sidecar_dst = f"{dest_folder.strip('/')}/{stem}.txt".lstrip("/")
-    with contextlib.suppress(Exception):
-        await storage.move_object(sidecar_src, sidecar_dst)
     return {"moved": filename, "destination": target_folder}
 
 
@@ -649,15 +679,16 @@ async def list_objects(
     )
     use_legacy = not use_buffered and cursor is not None
 
-    if use_legacy:
-        result = await _list_objects_from_storage(service, storage_prefix, cursor, limit)
-        result["total_in_window"] = 0
-        result["truncated"] = False
-    else:
-        scan_budget = _get_scan_budget(get_runtime_settings(request))
-        result = await _list_objects_buffered(
-            service, storage_prefix, q, sort, order, offset, limit, scan_budget, anchor_key=anchor_key
-        )
+    with _storage_faults_as_503("list"):
+        if use_legacy:
+            result = await _list_objects_from_storage(service, storage_prefix, cursor, limit)
+            result["total_in_window"] = 0
+            result["truncated"] = False
+        else:
+            scan_budget = _get_scan_budget(get_runtime_settings(request))
+            result = await _list_objects_buffered(
+                service, storage_prefix, q, sort, order, offset, limit, scan_budget, anchor_key=anchor_key
+            )
 
     return LibraryListResponse(**result)
 
@@ -879,7 +910,8 @@ async def upload_file(
 
     content_type = await asyncio.to_thread(_verify_image_bytes, data)
 
-    result = await _upload_to_storage(service, filename, data, content_type, overwrite=overwrite)
+    async with _exclusive(service, filename, "upload"):
+        result = await _upload_to_storage(service, filename, data, content_type, overwrite=overwrite)
     log_json(logger, logging.INFO, "library_upload", filename=filename, size=len(data))
     request_catalog_sync(request, service)
     return LibraryUploadResponse(**result)
@@ -898,8 +930,10 @@ async def delete_object(
     _check_delete_enabled(service)
     _check_delete_rate_limit(request)
 
+    safe_name = _sanitize_filename(filename)
     try:
-        result = await _delete_from_storage(service, _sanitize_filename(filename))
+        async with _exclusive(service, safe_name, "delete"):
+            result = await _delete_from_storage(service, safe_name)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"File not found: {filename}") from exc
 
@@ -938,19 +972,20 @@ async def move_object(
     # Note this is STRICTER than delete, which sanitizes without a listing
     # check; see #128 for whether delete should match.
     safe_name = _sanitize_filename(filename)
-    try:
-        if body.source_folder == "root":
-            await service.ensure_known_image(safe_name)
-        else:
-            # PUB-048 AC7: ensure_known_image only ever reads the root listing.
-            # ensure_known_object applies the same suffix gate and heads the key
-            # in the resolved source folder.
-            source_prefix = resolve_library_folder(service.config.storage_paths, body.source_folder)
-            await service.ensure_known_object(source_prefix, safe_name)
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"File not found: {safe_name}") from exc
+    async with _exclusive(service, safe_name, "move"):
+        try:
+            if body.source_folder == "root":
+                await service.ensure_known_image(safe_name)
+            else:
+                # PUB-048 AC7: ensure_known_image only ever reads the root listing.
+                # ensure_known_object applies the same suffix gate and heads the key
+                # in the resolved source folder.
+                source_prefix = resolve_library_folder(service.config.storage_paths, body.source_folder)
+                await service.ensure_known_object(source_prefix, safe_name)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"File not found: {safe_name}") from exc
 
-    result = await _move_in_storage(service, safe_name, body.target_folder, body.source_folder)
+        result = await _move_in_storage(service, safe_name, body.target_folder, body.source_folder)
     log_json(
         logger,
         logging.INFO,

@@ -39,8 +39,9 @@ class _MetadataStorage:
         if self.sidecar_raise:
             raise RuntimeError("sidecar upload fail")
 
-    async def archive_image(self, folder: str, filename: str, archive_folder: str) -> None:
+    async def archive_image(self, folder: str, filename: str, archive_folder: str) -> str:
         self.archived = True
+        return filename
 
     def supports_content_hashing(self) -> bool:
         return True

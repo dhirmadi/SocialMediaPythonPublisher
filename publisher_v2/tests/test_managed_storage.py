@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
+from catalog_fakes import script_listing
 
 from publisher_v2.config.schema import ManagedStorageConfig
 from publisher_v2.core.exceptions import StorageError
@@ -153,6 +154,7 @@ class TestGetThumbnail:
 # AC6: archive_image
 class TestArchiveImage:
     async def test_copies_and_deletes(self, storage, mock_s3_client) -> None:
+        script_listing(mock_s3_client, ["folder/test.jpg", "folder/test.txt"])
         await storage.archive_image("folder", "test.jpg", "folder/archive")
 
         # Image: copy + delete
@@ -165,6 +167,7 @@ class TestArchiveImage:
 # AC7: move_image_with_sidecars
 class TestMoveImageWithSidecars:
     async def test_copies_and_deletes_image(self, storage, mock_s3_client) -> None:
+        script_listing(mock_s3_client, ["folder/test.jpg", "folder/test.txt"])
         await storage.move_image_with_sidecars("folder", "test.jpg", "keep")
 
         mock_s3_client.copy_object.assert_called()
@@ -172,6 +175,7 @@ class TestMoveImageWithSidecars:
 
     async def test_move_accepts_full_path_target_like_orchestrator(self, storage, mock_s3_client) -> None:
         """Orchestrator storage_paths.folder_keep is a full key prefix, not a single segment."""
+        script_listing(mock_s3_client, ["tenant/root/a.jpg"])
         await storage.move_image_with_sidecars("tenant/root", "a.jpg", "tenant/root/keep")
 
         first_copy = mock_s3_client.copy_object.call_args_list[0].kwargs
@@ -181,6 +185,7 @@ class TestMoveImageWithSidecars:
 # AC8: delete_file_with_sidecar
 class TestDeleteFileWithSidecar:
     async def test_deletes_image_and_sidecar(self, storage, mock_s3_client) -> None:
+        script_listing(mock_s3_client, ["folder/test.jpg", "folder/test.txt"])
         await storage.delete_file_with_sidecar("folder", "test.jpg")
 
         delete_calls = mock_s3_client.delete_object.call_args_list
@@ -406,13 +411,14 @@ class TestStorageOpsCounter:
         await storage.write_sidecar_text("folder", "a.jpg", "text")
         assert storage.drain_ops_count() == 1
 
-    async def test_archive_image_increments_counter_2_to_4(self, storage, mock_s3_client) -> None:
-        """AC-A3: archive_image counts 4 ops when sidecar copy+delete succeed."""
+    async def test_archive_image_counts_6_with_a_sidecar(self, storage, mock_s3_client) -> None:
+        """AC-A3: archive_image counts every request when sidecar copy+delete succeed."""
+        script_listing(mock_s3_client, ["folder/a.jpg", "folder/a.txt"])
         await storage.archive_image("folder", "a.jpg", "archive")
-        # copy + delete + copy(sidecar) + delete(sidecar) = 4
-        assert storage.drain_ops_count() == 4
+        # list source + list destination (PUB-107) + copy + delete + copy(sidecar) + delete(sidecar) = 6
+        assert storage.drain_ops_count() == 6
 
-    async def test_archive_image_counts_2_when_sidecar_copy_fails(self, storage, mock_s3_client) -> None:
+    async def test_archive_image_counts_the_sidecar_copy_that_fails(self, storage, mock_s3_client) -> None:
         """AC-A3 / AC-A6: failed sidecar copy is still counted (request was made)."""
         from botocore.exceptions import ClientError
 
@@ -430,21 +436,24 @@ class TestStorageOpsCounter:
             "CopyObject",
         )
 
-        # First copy (image) succeeds, second (sidecar) fails
+        # First copy (image) succeeds, second (sidecar) fails: it went away after the listing
+        script_listing(mock_s3_client, ["folder/a.jpg", "folder/a.txt"])
         mock_s3_client.copy_object.side_effect = [None, not_found]
         await storage.archive_image("folder", "a.jpg", "archive")
-        # image copy + image delete + sidecar copy attempt (failed) = 3
-        assert storage.drain_ops_count() == 3
+        # two listings (PUB-107) + image copy + image delete + sidecar copy attempt (failed) = 5
+        assert storage.drain_ops_count() == 5
 
-    async def test_move_image_increments_counter_2_to_4(self, storage, mock_s3_client) -> None:
-        """AC-A3: move_image_with_sidecars counts 4 when sidecar move succeeds."""
+    async def test_move_image_counts_6_with_a_sidecar(self, storage, mock_s3_client) -> None:
+        """AC-A3: move_image_with_sidecars counts two listings (PUB-107), two copies and two deletes."""
+        script_listing(mock_s3_client, ["folder/a.jpg", "folder/a.txt"])
         await storage.move_image_with_sidecars("folder", "a.jpg", "keep")
-        assert storage.drain_ops_count() == 4
+        assert storage.drain_ops_count() == 6
 
-    async def test_delete_file_increments_counter_1_to_2(self, storage, mock_s3_client) -> None:
-        """AC-A3: delete_file_with_sidecar counts both delete calls."""
+    async def test_delete_file_counts_3_with_a_sidecar(self, storage, mock_s3_client) -> None:
+        """AC-A3: delete_file_with_sidecar counts its listing (PUB-107) and both delete calls."""
+        script_listing(mock_s3_client, ["folder/a.jpg", "folder/a.txt"])
         await storage.delete_file_with_sidecar("folder", "a.jpg")
-        assert storage.drain_ops_count() == 2
+        assert storage.drain_ops_count() == 3
 
     async def test_get_temporary_link_does_not_increment_counter(self, storage, mock_s3_client) -> None:
         """AC-A4: presigned URL generation is local — no API call, no count."""

@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, call, patch
 
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
+from catalog_fakes import script_listing
 from PIL import Image
 
 from publisher_v2.config.schema import ManagedStorageConfig
@@ -55,6 +56,11 @@ def _copy(src: str, dst: str) -> Any:
 
 def _delete(key: str) -> Any:
     return call.delete_object(Bucket=BUCKET, Key=key)
+
+
+def _writes(s3_client: MagicMock) -> list[Any]:
+    """The copies and deletes sent, in order (without the stem listings PUB-107 added before them)."""
+    return [c for c in s3_client.mock_calls if c[0] in ("copy_object", "delete_object")]
 
 
 @pytest.fixture
@@ -142,6 +148,7 @@ async def test_pub056_client_error_becomes_storage_error(
     """A permanent S3 error surfaces as ``StorageError`` with its cause, after one attempt."""
     error = _client_error("AccessDenied", 403)
     s3_client.head_object.return_value = {}
+    script_listing(s3_client, [IMAGE_KEY, SIDECAR_KEY])
     _operation(s3_client, operation).side_effect = error
 
     with pytest.raises(StorageError, match=message) as raised:
@@ -186,7 +193,8 @@ _MOVES = [
 async def test_pub056_move_without_sidecar_succeeds(
     storage: ManagedStorage, s3_client: MagicMock, act: StorageCall, target: str
 ) -> None:
-    """The image moves; the missing sidecar raises nothing and nothing is deleted for it."""
+    """The image moves; a sidecar that is gone by the time it is copied raises nothing and is not deleted."""
+    script_listing(s3_client, [IMAGE_KEY, SIDECAR_KEY])
 
     def _copy_object(**kwargs: Any) -> dict[str, Any]:
         if kwargs["CopySource"]["Key"] == SIDECAR_KEY:
@@ -197,7 +205,7 @@ async def test_pub056_move_without_sidecar_succeeds(
 
     await act(storage)
 
-    assert s3_client.mock_calls == [
+    assert _writes(s3_client) == [
         _copy(IMAGE_KEY, f"{target}/a.jpg"),
         _copy(SIDECAR_KEY, f"{target}/a.txt"),
         _delete(IMAGE_KEY),
@@ -209,9 +217,10 @@ async def test_pub056_move_takes_the_sidecar_along(
     storage: ManagedStorage, s3_client: MagicMock, act: StorageCall, target: str
 ) -> None:
     """Image and sidecar both land in the target folder, no original deleted before both copies."""
+    script_listing(s3_client, [IMAGE_KEY, SIDECAR_KEY])
     await act(storage)
 
-    assert s3_client.mock_calls == [
+    assert _writes(s3_client) == [
         _copy(IMAGE_KEY, f"{target}/a.jpg"),
         _copy(SIDECAR_KEY, f"{target}/a.txt"),
         _delete(SIDECAR_KEY),
@@ -231,11 +240,13 @@ async def test_pub056_failed_copy_keeps_the_original(
     storage: ManagedStorage, s3_client: MagicMock, act: StorageCall
 ) -> None:
     """When the image copy fails, no delete is sent."""
+    script_listing(s3_client, [IMAGE_KEY, SIDECAR_KEY])
     s3_client.copy_object.side_effect = _client_error("AccessDenied", 403)
 
     with pytest.raises(StorageError):
         await act(storage)
 
+    s3_client.copy_object.assert_called_once()
     s3_client.delete_object.assert_not_called()
 
 
@@ -257,6 +268,7 @@ async def test_pub056_transient_error_attempts_are_bounded(
     storage: ManagedStorage, s3_client: MagicMock, waits: list[float], operation: str, act: StorageCall
 ) -> None:
     """A throttle that never ends costs three attempts, waiting 1s and then 2s."""
+    script_listing(s3_client, [IMAGE_KEY, SIDECAR_KEY])
     _operation(s3_client, operation).side_effect = _client_error("SlowDown", 503)
 
     with pytest.raises(StorageError):

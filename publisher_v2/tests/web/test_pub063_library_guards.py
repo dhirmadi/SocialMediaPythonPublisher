@@ -15,8 +15,6 @@ import httpx
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError, ReadTimeoutError
 
-from publisher_v2.core.exceptions import StorageError
-
 from .conftest import MANAGED_KEY_PREFIX as ROOT
 from .conftest import FakeS3
 
@@ -177,7 +175,10 @@ async def test_pub063_guards_unchanged_when_store_answers(
 
         collision = await _move("a.jpg")
         assert collision.status_code == 409, collision.text
-        assert collision.json()["detail"] == "File already exists in archive: a.jpg. Delete it first to replace it."
+        assert collision.json()["detail"] == (
+            "File already exists in archive: a.jpg. If an earlier move failed halfway, this copy is the complete one: "
+            "keep it and remove the one in root. Otherwise delete it first to replace it."
+        )
         assert s3.objects[ARCHIVE_KEY][0] == ORIGINAL
         assert s3.objects[ROOT_KEY][0] == new
 
@@ -198,9 +199,9 @@ async def test_pub063_write_faults_are_not_reported_as_unknown_existence(
     operation: str,
     client_call: str,
 ) -> None:
-    """Only the existence check maps to the 503: a fault in the write itself keeps today's handling.
+    """A fault in the write itself is not reported as an unknown existence.
 
-    Today that is an unmapped ``StorageError`` (a 500), which the ASGI test transport re-raises.
+    PUB-107 AC19: it answers 503 too, with other text and without the S3 error text.
     """
     s3 = library_upload.s3
     destination = ROOT_KEY
@@ -217,12 +218,17 @@ async def test_pub063_write_faults_are_not_reported_as_unknown_existence(
 
     monkeypatch.setattr(s3, client_call, _fail)
 
-    with caplog.at_level(logging.DEBUG), pytest.raises(StorageError):
+    with caplog.at_level(logging.DEBUG):
         if operation == "upload":
-            await library_upload.post(library_upload.body(library_upload.png(8, 8), filename="a.jpg"))
+            response = await library_upload.post(library_upload.body(library_upload.png(8, 8), filename="a.jpg"))
         else:
-            await admin_asgi_client().post("/api/library/objects/a.jpg/move", json={"target_folder": "archive"})
+            response = await admin_asgi_client().post(
+                "/api/library/objects/a.jpg/move", json={"target_folder": "archive"}
+            )
 
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"] != UNKNOWN_DETAIL
+    assert MARKER not in response.text and MARKER not in str(response.headers)
     assert heads == [destination], "the existence check ran and answered"
     assert writes == [destination], "the write was attempted"
     assert s3.objects == before

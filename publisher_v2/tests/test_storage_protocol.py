@@ -143,6 +143,13 @@ class TestManagedObjectOps:
             storage = ManagedStorage(cfg)
         return storage, client
 
+    def test_pub107_object_storage_protocol_has_the_library_move_and_stem_listing(self) -> None:
+        """PUB-107: the library router reaches both through the protocol."""
+        from publisher_v2.services.storage_protocol import ObjectStorageProtocol
+
+        for name in ("move_between_folders", "names_with_stem"):
+            assert inspect.iscoroutinefunction(getattr(ObjectStorageProtocol, name, None)), name
+
     def test_is_instance_of_object_storage_protocol(self, managed) -> None:
         from publisher_v2.services.storage_protocol import ObjectStorageProtocol
 

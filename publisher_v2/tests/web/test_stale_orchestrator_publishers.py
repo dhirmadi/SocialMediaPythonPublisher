@@ -58,8 +58,8 @@ class _DummyStorage:
     async def get_temporary_link(self, folder: str, filename: str) -> str:
         return f"https://example.com/{filename}"
 
-    async def archive_image(self, folder: str, filename: str, archive_folder: str) -> None:
-        pass
+    async def archive_image(self, folder: str, filename: str, archive_folder: str) -> str:
+        return filename
 
     async def get_file_metadata(self, folder: str, filename: str) -> FileMetadata:
         return FileMetadata(file_id="id", revision="rev", modified_at=None, size=None)

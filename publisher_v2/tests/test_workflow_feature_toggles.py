@@ -34,8 +34,9 @@ class _StubStorage:
     async def write_sidecar_text(self, folder: str, filename: str, text: str) -> None:
         self.sidecar_writes += 1
 
-    async def archive_image(self, folder: str, filename: str, archive_folder: str) -> None:
+    async def archive_image(self, folder: str, filename: str, archive_folder: str) -> str:
         self.archives += 1
+        return filename
 
     def supports_content_hashing(self) -> bool:
         return False

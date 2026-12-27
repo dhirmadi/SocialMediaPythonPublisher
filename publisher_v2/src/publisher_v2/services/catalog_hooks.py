@@ -104,8 +104,11 @@ class CatalogHooks:
         except Exception as exc:
             self._fail("record_analysis", exc)
 
-    async def moved(self, filename: str, *, source: str, target: str) -> None:
-        """Follow an image from ``source`` to ``target`` (logical folders); moving to ``remove`` deletes the row."""
+    async def moved(self, filename: str, *, source: str, target: str, stored_as: str | None = None) -> None:
+        """Follow an image from ``source`` to ``target`` (logical folders); moving to ``remove`` deletes the row.
+
+        ``stored_as`` is its name in ``target``; None means the name did not change.
+        """
         try:
             async with asyncio.timeout(self._timeout):
                 if source == "remove":
@@ -118,9 +121,10 @@ class CatalogHooks:
                 row = await self._store.get(self._tenant, src, filename)
                 if row is None or src == dst:
                     return
-                await self._store.delete(self._tenant, dst, filename)
+                stored = stored_as or filename
+                await self._store.delete(self._tenant, dst, stored)
                 await self._store.move(
-                    self._tenant, src, filename, to_folder=dst, to_filename=filename, size=row.size, etag=row.etag
+                    self._tenant, src, filename, to_folder=dst, to_filename=stored, size=row.size, etag=row.etag
                 )
         except Exception as exc:
             self._fail("moved", exc)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -189,6 +190,17 @@ class _CountingS3:
 
     def copy_object(self, **_kwargs: object) -> dict[str, object]:
         return {}
+
+    def list_objects_v2(self, **kwargs: object) -> dict[str, object]:
+        """The bucket always holds the one photo (PUB-107: moves and deletes list first)."""
+        key = "Photos/img.jpg"
+        held = (
+            [{"Key": key, "Size": len(self.body), "ETag": self.etag}] if key.startswith(str(kwargs["Prefix"])) else []
+        )
+        return {"Contents": held, "IsTruncated": False}
+
+    def get_paginator(self, _name: str) -> SimpleNamespace:
+        return SimpleNamespace(paginate=lambda **kwargs: [self.list_objects_v2(**kwargs)])
 
     def close(self) -> None:
         return None

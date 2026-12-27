@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from pathlib import PurePosixPath
 from typing import Any
 
+import httpx
 import pytest
+from admin_identity import ADMIN_EMAIL
 from botocore.exceptions import ClientError
 from caption_pipeline_fakes import VISION_NEUTRAL
 from playwright.sync_api import Locator, Page, Route, expect
@@ -67,6 +70,100 @@ def test_upload_queue_locks_controls_while_uploading(admin_page: Page, live_app:
     assert upload.value.all_headers().get("x-requested-with") == "XMLHttpRequest"
     # The finished queue refreshes the grid, so the uploaded file shows without a manual refresh.
     expect(page.locator('#grid-container [data-filename="delta.jpg"]')).to_be_visible()
+
+
+def _upload_row(page: Page, name: str) -> Locator:
+    return page.locator("#upload-queue-list .upload-queue-item").filter(
+        has=page.locator(".uq-name", has_text=re.compile(rf"^{re.escape(name)}$"))
+    )
+
+
+def _expect_refused(page: Page, name: str, reason: str, *, retry: bool) -> Locator:
+    """The upload row of ``name`` has failed, shows exactly ``reason``, and offers Retry or not."""
+    row = _upload_row(page, name)
+    expect(row).to_have_class(re.compile(r"\buq-failed\b"))
+    expect(row.locator(".uq-reason")).to_have_text(reason)
+    expect(row.get_by_role("button", name=f"Retry for {name}")).to_have_count(1 if retry else 0)
+    return row
+
+
+def test_upload_conflict_reasons_are_shown(admin_page: Page, live_app: LiveApp) -> None:
+    """PUB-107 AC25: each kind of 409 shows its own text, and only ``busy`` offers a Retry, which works.
+
+    All three answers come from the real app. For ``busy`` another client's library delete of
+    bravo.jpg is held inside S3 while the page uploads that name. A 409 without the header (an older
+    server) is answered in the browser and behaves as "already exists".
+    """
+    from publisher_v2.web.auth import ADMIN_COOKIE_NAME, mint_admin_cookie_value
+
+    page, s3 = admin_page, live_app.s3
+    exists_text = "A photo with this name already exists. Rename your file, or delete the existing photo first."
+    open_grid(page)
+
+    def _upload(name: str) -> tuple[str | None, str]:
+        """Upload one file through the page; return the 409's reason header and its detail."""
+        with page.expect_response(lambda r: r.url.endswith("/api/library/upload")) as answer:
+            page.locator("#grid-upload-input").set_input_files(
+                files=[{"name": name, "mimeType": "image/jpeg", "buffer": jpeg_bytes((10, 200, 10))}]
+            )
+        assert answer.value.status == 409, f"{name} answered {answer.value.status}"
+        return answer.value.headers.get("x-conflict-reason"), answer.value.json()["detail"]
+
+    reason, _detail = _upload("alpha.jpg")
+    _expect_refused(page, "alpha.jpg", exists_text, retry=False)
+    assert reason == "exists"
+
+    reason, detail = _upload("alpha.png")
+    _expect_refused(page, "alpha.png", detail, retry=False)
+    assert reason == "shared_name"
+    assert detail != exists_text
+
+    reached, release = threading.Event(), threading.Event()
+
+    def _hold_the_delete(operation: str, key: str) -> None:
+        if operation == "delete_object" and key == image_key("bravo.jpg"):
+            reached.set()
+            release.wait(timeout=30)
+
+    s3.before = _hold_the_delete
+    deleted: list[httpx.Response] = []
+    cookies = {ADMIN_COOKIE_NAME: mint_admin_cookie_value(host=live_app.host, email=ADMIN_EMAIL)}
+    other_client = threading.Thread(
+        target=lambda: deleted.append(
+            httpx.delete(
+                f"{live_app.base_url}/api/library/objects/bravo.jpg",
+                cookies=cookies,
+                headers={"X-Requested-With": "XMLHttpRequest"},
+                timeout=30,
+            )
+        ),
+        daemon=True,
+    )
+    other_client.start()
+    try:
+        assert reached.wait(timeout=10), "the other client's delete never reached S3"
+        reason, detail = _upload("bravo.jpg")
+        row = _expect_refused(page, "bravo.jpg", detail, retry=True)
+        assert reason == "busy"
+        assert detail == "Another operation on this image is in progress"
+    finally:
+        release.set()
+        other_client.join(timeout=10)
+    assert [response.status_code for response in deleted] == [200]
+
+    with page.expect_response(lambda r: r.url.endswith("/api/library/upload") and r.ok):
+        row.get_by_role("button", name="Retry for bravo.jpg").click()
+    expect(row).to_have_class(re.compile(r"\buq-done\b"))
+    assert s3.objects[image_key("bravo.jpg")][0] == jpeg_bytes((10, 200, 10))
+
+    page.route(
+        "**/api/library/upload",
+        lambda route: route.fulfill(
+            status=409, content_type="application/json", body=json.dumps({"detail": "Use ?overwrite=true"})
+        ),
+    )
+    _upload("echo.jpg")
+    _expect_refused(page, "echo.jpg", exists_text, retry=False)
 
 
 def test_bulk_delete_retries_failed_items(admin_page: Page, live_app: LiveApp) -> None:

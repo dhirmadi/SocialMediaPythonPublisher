@@ -88,7 +88,9 @@ class _Script:
         self.uploaded: list[bytes] = []
         self.client = MagicMock()
         self.client.get_paginator.return_value.paginate.side_effect = self._pages
-        self.client.list_objects_v2.side_effect = lambda **kw: self._answer("list", kw["Prefix"], self._page())
+        self.client.list_objects_v2.side_effect = lambda **kw: self._answer(
+            "list", kw["Prefix"], self._page(kw["Prefix"])
+        )
         self.client.get_object.side_effect = self._get
         self.client.head_object.side_effect = lambda **kw: self._answer(
             "head", kw["Key"], {"ETag": '"e1"', "ContentLength": len(DATA)}
@@ -109,12 +111,14 @@ class _Script:
         return answer
 
     @staticmethod
-    def _page() -> dict[str, Any]:
-        return {"Contents": [{"Key": IMAGE_KEY, "Size": len(DATA), "ETag": '"e1"'}], "IsTruncated": False}
+    def _page(prefix: str) -> dict[str, Any]:
+        """The image folder lists the image; a stem listing (PUB-107) the image and its sidecar."""
+        keys = [IMAGE_KEY] if prefix == PREFIX else [key for key in (IMAGE_KEY, SIDECAR_KEY) if key.startswith(prefix)]
+        return {"Contents": [{"Key": key, "Size": len(DATA), "ETag": '"e1"'} for key in keys], "IsTruncated": False}
 
     def _pages(self, **kwargs: Any) -> Iterator[dict[str, Any]]:
         # As in boto: the request goes out when the page is taken, not when paginate() is called.
-        yield self._answer("list", kwargs["Prefix"], self._page())
+        yield self._answer("list", kwargs["Prefix"], self._page(kwargs["Prefix"]))
 
     def _get(self, **kwargs: Any) -> dict[str, Any]:
         answer = self._answer("get", kwargs["Key"], {"ETag": '"e1"', "ContentLength": len(DATA)})
@@ -153,6 +157,11 @@ class _Method:
     result: Any = None
 
 
+async def _delete_outcome(storage: ManagedStorage) -> tuple[bool, bool]:
+    outcome: Any = await storage.delete_file_with_sidecar(FOLDER, "a.jpg")
+    return outcome.found, outcome.sidecar_removed
+
+
 _RETRIED = [
     _Method("list_images", lambda s: s.list_images(FOLDER), ("list", PREFIX), ["a.jpg"]),
     _Method(
@@ -172,18 +181,21 @@ _RETRIED = [
         ("get", SIDECAR_KEY),
         DATA,
     ),
-    _Method("archive_image", lambda s: s.archive_image(FOLDER, "a.jpg", f"{FOLDER}/archive"), ("copy", IMAGE_KEY)),
+    # PUB-107: a move returns the stored filename, a delete what it found and removed.
+    _Method(
+        "archive_image",
+        lambda s: s.archive_image(FOLDER, "a.jpg", f"{FOLDER}/archive"),
+        ("copy", IMAGE_KEY),
+        "a.jpg",
+    ),
     _Method(
         "move_image_with_sidecars",
         lambda s: s.move_image_with_sidecars(FOLDER, "a.jpg", "keep"),
         ("copy", IMAGE_KEY),
+        "a.jpg",
     ),
-    _Method("delete_file_with_sidecar", lambda s: s.delete_file_with_sidecar(FOLDER, "a.jpg"), ("delete", IMAGE_KEY)),
-    _Method(
-        "delete_file_with_sidecar_on_the_sidecar",
-        lambda s: s.delete_file_with_sidecar(FOLDER, "a.jpg"),
-        ("delete", SIDECAR_KEY),
-    ),
+    _Method("delete_file_with_sidecar", _delete_outcome, ("delete", IMAGE_KEY), (True, True)),
+    _Method("delete_file_with_sidecar_on_the_sidecar", _delete_outcome, ("delete", SIDECAR_KEY), (True, True)),
     _Method(
         "list_objects",
         lambda s: s.list_objects(PREFIX),
@@ -369,14 +381,20 @@ _MOVE_STEPS: list[Request] = [
 ]
 
 
-@pytest.mark.parametrize(("act", "_target"), _MOVES)
+def _split_listings(requests: list[Request], target: str) -> list[Request]:
+    """The requests after the two stem listings (source and destination, PUB-107) a move starts with."""
+    assert sorted(requests[:2]) == sorted([("list", f"{FOLDER}/a"), ("list", f"{target}/a")])
+    return requests[2:]
+
+
+@pytest.mark.parametrize(("act", "target"), _MOVES)
 async def test_pub056_move_copies_everything_before_deleting(
-    storage: ManagedStorage, s3: _Script, act: StorageCall, _target: str
+    storage: ManagedStorage, s3: _Script, act: StorageCall, target: str
 ) -> None:
     """AC9c: both copies come first; then the sidecar is deleted, and the image last."""
     await act(storage)
 
-    assert s3.requests == _MOVE_STEPS
+    assert _split_listings(s3.requests, target) == _MOVE_STEPS
 
 
 @pytest.mark.parametrize(
@@ -412,33 +430,33 @@ async def test_pub056_failed_sidecar_copy_keeps_sources_and_can_be_repeated(
 
 
 @pytest.mark.parametrize("step", range(4), ids=["copy_image", "copy_sidecar", "delete_sidecar", "delete_image"])
-@pytest.mark.parametrize(("act", "_target"), _MOVES)
+@pytest.mark.parametrize(("act", "target"), _MOVES)
 async def test_pub056_move_retries_only_the_failed_step(
-    storage: ManagedStorage, s3: _Script, act: StorageCall, _target: str, step: int
+    storage: ManagedStorage, s3: _Script, act: StorageCall, target: str, step: int
 ) -> None:
     """AC9e: one transient fault repeats that request and no other."""
     s3.fail(_MOVE_STEPS[step], [_client_error("ServiceUnavailable", 503)])
 
     await act(storage)
 
-    assert s3.requests == [*_MOVE_STEPS[: step + 1], *_MOVE_STEPS[step:]]
-    assert storage.drain_ops_count() == 5
+    assert _split_listings(s3.requests, target) == [*_MOVE_STEPS[: step + 1], *_MOVE_STEPS[step:]]
+    assert storage.drain_ops_count() == 7, "two listings, four steps and one repeat"
 
 
-async def test_pub056_delete_ignores_a_refused_sidecar_delete() -> None:
-    """Trap 6: the image goes and the refused sidecar stays, without an error.
-
-    PUB-107 changes this on purpose.
-    """
+async def test_pub056_delete_surfaces_a_refused_sidecar_delete() -> None:
+    """PUB-107 AC19 reverses PUB-056's trap 6: a refused sidecar delete raises and the image stays."""
     bucket = CatalogS3()
     bucket.add(IMAGE_KEY, b"image")
     bucket.add(SIDECAR_KEY, b"caption")
     bucket.fail_delete[SIDECAR_KEY] = CatalogS3.error("AccessDenied", "DeleteObject", 403)
 
-    await managed_storage(bucket).delete_file_with_sidecar(FOLDER, "a.jpg")
+    with pytest.raises(StorageError) as raised:
+        await managed_storage(bucket).delete_file_with_sidecar(FOLDER, "a.jpg")
 
+    assert raised.value.__cause__ is bucket.fail_delete[SIDECAR_KEY]
     assert bucket.count("delete_object", SIDECAR_KEY) == 1
-    assert bucket.objects == {SIDECAR_KEY: b"caption"}
+    assert bucket.count("delete_object", IMAGE_KEY) == 0
+    assert bucket.objects == {IMAGE_KEY: b"image", SIDECAR_KEY: b"caption"}
 
 
 def test_pub056_copy_object_is_called_in_one_place() -> None:
