@@ -414,7 +414,7 @@ class TestByteIdenticalPrePub028:
         # The pre-PUB-028 verbatim hashtag clause must appear unchanged
         assert " End with these hashtags verbatim: #shibari #ropeart." in prompt
         # And there must be no smart-hashtag instructions
-        assert "Generate" not in prompt or "Generate relevant hashtags" not in prompt
+        assert "relevant hashtags" not in prompt
         assert "seed" not in prompt.lower()
 
 

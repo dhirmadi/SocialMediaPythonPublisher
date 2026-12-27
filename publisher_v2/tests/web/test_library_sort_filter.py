@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from publisher_v2.config.runtime_settings import load_runtime_settings
 
 # ---------------------------------------------------------------------------
-# Fixtures (managed_app, library_service, admin_headers, admin_cookies: tests/web/conftest.py)
+# Fixtures (admin_client, library_service, admin_headers: tests/web/conftest.py)
 # ---------------------------------------------------------------------------
 
 pytestmark = pytest.mark.usefixtures("_clear_rate_limit")
@@ -98,9 +98,8 @@ class TestSort:
     )
     def test_sort_orders_objects(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         library_service: MagicMock,
         query: str,
         expected: list[str],
@@ -108,10 +107,9 @@ class TestSort:
         """sort/order order the objects by lowercase basename, last_modified or size."""
         _setup_s3_list(library_service, SAMPLE_S3_OBJECTS)
 
-        res = managed_app.get(
+        res = admin_client.get(
             f"/api/library/objects{query}",
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 200
         names = [obj["key"] for obj in res.json()["objects"]]
@@ -133,16 +131,14 @@ class TestInvalidParams:
     )
     def test_invalid_param_returns_400(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         url,
     ) -> None:
         """AC4: sort=invalid or order=invalid returns 400."""
-        res = managed_app.get(
+        res = admin_client.get(
             url,
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 400
         assert "detail" in res.json()
@@ -165,19 +161,17 @@ class TestFilterQ:
     )
     def test_filter_q_matches_basenames(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         library_service: MagicMock,
         q: str,
         expected: list[str],
     ) -> None:
         _setup_s3_list(library_service, SAMPLE_S3_OBJECTS)
 
-        res = managed_app.get(
+        res = admin_client.get(
             f"/api/library/objects?q={q}",
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 200
         names = [obj["key"] for obj in res.json()["objects"]]
@@ -193,19 +187,17 @@ class TestFilterQ:
     )
     def test_filter_q_blank_returns_all(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         library_service: MagicMock,
         q: str,
     ) -> None:
         """A q that is empty, whitespace or empty once sanitised is no filter at all."""
         _setup_s3_list(library_service, SAMPLE_S3_OBJECTS)
 
-        res = managed_app.get(
+        res = admin_client.get(
             f"/api/library/objects?q={q}",
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 200
         assert len(res.json()["objects"]) == 4
@@ -219,9 +211,8 @@ class TestFilterQ:
     )
     def test_empty_page_is_not_an_error(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         library_service: MagicMock,
         query: str,
         total_in_window: int,
@@ -229,10 +220,9 @@ class TestFilterQ:
         """No match, or an offset past the window, returns objects:[] with the window's size."""
         _setup_s3_list(library_service, SAMPLE_S3_OBJECTS)
 
-        res = managed_app.get(
+        res = admin_client.get(
             f"/api/library/objects{query}",
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 200
         data = res.json()
@@ -248,18 +238,16 @@ class TestFilterQ:
 class TestOffsetPagination:
     def test_offset_pagination(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         library_service: MagicMock,
     ) -> None:
         """AC8: offset=2&limit=2 skips first 2, returns next 2 (name-sorted)."""
         _setup_s3_list(library_service, SAMPLE_S3_OBJECTS)
 
-        res = managed_app.get(
+        res = admin_client.get(
             "/api/library/objects?offset=2&limit=2",
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 200
         data = res.json()
@@ -269,18 +257,16 @@ class TestOffsetPagination:
 
     def test_offset_with_limit(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         library_service: MagicMock,
     ) -> None:
         """AC8: offset=1&limit=1 returns only the second item."""
         _setup_s3_list(library_service, SAMPLE_S3_OBJECTS)
 
-        res = managed_app.get(
+        res = admin_client.get(
             "/api/library/objects?offset=1&limit=1",
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 200
         data = res.json()
@@ -297,18 +283,16 @@ class TestOffsetPagination:
 class TestResponseFields:
     def test_response_includes_total_in_window_and_truncated(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         library_service: MagicMock,
     ) -> None:
         """AC9: Response has total_in_window (count of all matching) and truncated (bool)."""
         _setup_s3_list(library_service, SAMPLE_S3_OBJECTS)
 
-        res = managed_app.get(
+        res = admin_client.get(
             "/api/library/objects?sort=name&order=asc",
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 200
         data = res.json()
@@ -331,9 +315,8 @@ class TestScanBudget:
     )
     def test_scan_budget_truncates_listing(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         library_service: MagicMock,
         monkeypatch: pytest.MonkeyPatch,
         budget_env,
@@ -345,10 +328,9 @@ class TestScanBudget:
         # S3 returns 2 objects then says IsTruncated=True (more exist)
         _setup_s3_list(library_service, SAMPLE_S3_OBJECTS[:budget], is_truncated=True)
 
-        res = managed_app.get(
+        res = admin_client.get(
             "/api/library/objects?sort=name&order=asc",
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 200
         data = res.json()
@@ -357,9 +339,8 @@ class TestScanBudget:
 
     def test_scan_budget_invalid_env_fallback(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         library_service: MagicMock,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
@@ -368,10 +349,9 @@ class TestScanBudget:
 
         _setup_s3_list(library_service, SAMPLE_S3_OBJECTS)
 
-        res = managed_app.get(
+        res = admin_client.get(
             "/api/library/objects?sort=name&order=asc",
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 200
         # Should work fine with default budget (5000 >> 4 objects)
@@ -386,9 +366,8 @@ class TestScanBudget:
 class TestLegacyCursorPath:
     def test_legacy_cursor_path_no_new_params(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         library_service: MagicMock,
     ) -> None:
         """AC13: cursor + no new params uses legacy S3 cursor pagination."""
@@ -401,10 +380,9 @@ class TestLegacyCursorPath:
             is_truncated=True,
         )
 
-        res = managed_app.get(
+        res = admin_client.get(
             "/api/library/objects?cursor=page1-token&limit=2",
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 200
         data = res.json()
@@ -414,9 +392,8 @@ class TestLegacyCursorPath:
 
     def test_cursor_response_has_zero_total(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         library_service: MagicMock,
     ) -> None:
         """AC13: Legacy cursor path has total_in_window=0, truncated=False."""
@@ -426,10 +403,9 @@ class TestLegacyCursorPath:
             is_truncated=False,
         )
 
-        res = managed_app.get(
+        res = admin_client.get(
             "/api/library/objects?cursor=some-token",
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 200
         data = res.json()
@@ -445,9 +421,8 @@ class TestLegacyCursorPath:
 class TestCombined:
     def test_filter_and_sort_combined(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         library_service: MagicMock,
     ) -> None:
         """Filter + sort works together: q=a with sort=size&order=desc."""
@@ -458,10 +433,9 @@ class TestCombined:
         ]
         _setup_s3_list(library_service, objects)
 
-        res = managed_app.get(
+        res = admin_client.get(
             "/api/library/objects?q=a&sort=size&order=desc",
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 200
         data = res.json()
@@ -474,18 +448,16 @@ class TestCombined:
 
     def test_filter_sort_and_pagination(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         library_service: MagicMock,
     ) -> None:
         """Filter + sort + offset pagination: q=a, sort=name, offset=1, limit=2."""
         _setup_s3_list(library_service, SAMPLE_S3_OBJECTS)
 
-        res = managed_app.get(
+        res = admin_client.get(
             "/api/library/objects?q=a&sort=name&order=asc&offset=1&limit=2",
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 200
         data = res.json()
@@ -606,9 +578,8 @@ class TestAnchorKey:
     )
     def test_anchor_key_returns_page_containing_it(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         library_service: MagicMock,
         url,
         offset,
@@ -617,10 +588,9 @@ class TestAnchorKey:
         """anchor_key returns the page holding it: page 4 (offset 15), the first page, and in desc order."""
         _setup_s3_list(library_service, MANY_S3_OBJECTS)
 
-        res = managed_app.get(
+        res = admin_client.get(
             url,
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 200
         data = res.json()
@@ -645,9 +615,8 @@ class TestAnchorKey:
     )
     def test_anchor_key_absent_keeps_offset(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         library_service: MagicMock,
         url,
         first_key,
@@ -655,10 +624,9 @@ class TestAnchorKey:
         """An unknown or absent anchor_key leaves anchor_offset null and the caller's offset in force."""
         _setup_s3_list(library_service, MANY_S3_OBJECTS)
 
-        res = managed_app.get(
+        res = admin_client.get(
             url,
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 200
         data = res.json()
@@ -668,19 +636,17 @@ class TestAnchorKey:
 
     def test_anchor_key_with_filter(
         self,
-        managed_app: TestClient,
+        admin_client: TestClient,
         admin_headers: dict,
-        admin_cookies: dict,
         library_service: MagicMock,
     ) -> None:
         """anchor_key works correctly when combined with a search filter."""
         _setup_s3_list(library_service, MANY_S3_OBJECTS)
 
         # Filter to "01" matches img_010..img_019 (10 items); anchor img_015 is at index 5
-        res = managed_app.get(
+        res = admin_client.get(
             "/api/library/objects?sort=name&order=asc&limit=3&q=01&anchor_key=img_015.jpg",
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 200
         data = res.json()

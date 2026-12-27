@@ -26,6 +26,12 @@ def test_coverage_measures_only_the_source_tree() -> None:
     assert run["source"] == ["publisher_v2/src/publisher_v2"]
 
 
+def test_branch_coverage_is_measured() -> None:
+    """PUB-126 AC5: an `if` that is only ever true counts as half covered."""
+    run = _pyproject()["tool"]["coverage"]["run"]
+    assert run.get("branch") is True
+
+
 def test_the_threshold_survives_running_pytest_from_a_subdirectory() -> None:
     """coverage's own config lookup is cwd-relative; pytest's addopts is rootdir-relative."""
     addopts = _pyproject()["tool"]["pytest"]["ini_options"]["addopts"]

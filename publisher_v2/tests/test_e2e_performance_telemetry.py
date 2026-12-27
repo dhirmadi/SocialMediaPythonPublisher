@@ -64,19 +64,11 @@ def test_web_random_image_emits_telemetry(
 
     caplog.set_level(logging.INFO, logger="publisher_v2.web")
 
-    # We only care that the endpoint runs enough to emit logs.
     res = client.get("/api/images/random")
-    # 404 is acceptable if no images are configured; 403/503 are acceptable when
-    # admin-gated or misconfigured. In all cases we still expect telemetry logs.
-    assert res.status_code in (200, 403, 404, 503)
+    assert res.status_code == 200, res.text
 
-    records = [
-        r for r in caplog.records if "web_random_image" in r.getMessage() or "view_permission_denied" in r.getMessage()
-    ]
-    assert records, "Expected web_random_image* or view_permission_denied* log entry"
-    entry = json.loads(records[0].getMessage())
-    assert entry.get("correlation_id")
-    # permission denied logs might not have web_random_image_ms, but success/error paths do.
-    # checking correlation_id is sufficient proof of telemetry.
-    if "web_random_image_ms" in entry:
-        assert isinstance(entry.get("web_random_image_ms"), int)
+    entries = [json.loads(r.getMessage()) for r in caplog.records if r.name == "publisher_v2.web"]
+    timed = [e for e in entries if e.get("message") == "web_random_image"]
+    assert len(timed) == 1, f"expected one web_random_image entry, got {entries}"
+    assert timed[0].get("correlation_id")
+    assert isinstance(timed[0].get("web_random_image_ms"), int)

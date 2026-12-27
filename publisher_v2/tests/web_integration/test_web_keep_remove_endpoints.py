@@ -38,11 +38,14 @@ def test_keep_remove_endpoint_success_flow(client: TestClient, monkeypatch: pyte
 
     monkeypatch.setattr(svc.storage, "list_images_with_hashes", _AsyncMock(return_value=[("test.jpg", "")]))
 
+    kept: list[str] = []
+    removed: list[str] = []
+
     async def _fake_keep(filename: str, *, preview_mode: bool = False, dry_run: bool = False) -> None:
-        return None
+        kept.append(filename)
 
     async def _fake_remove(filename: str, *, preview_mode: bool = False, dry_run: bool = False) -> None:
-        return None
+        removed.append(filename)
 
     monkeypatch.setattr(svc.orchestrator, "keep_image", _fake_keep)
     monkeypatch.setattr(svc.orchestrator, "remove_image", _fake_remove)
@@ -51,9 +54,10 @@ def test_keep_remove_endpoint_success_flow(client: TestClient, monkeypatch: pyte
 
     # Keep
     res = client.post("/api/images/test.jpg/keep", headers=_CSRF)
-    # When the test image does not exist, implementation may return 404; we only assert no auth error here.
-    assert res.status_code in (200, 404)
+    assert res.status_code == 200, res.text
+    assert (kept, removed) == (["test.jpg"], [])
 
     # Remove
     res = client.post("/api/images/test.jpg/remove", headers=_CSRF)
-    assert res.status_code in (200, 404)
+    assert res.status_code == 200, res.text
+    assert (kept, removed) == (["test.jpg"], ["test.jpg"])

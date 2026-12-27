@@ -4,11 +4,12 @@ from publisher_v2.utils.captions import format_caption
 
 
 def test_format_caption_email_sanitizes_and_limits() -> None:
-    text = "hello #tag1 #tag2 — “quoted”"
+    text = "hello #tag1 #tag2 — “quoted” trust—what"
     out = format_caption("email", text)
     # Hashtags stripped and punctuation normalized
     assert "#" not in out
-    assert " - " in out or "-" in out
+    assert " - " in out
+    assert "trust - what" in out  # a bare hyphen would join the two words
     assert "“" not in out and "”" not in out
 
 

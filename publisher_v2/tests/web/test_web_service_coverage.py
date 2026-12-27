@@ -6,7 +6,7 @@ These tests cover the uncovered lines in WebImageService:
 - Lines 80-86: TTL parsing logic
 - Lines 155-163: get_image_details exception handling
 - Lines 199-211: get_thumbnail logic
-- Lines 299-309: sd_caption error fallback
+- analyze_and_caption: caption-only fallback when the multi-caption call fails
 - Lines 337-339: sidecar write exception handling
 """
 
@@ -147,11 +147,11 @@ class TestGetThumbnailSizeMapping:
 
 
 class TestAnalyzeAndCaptionSdCaptionFallback:
-    """Tests for sd_caption error fallback (lines 299-309)."""
+    """The caption-only fallback of ``analyze_and_caption``."""
 
     @pytest.mark.asyncio
     async def test_falls_back_to_legacy_caption_on_sd_error(self, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-        """Verify analyze_and_caption falls back to legacy caption when sd_caption fails."""
+        """When the multi-caption call fails, one caption is written from the analysis already computed."""
         from publisher_v2.core.models import ImageAnalysis
 
         service = _managed_service(monkeypatch)
@@ -160,7 +160,7 @@ class TestAnalyzeAndCaptionSdCaptionFallback:
         service.storage.get_temporary_link = AsyncMock(return_value="http://temp")  # type: ignore[method-assign]
         service.storage.download_sidecar_if_exists = AsyncMock(return_value=None)  # type: ignore[method-assign]
 
-        # Mock AI service - pair fails, fallback succeeds
+        # Mock AI service - the multi-caption call fails, the fallback succeeds
         analysis = ImageAnalysis(
             description="Test",
             mood="neutral",
@@ -169,15 +169,20 @@ class TestAnalyzeAndCaptionSdCaptionFallback:
             safety_labels=[],
         )
         service.ai_service.analyzer.analyze = AsyncMock(return_value=(analysis, None))  # type: ignore[method-assign, union-attr]
-        service.ai_service.create_caption_pair_from_analysis = AsyncMock(side_effect=Exception("SD caption failed"))  # type: ignore[method-assign, union-attr]
-        # PUB-041 follow-up: fallback now uses create_caption_from_analysis (reuses
-        # the already-computed analysis) and returns (caption, list[AIUsage]).
-        service.ai_service.create_caption_from_analysis = AsyncMock(return_value=("fallback caption", []))  # type: ignore[method-assign, union-attr]
+        multi = AsyncMock(side_effect=RuntimeError("multi-caption call failed"))
+        service.ai_service.create_multi_caption_pair_from_analysis = multi  # type: ignore[method-assign, union-attr]
+        # Returns (caption, list[AIUsage]).
+        fallback = AsyncMock(return_value=("fallback caption", []))
+        service.ai_service.create_caption_from_analysis = fallback  # type: ignore[method-assign, union-attr]
 
         result = await service.analyze_and_caption("test.jpg")
 
         assert result.caption == "fallback caption"
         assert result.sd_caption is None
+        multi.assert_awaited_once()
+        fallback.assert_awaited_once()
+        assert multi.await_args.args[0] is analysis
+        assert fallback.await_args.args[0] is analysis, "the fallback must reuse the computed analysis"
 
 
 class TestAnalyzeAndCaptionSidecarWriteException:
@@ -203,7 +208,6 @@ class TestAnalyzeAndCaptionSidecarWriteException:
             safety_labels=[],
         )
         service.ai_service.analyzer.analyze = AsyncMock(return_value=(analysis, None))  # type: ignore[method-assign, union-attr]
-        service.ai_service.create_caption_pair_from_analysis = AsyncMock(return_value=("caption", "sd_caption", []))  # type: ignore[method-assign, union-attr]
         ai = service.ai_service
         ai.create_multi_caption_pair_from_analysis = AsyncMock(  # type: ignore[method-assign, union-attr]
             return_value=({"generic": "caption"}, "sd_caption", [], {})  # PUB-051: + angles
@@ -222,6 +226,7 @@ class TestAnalyzeAndCaptionSidecarWriteException:
             # Should still return valid response despite sidecar failure
             assert result.caption == "caption"
             assert result.sd_caption == "sd_caption"
+            mock_sidecar.assert_awaited_once()
             assert result.sidecar_written is False
 
 

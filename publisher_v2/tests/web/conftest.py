@@ -678,11 +678,17 @@ def admin_headers() -> dict[str, str]:
 
 
 @pytest.fixture
-def admin_cookies() -> dict[str, str]:
-    """A signed admin cookie for the test client's host."""
+def admin_client(managed_app: TestClient) -> TestClient:
+    """A second client on ``managed_app``'s app that carries the signed admin cookie.
+
+    The cookie is minted after ``managed_app`` set the session secret. ``managed_app`` itself stays
+    without it, so a negative auth test on that client is never logged in by accident (PUB-126).
+    """
     from publisher_v2.web.auth import ADMIN_COOKIE_NAME, mint_admin_cookie_value
 
-    return {ADMIN_COOKIE_NAME: mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL)}
+    client = TestClient(managed_app.app)
+    client.cookies.set(ADMIN_COOKIE_NAME, mint_admin_cookie_value(host="testserver", email=ADMIN_EMAIL))
+    return client
 
 
 # ---------------------------------------------------------------------------------------------
