@@ -76,7 +76,8 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-054 | Foundation | [Publish State Integrity](PUB-054_publish-state-integrity.md) | P1 | M | PUB-047 | Proposal |
 | PUB-055 | Ops | [CI Security Gates](archive/PUB-055_ci-security-gates.md) | P1 | S | — | Done |
 | PUB-056 | Storage | [Remove the Dropbox Backend and Consolidate Storage](archive/PUB-056_dropbox-removal-or-typing.md) | P1 | M | PUB-047, PUB-063 | Done |
-| PUB-138 | Storage | [One Storage Protocol and a Library Router That Uses It](PUB-138_one-storage-protocol-and-library-router.md) | P1 | M | PUB-056 (Done), PUB-107 | Proposal |
+| PUB-107 | Storage | [Managed Storage Never Silently Overwrites or Half-Moves an Image](archive/PUB-107_managed-storage-no-silent-overwrite.md) | P0 | M | PUB-056, PUB-063 | Done |
+| PUB-138 | Storage | [One Storage Protocol and a Library Router That Uses It](PUB-138_one-storage-protocol-and-library-router.md) | P1 | M | PUB-056 (Done), PUB-107 (Done) | Proposal |
 | PUB-057 | Config | [Configuration Consolidation](PUB-057_configuration-consolidation.md) | P1 | L | PUB-138 | Proposal |
 | PUB-058 | Foundation | [Workflow Stages and Layering](PUB-058_workflow-stages-and-layering.md) | P1 | L | PUB-047, PUB-054 | Proposal |
 | PUB-059 | Web UI | [Web App Factory, Routers and Typed Platform Captions](PUB-059_web-factory-and-typed-captions.md) | P2 | M | PUB-057, PUB-058 | Proposal |

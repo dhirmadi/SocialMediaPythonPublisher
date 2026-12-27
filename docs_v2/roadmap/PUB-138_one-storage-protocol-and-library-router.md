@@ -7,7 +7,7 @@
 | **Priority** | P1 |
 | **Effort** | M |
 | **Status** | Proposal |
-| **Dependencies** | PUB-056 (Done), PUB-107 |
+| **Dependencies** | PUB-056 (Done), PUB-107 (Done) |
 
 Split from [PUB-056](archive/PUB-056_dropbox-removal-or-typing.md), where this was part C. The scope is unchanged. Paths are relative to `publisher_v2/src/publisher_v2/`.
 
