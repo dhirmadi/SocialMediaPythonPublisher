@@ -78,6 +78,17 @@ from a subdirectory. Two consequences worth knowing:
 - `pytest -p no:cov` is **not supported**: disabling the plugin leaves
   `--cov-fail-under=85` unrecognised and pytest exits on the unknown argument.
 
+Coverage counts branches as well as lines, against the same 85%.
+
+The suite is strict, so a green run means something:
+
+- **No network**: a test that connects to or looks up a non-loopback host fails, also when
+  the code under test catches the error. Fake the client instead.
+- **No warnings**: any warning fails the test. Fix the cause; a new exception in
+  `pyproject.toml` needs one message, one category and a reason, and the pinned list in
+  `publisher_v2/tests/test_pub126_strictness.py` must match.
+- **60 seconds** per test, fixtures included. Unknown markers and pytest settings are errors.
+
 ## Development workflow
 
 Roadmap items live at `docs_v2/roadmap/PUB-NNN_slug.md`. Shipped items move to `docs_v2/roadmap/archive/`.

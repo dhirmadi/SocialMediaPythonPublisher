@@ -12,8 +12,10 @@ the fixtures below are thin wrappers over that module.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
+import socket
 import sys
 import threading
 import warnings
@@ -28,9 +30,113 @@ from typing import Any
 
 import dotenv as _dotenv
 import pytest
-from caption_pipeline_fakes import MANAGED_STORAGE_ENV, FakeOpenAI, install_fake_openai
 
-from publisher_v2.config.static_loader import get_static_config
+# PUB-126: no test may reach an outside host. Installed before the imports below, so an attempt
+# made while a module is imported is caught too.
+#
+# Raising alone is not enough: code under test often catches every error and falls back, and the
+# test then passes. So each attempt is also recorded, and the fixtures below fail the run on it.
+# The record is shared between threads because asyncio resolves names in a worker thread.
+#
+# socket.getfqdn stays untouched: smtplib calls it on every connection, also to a loopback server.
+
+_real_getaddrinfo = socket.getaddrinfo
+_real_gethostbyname = socket.gethostbyname
+_real_gethostname = socket.gethostname
+_real_connect = socket.socket.connect
+_real_connect_ex = socket.socket.connect_ex
+
+_outside_attempts: list[str] = []
+_outside_attempts_lock = threading.Lock()
+
+
+def _is_local_host(name: str) -> bool:
+    name = name.lower()
+    if name in ("localhost", _real_gethostname().lower()):
+        return True
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
+
+
+def _refuse_outside_host(host: Any, call: str) -> None:
+    # httpx and anyio pass host names as bytes.
+    name = host.decode("ascii", "backslashreplace") if isinstance(host, bytes | bytearray) else str(host or "")
+    if not name or _is_local_host(name):  # None and "" mean this machine
+        return
+    with _outside_attempts_lock:
+        _outside_attempts.append(f"{name} (socket.{call})")
+    raise OSError(f"network access to {name} is blocked in tests (socket.{call})")
+
+
+def _refuse_outside_address(sock: socket.socket, address: Any, call: str) -> None:
+    # Other families (Unix sockets) have no host. A malformed address is left to the real call.
+    if sock.family in (socket.AF_INET, socket.AF_INET6) and isinstance(address, tuple) and address:
+        _refuse_outside_host(address[0], call)
+
+
+# No functools.wraps: test_pub126_loopback_stays_open recognises these by their module.
+def _guarded_getaddrinfo(host: Any, *args: Any, **kwargs: Any) -> Any:
+    _refuse_outside_host(host, "getaddrinfo")
+    return _real_getaddrinfo(host, *args, **kwargs)
+
+
+def _guarded_gethostbyname(host: Any) -> str:
+    _refuse_outside_host(host, "gethostbyname")
+    return _real_gethostbyname(host)
+
+
+def _guarded_connect(self: socket.socket, address: Any) -> None:
+    _refuse_outside_address(self, address, "connect")
+    _real_connect(self, address)
+
+
+def _guarded_connect_ex(self: socket.socket, address: Any) -> int:
+    _refuse_outside_address(self, address, "connect_ex")
+    return _real_connect_ex(self, address)
+
+
+socket.getaddrinfo = _guarded_getaddrinfo
+socket.gethostbyname = _guarded_gethostbyname
+socket.socket.connect = _guarded_connect  # type: ignore[method-assign]
+socket.socket.connect_ex = _guarded_connect_ex  # type: ignore[method-assign]
+
+
+def _fail_on_outside_attempts(when: str) -> None:
+    with _outside_attempts_lock:
+        attempts = list(dict.fromkeys(_outside_attempts))
+        _outside_attempts.clear()
+    if attempts:
+        pytest.fail(
+            f"Outside network access was attempted {when}, and blocked: {', '.join(attempts)}. "
+            "Replace the client with a fake (for example the fake_openai fixture or FakeS3 in web/conftest.py).",
+            pytrace=False,
+        )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _assert_no_outside_network_at_the_end() -> Generator[None, None, None]:
+    """Report attempts made after the last test's own check, in the teardown of a shared fixture."""
+    yield
+    _fail_on_outside_attempts("after the last test, in a shared fixture or a background thread")
+
+
+@pytest.fixture(autouse=True)
+def _assert_no_outside_network() -> Generator[None, None, None]:
+    """Fail the test when it, or anything since the previous test, tried to reach an outside host.
+
+    Checks at teardown only: clearing at setup would drop attempts made during collection or in a
+    shared fixture. pytest sets up autouse fixtures of one file in alphabetical order, so the name
+    keeps this one first, and its check runs after the teardown of the others.
+    """
+    yield
+    _fail_on_outside_attempts("during this test, or before it in an import, a shared fixture or a background thread")
+
+
+from caption_pipeline_fakes import MANAGED_STORAGE_ENV, FakeOpenAI, install_fake_openai  # noqa: E402
+
+from publisher_v2.config.static_loader import get_static_config  # noqa: E402
 
 # #135 (runs before any test module imports the app): web/service.py calls
 # load_dotenv() at import time. Without this, a developer's workspace .env is

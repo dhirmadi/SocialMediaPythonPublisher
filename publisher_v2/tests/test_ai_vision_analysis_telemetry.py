@@ -56,7 +56,9 @@ async def test_vision_analyzer_logs_timing_success(monkeypatch, caplog) -> None:
     assert payload.get("model") == config.vision_model
     assert payload.get("ok") is True
     assert payload.get("error_type") is None
-    assert payload.get("vision_analysis_ms", 0) >= 0
+    # A float today; the telemetry design (003_02_design.md) allows float or int.
+    assert type(payload.get("vision_analysis_ms")) in (int, float), payload
+    assert payload["vision_analysis_ms"] >= 0
 
 
 @pytest.mark.asyncio

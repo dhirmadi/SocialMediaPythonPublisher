@@ -27,6 +27,7 @@ import pytest
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
 
 from publisher_v2.app import main
 from publisher_v2.core.workflow import WorkflowOrchestrator
@@ -48,7 +49,10 @@ class _Cli:
 
         def _init_db(settings: Any, **kwargs: Any) -> async_sessionmaker[AsyncSession]:
             return async_sessionmaker(
-                bind=create_async_engine(f"sqlite+aiosqlite:///{db_file}"), expire_on_commit=False, class_=AsyncSession
+                # NullPool: each session closes its connection; a pooled one would be left open (PUB-126).
+                bind=create_async_engine(f"sqlite+aiosqlite:///{db_file}", poolclass=NullPool),
+                expire_on_commit=False,
+                class_=AsyncSession,
             )
 
         monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{self.db_file}")

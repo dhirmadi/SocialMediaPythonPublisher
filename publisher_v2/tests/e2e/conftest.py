@@ -57,6 +57,16 @@ SEED_IMAGES = ("alpha.jpg", "bravo.jpg", "charlie.jpg")
 E2E_PLATFORMS = ["telegram", "email"]
 
 
+@pytest.fixture(scope="session")
+def base_url() -> None:
+    """No base URL: the flows use ``live_app.base_url``.
+
+    Overrides pytest-playwright 0.10's fixture, a session fixture written as an instance method. pytest 9.2
+    deprecates that, and a warning fails the run (PUB-126). Remove this once the plugin has changed it.
+    """
+    return None
+
+
 def jpeg_bytes(color: tuple[int, int, int] = (120, 80, 60)) -> bytes:
     """A small real JPEG (the upload route verifies image bytes; thumbnails decode them)."""
     buf = io.BytesIO()

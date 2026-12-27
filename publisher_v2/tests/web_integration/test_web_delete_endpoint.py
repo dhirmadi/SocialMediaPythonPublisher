@@ -36,8 +36,10 @@ def test_delete_endpoint_success_flow(client: TestClient, monkeypatch: pytest.Mo
 
     monkeypatch.setattr(svc.storage, "list_images_with_hashes", _AsyncMock(return_value=[("test.jpg", "")]))
 
+    deleted: list[str] = []
+
     async def _fake_delete(filename: str, *, preview_mode: bool = False, dry_run: bool = False) -> None:
-        return None
+        deleted.append(filename)
 
     monkeypatch.setattr(svc.orchestrator, "delete_image", _fake_delete)
     svc.config.features.delete_enabled = True
@@ -45,4 +47,5 @@ def test_delete_endpoint_success_flow(client: TestClient, monkeypatch: pytest.Mo
     # Browser callers send X-Requested-With via the installed fetch wrapper;
     # the test client must mimic that to satisfy CSRF middleware.
     res = client.post("/api/images/test.jpg/delete", headers=_CSRF)
-    assert res.status_code in (200, 404)
+    assert res.status_code == 200, res.text
+    assert deleted == ["test.jpg"]

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
 # ---------------------------------------------------------------------------
-# Fixtures (managed_app, admin_headers, admin_cookies: tests/web/conftest.py)
+# Fixtures (managed_app, admin_client, admin_headers: tests/web/conftest.py)
 # ---------------------------------------------------------------------------
 
 pytestmark = pytest.mark.usefixtures("_clear_rate_limit")
@@ -22,7 +24,7 @@ pytestmark = pytest.mark.usefixtures("_clear_rate_limit")
 class TestListObjects:
     """AC9: List objects - paginated list, or 404 when the library is off."""
 
-    def test_list_objects_managed(self, managed_app: TestClient, admin_headers: dict, admin_cookies: dict) -> None:
+    def test_list_objects_managed(self, admin_client: TestClient, admin_headers: dict) -> None:
         """Managed instance returns object list."""
         # PUB-032: default (no cursor) now uses buffered path
         with patch("publisher_v2.web.routers.library._list_objects_buffered", new_callable=AsyncMock) as mock_list:
@@ -32,10 +34,9 @@ class TestListObjects:
                 "total_in_window": 1,
                 "truncated": False,
             }
-            res = managed_app.get(
+            res = admin_client.get(
                 "/api/library/objects",
                 headers=admin_headers,
-                cookies=admin_cookies,
             )
 
         assert res.status_code == 200
@@ -44,20 +45,19 @@ class TestListObjects:
         assert len(data["objects"]) == 1
 
     def test_list_objects_404_when_library_is_off(
-        self, managed_app: TestClient, library_service: MagicMock, admin_headers: dict, admin_cookies: dict
+        self, admin_client: TestClient, library_service: MagicMock, admin_headers: dict
     ) -> None:
         """An instance with the library switched off returns 404."""
         library_service.config.features.library_enabled = False
 
-        res = managed_app.get(
+        res = admin_client.get(
             "/api/library/objects",
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 404
         assert "not available" in res.json()["detail"].lower()
 
-    def test_list_objects_paginated(self, managed_app: TestClient, admin_headers: dict, admin_cookies: dict) -> None:
+    def test_list_objects_paginated(self, admin_client: TestClient, admin_headers: dict) -> None:
         """Pagination cursor is returned (legacy cursor path)."""
         # PUB-032: cursor param triggers legacy path
         with patch("publisher_v2.web.routers.library._list_objects_from_storage", new_callable=AsyncMock) as mock_list:
@@ -65,10 +65,9 @@ class TestListObjects:
                 "objects": [{"key": f"img{i}.jpg", "size": 100, "last_modified": "2026-01-01"} for i in range(50)],
                 "cursor": "next-page-token",
             }
-            res = managed_app.get(
+            res = admin_client.get(
                 "/api/library/objects?limit=50&cursor=start-token",
                 headers=admin_headers,
-                cookies=admin_cookies,
             )
 
         assert res.status_code == 200
@@ -130,35 +129,29 @@ class TestListObjectsFromStorageImpl:
 class TestDelete:
     """AC12: Delete removes image and sidecar."""
 
-    def test_delete_removes_image_and_sidecar(
-        self, managed_app: TestClient, admin_headers: dict, admin_cookies: dict
-    ) -> None:
+    def test_delete_removes_image_and_sidecar(self, admin_client: TestClient, admin_headers: dict) -> None:
         with patch("publisher_v2.web.routers.library._delete_from_storage", new_callable=AsyncMock) as mock_del:
             mock_del.return_value = {"deleted": "img.jpg", "sidecar_deleted": True}
-            res = managed_app.delete(
+            res = admin_client.delete(
                 "/api/library/objects/img.jpg",
                 headers=admin_headers,
-                cookies=admin_cookies,
             )
 
         assert res.status_code == 200
         assert res.json()["deleted"] == "img.jpg"
         assert res.json()["sidecar_deleted"] is True
 
-    def test_delete_404_not_found(self, managed_app: TestClient, admin_headers: dict, admin_cookies: dict) -> None:
+    def test_delete_404_not_found(self, admin_client: TestClient, admin_headers: dict) -> None:
         with patch("publisher_v2.web.routers.library._delete_from_storage", new_callable=AsyncMock) as mock_del:
             mock_del.side_effect = FileNotFoundError("Not found")
-            res = managed_app.delete(
+            res = admin_client.delete(
                 "/api/library/objects/nonexist.jpg",
                 headers=admin_headers,
-                cookies=admin_cookies,
             )
 
         assert res.status_code == 404
 
-    def test_delete_blocked_when_feature_disabled(
-        self, managed_app: TestClient, admin_headers: dict, admin_cookies: dict
-    ) -> None:
+    def test_delete_blocked_when_feature_disabled(self, admin_client: TestClient, admin_headers: dict) -> None:
         """PUB-037/M5: DELETE returns 403 when delete_enabled is False."""
         # Override the mock service's delete_enabled to False
         from publisher_v2.web.app import app
@@ -167,10 +160,9 @@ class TestDelete:
         svc = app.dependency_overrides[get_request_service]()
         svc.config.features.delete_enabled = False
 
-        res = managed_app.delete(
+        res = admin_client.delete(
             "/api/library/objects/img.jpg",
             headers=admin_headers,
-            cookies=admin_cookies,
         )
         assert res.status_code == 403
         assert "disabled" in res.json()["detail"].lower()
@@ -178,7 +170,7 @@ class TestDelete:
         # Restore for other tests
         svc.config.features.delete_enabled = True
 
-    def test_delete_rate_limit(self, managed_app: TestClient, admin_headers: dict, admin_cookies: dict) -> None:
+    def test_delete_rate_limit(self, admin_client: TestClient, admin_headers: dict) -> None:
         """PUB-037/M4: DELETE returns 429 after exceeding rate limit."""
         from publisher_v2.web.routers.library import _delete_rate_limit
 
@@ -188,18 +180,16 @@ class TestDelete:
 
             # First 20 should succeed
             for i in range(20):
-                res = managed_app.delete(
+                res = admin_client.delete(
                     f"/api/library/objects/img{i}.jpg",
                     headers=admin_headers,
-                    cookies=admin_cookies,
                 )
                 assert res.status_code == 200, f"Request {i} failed unexpectedly"
 
             # 21st should be rate-limited
-            res = managed_app.delete(
+            res = admin_client.delete(
                 "/api/library/objects/img_extra.jpg",
                 headers=admin_headers,
-                cookies=admin_cookies,
             )
             assert res.status_code == 429
 
@@ -214,13 +204,12 @@ class TestDelete:
 class TestMove:
     """AC13: Move image + sidecar to target folder."""
 
-    def test_move_to_keep(self, managed_app: TestClient, admin_headers: dict, admin_cookies: dict) -> None:
+    def test_move_to_keep(self, admin_client: TestClient, admin_headers: dict) -> None:
         with patch("publisher_v2.web.routers.library._move_in_storage", new_callable=AsyncMock) as mock_move:
             mock_move.return_value = {"moved": "img.jpg", "destination": "keep"}
-            res = managed_app.post(
+            res = admin_client.post(
                 "/api/library/objects/img.jpg/move",
                 headers=admin_headers,
-                cookies=admin_cookies,
                 json={"target_folder": "keep"},
             )
 
@@ -228,23 +217,21 @@ class TestMove:
         assert res.json()["moved"] == "img.jpg"
         assert res.json()["destination"] == "keep"
 
-    def test_move_to_archive(self, managed_app: TestClient, admin_headers: dict, admin_cookies: dict) -> None:
+    def test_move_to_archive(self, admin_client: TestClient, admin_headers: dict) -> None:
         with patch("publisher_v2.web.routers.library._move_in_storage", new_callable=AsyncMock) as mock_move:
             mock_move.return_value = {"moved": "img.jpg", "destination": "archive"}
-            res = managed_app.post(
+            res = admin_client.post(
                 "/api/library/objects/img.jpg/move",
                 headers=admin_headers,
-                cookies=admin_cookies,
                 json={"target_folder": "archive"},
             )
 
         assert res.status_code == 200
 
-    def test_move_invalid_target_400(self, managed_app: TestClient, admin_headers: dict, admin_cookies: dict) -> None:
-        res = managed_app.post(
+    def test_move_invalid_target_400(self, admin_client: TestClient, admin_headers: dict) -> None:
+        res = admin_client.post(
             "/api/library/objects/img.jpg/move",
             headers=admin_headers,
-            cookies=admin_cookies,
             json={"target_folder": "invalid_folder"},
         )
         assert res.status_code == 400
@@ -281,29 +268,29 @@ class TestFeaturesEndpoint:
 class TestNoCredentials:
     """AC21: No credential material in API responses or logs."""
 
-    def test_no_credentials_in_responses_or_logs(
-        self, managed_app: TestClient, admin_headers: dict, admin_cookies: dict, monkeypatch: pytest.MonkeyPatch
+    async def test_no_credentials_in_responses_or_logs(
+        self, managed_real_app, admin_asgi_client, caplog: pytest.LogCaptureFixture
     ) -> None:
-        monkeypatch.setenv("R2_SECRET_ACCESS_KEY", "super_secret_key_12345")
+        """A storage error that quotes the configured credentials reaches neither the response nor the logs."""
+        from .conftest import MANAGED_KEY_PREFIX
 
-        with patch("publisher_v2.web.routers.library._list_objects_buffered", new_callable=AsyncMock) as mock_list:
-            mock_list.return_value = {
-                "objects": [],
-                "cursor": None,
-                "total_in_window": 0,
-                "truncated": False,
-                "anchor_offset": None,
-            }
-            res = managed_app.get(
-                "/api/library/objects",
-                headers=admin_headers,
-                cookies=admin_cookies,
-            )
+        key_id = "AKIDLEAKCHECK12345"
+        key_value = "super_secret_key_12345"
+        s3 = managed_real_app(env={"R2_ACCESS_KEY_ID": key_id, "R2_SECRET_ACCESS_KEY": key_value})
+        s3.faults[("list_objects_v2", f"{MANAGED_KEY_PREFIX}/")] = ClientError(
+            {"Error": {"Code": "AccessDenied", "Message": f"denied for {key_id}:{key_value}"}}, "ListObjectsV2"
+        )
+        caplog.set_level(logging.DEBUG)
 
-        assert res.status_code == 200
-        response_text = res.text
-        assert "super_secret_key_12345" not in response_text
-        assert "access_key" not in response_text.lower() or "AKID" not in response_text
+        res = await admin_asgi_client().get("/api/library/objects")
+
+        assert res.status_code == 503, res.text
+        assert s3.calls["list_objects_v2"] == 1, "setup: the storage error was never raised"
+        assert "library_storage_failed" in caplog.text, "setup: the failure was not logged, so the log check is empty"
+        for value in (key_id, key_value):
+            assert value not in res.text
+            assert value not in str(res.headers)
+            assert value not in caplog.text
 
 
 class TestLibraryListPrefixResolution:

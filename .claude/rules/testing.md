@@ -28,3 +28,11 @@ paths:
 - Use `unittest.mock.patch` / `pytest.monkeypatch` for external dependencies (R2/S3, OpenAI, Telegram).
 - Async tests need no special decorator — `asyncio_mode = "auto"` handles it.
 - Run before committing: `uv run pytest -v --tb=short`.
+
+## Strictness (PUB-126)
+- **No network.** The guard in the root `conftest.py` blocks and records every connection to, or lookup of, a non-loopback host. The test fails even when the code under test catches the error. Fake the client; never loosen the guard.
+- An attempt in an import, a shared fixture or a background thread is reported on the next test that finishes.
+- **Warnings are errors.** Fix the cause. A new `filterwarnings` exception in `pyproject.toml` names one message and one category, with its reason in a comment, and goes into the pinned list in `test_pub126_strictness.py`.
+- An unclosed connection is reported when memory is freed, often on an unrelated test. Run `gc.collect()` after each test to find the owner.
+- **60 seconds per test**, fixtures included. Unknown markers and pytest settings are errors.
+- **Coverage measures branches**, against the same 85%: test both outcomes of a condition.

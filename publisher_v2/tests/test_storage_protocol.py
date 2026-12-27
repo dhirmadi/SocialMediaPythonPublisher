@@ -11,6 +11,7 @@ import inspect
 from enum import StrEnum
 
 import pytest
+from caption_pipeline_fakes import BaseDummyStorage
 
 from publisher_v2.services.storage_protocol import StorageProtocol, ThumbnailFormat, ThumbnailSize
 
@@ -39,7 +40,8 @@ class TestProtocolDefinition:
     ]
 
     def test_protocol_is_runtime_checkable(self) -> None:
-        assert hasattr(StorageProtocol, "__protocol_attrs__") or hasattr(StorageProtocol, "_is_runtime_protocol")
+        assert isinstance(BaseDummyStorage(), StorageProtocol)
+        assert not isinstance(object(), StorageProtocol)
 
     def test_protocol_defines_all_methods(self) -> None:
         protocol_members = {

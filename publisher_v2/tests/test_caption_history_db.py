@@ -257,7 +257,8 @@ class TestPerPlatformHistoryBlock:
 
         spec = CaptionSpec(platform="email", style="intimate question", max_length=240, hashtags="")
         block = build_platform_block(1, "email", spec, platform_history=None)
-        assert "recent" not in block.lower() or "recent email captions" not in block
+        assert "Recent openings to avoid" not in block
+        assert "Recent endings to avoid" not in block
 
     def test_build_platform_block_empty_history(self) -> None:
         from publisher_v2.core.models import CaptionSpec
@@ -265,7 +266,8 @@ class TestPerPlatformHistoryBlock:
 
         spec = CaptionSpec(platform="email", style="intimate question", max_length=240, hashtags="")
         block = build_platform_block(1, "email", spec, platform_history=[])
-        assert "recent email captions" not in block
+        assert "Recent openings to avoid" not in block
+        assert "Recent endings to avoid" not in block
 
 
 class TestMultiPromptPerPlatformHistory:
@@ -296,7 +298,8 @@ class TestMultiPromptPerPlatformHistory:
 
         prompt, _ = CaptionGeneratorOpenAI._build_multi_prompt("Write captions:", analysis, specs, None)
 
-        assert "recent" not in prompt.lower() or "recent email captions" not in prompt
+        assert "Recent openings to avoid" not in prompt
+        assert "Recent endings to avoid" not in prompt
 
 
 # ---------------------------------------------------------------------------
