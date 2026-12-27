@@ -1,10 +1,14 @@
 """Repository for per-platform publish records and the publish lease (#85).
 
 Keys: (tenant, content_hash, platform), unique. Status lifecycle:
-leased → published | failed | unknown. ``failed`` rows are re-leasable so a
-partial publish retries only the failed platform; ``unknown`` rows (publish
-timeout — the upload may have completed upstream) are never retried
-automatically and need operator attention.
+leased → unknown (just before the send) → published | failed | unknown. A run
+marks a row ``unknown`` before it calls the publisher and overwrites that with
+the outcome, so a run that dies while sending leaves ``unknown`` and not a lease
+that expires (PUB-109). A row whose platform is not sent goes from ``leased`` to
+``failed``. ``failed`` (certainly not delivered) is re-leasable, so a partial
+publish retries only the failed platform; ``unknown`` (possibly delivered) never
+is: automatic selection passes over the image and an operator clears the row by
+hand (CONFIGURATION.md, "Posts awaiting a delivery check").
 """
 
 from __future__ import annotations
@@ -12,7 +16,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -274,3 +278,31 @@ class PublishStore:
                 )
             ).all()
         return {platform for (platform,) in rows}
+
+    async def blocked_hashes(self, tenant: str, platforms: list[str]) -> set[str]:
+        """Hashes held back until an operator confirms a delivery (PUB-109). Read-only.
+
+        A hash is in the set when every one of ``platforms`` is ``published`` or ``unknown`` and at
+        least one is ``unknown``: a run could send nothing for it. No platforms gives an empty set.
+        """
+        wanted = set(platforms)
+        if not wanted:
+            return set()
+        async with self._session_factory() as session:
+            rows = (
+                await session.execute(
+                    select(PublishRecord.content_hash)
+                    .where(
+                        PublishRecord.tenant == tenant,
+                        PublishRecord.platform.in_(wanted),
+                        PublishRecord.status.in_(("published", "unknown")),
+                    )
+                    .group_by(PublishRecord.content_hash)
+                    # One row per platform (unique key), so the count covers every platform.
+                    .having(
+                        func.count() == len(wanted),
+                        func.sum(case((PublishRecord.status == "unknown", 1), else_=0)) > 0,
+                    )
+                )
+            ).all()
+        return {content_hash for (content_hash,) in rows}

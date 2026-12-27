@@ -7,3 +7,10 @@ web:
 
 smtp:
   timeout_seconds: null
+
+telegram:
+  connect_timeout_seconds: 10
+  read_timeout_seconds: 60
+  write_timeout_seconds: 30
+  media_write_timeout_seconds: 60
+  pool_timeout_seconds: 5

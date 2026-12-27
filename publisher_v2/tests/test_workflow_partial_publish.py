@@ -253,7 +253,9 @@ async def test_publisher_timeout_marks_row_unknown_never_archives_never_auto_ret
     assert by_platform == {"telegram": "published", "instagram": "unknown"}
 
     # unknown rows are never auto-retried: a second run must not re-publish instagram.
-    second = await orchestrator.execute()
+    # By name: automatic selection skips the image (PUB-109), which would not test the claim.
+    second = await orchestrator.execute(select_filename="test.jpg")
+    assert second.image_name == "test.jpg"
     assert calls == {"telegram": 1, "instagram": 1}
     assert second.archived is False
 
@@ -649,7 +651,10 @@ async def test_a_stalled_run_cannot_mark_a_lease_that_was_reclaimed(publish_stor
         publish_store=publish_store,
     )
     publishers: list[Publisher] = [_ScriptedPublisher("telegram", [True], {})]
-    await run_a._claim_publish_targets(lease_hash, publishers, {}, "cid-a")
+    # PUB-109: the tokens belong to the run, so both calls get the same dict.
+    run_a_tokens: dict[str, datetime] = {}
+    await run_a._claim_publish_targets(lease_hash, publishers, {}, "cid-a", run_a_tokens)
+    assert set(run_a_tokens) == {"telegram"}
 
     # A stalls; its lease lapses and run B takes it over.
     engine_factory = publish_store._session_factory
@@ -660,7 +665,8 @@ async def test_a_stalled_run_cannot_mark_a_lease_that_was_reclaimed(publish_stor
     assert set(run_b_owned) == {"telegram"}
 
     # A finally wakes up and reports its failure.
-    await run_a._mark_publish(lease_hash, "telegram", "failed", error="stalled")
+    landed = await run_a._mark_publish(lease_hash, "telegram", "failed", run_a_tokens, error="stalled")
+    assert landed is False
 
     async with engine_factory() as session:
         from sqlalchemy import select

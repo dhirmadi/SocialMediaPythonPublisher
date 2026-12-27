@@ -308,12 +308,26 @@ class SMTPLimits(BaseModel):
     timeout_seconds: float | None = None
 
 
+class TelegramLimits(BaseModel):
+    """Timeouts of the Telegram HTTP client, each per socket operation (PUB-109).
+
+    Keep them below the publish timeout, which limits the whole send.
+    """
+
+    connect_timeout_seconds: float = Field(default=10.0, gt=0)
+    read_timeout_seconds: float = Field(default=60.0, gt=0)
+    write_timeout_seconds: float = Field(default=30.0, gt=0)
+    media_write_timeout_seconds: float = Field(default=60.0, gt=0, description="Used while the photo is uploaded")
+    pool_timeout_seconds: float = Field(default=5.0, gt=0)
+
+
 class ServiceLimitsConfig(BaseModel):
     """Root of service_limits.yaml — operational tuning per outbound service."""
 
     ai: AIServiceLimits = AIServiceLimits()
     web: WebLimits = WebLimits()
     smtp: SMTPLimits = SMTPLimits()
+    telegram: TelegramLimits = TelegramLimits()
 
 
 class StaticConfig(BaseModel):

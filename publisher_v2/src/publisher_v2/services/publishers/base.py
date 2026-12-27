@@ -9,6 +9,9 @@ from abc import ABC, abstractmethod
 
 from publisher_v2.core.models import PublishResult
 
+# PublishResult.error of an ambiguous send: the platform may have the post (PUB-109).
+DELIVERY_UNCONFIRMED = "delivery unconfirmed: check the platform before reposting"
+
 
 class Publisher(ABC):
     """Abstract base for a single publishing target.
@@ -37,7 +40,9 @@ class Publisher(ABC):
 
         Implementations must not raise for expected failures: return a
         ``PublishResult`` with ``success=False`` and an error string that
-        carries no credentials. ``context`` holds optional per-platform extras
+        carries no credentials. A failure that may have been delivered anyway
+        has ``ambiguous=True``; a plain failure is sent again by the next run,
+        so report one only when nothing was delivered. ``context`` holds optional per-platform extras
         (e.g. tags, recipients) and may be ignored.
         """
         ...

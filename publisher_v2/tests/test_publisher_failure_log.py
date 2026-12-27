@@ -2,19 +2,22 @@
 
 The Telegram bot and the SMTP client raise an error whose message carries ``ZQXLOGMARK``. The
 ``publisher_publish`` record names the class only, while ``PublishResult.error`` keeps the
-``sanitize_publisher_error`` text the admin UI shows.
+``sanitize_publisher_error`` text the admin UI shows. When the post may have been delivered, the
+result carries a fixed text instead (PUB-109).
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import smtplib
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 from PIL import Image
+from telegram.error import BadRequest
 
 from publisher_v2.config.schema import EmailConfig, TelegramConfig
 from publisher_v2.core.models import PublishResult
@@ -35,7 +38,7 @@ async def _publish_telegram(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, err
         async def shutdown(self) -> None:
             return None
 
-    monkeypatch.setattr("publisher_v2.services.publishers.telegram.telegram.Bot", lambda token: _Bot())
+    monkeypatch.setattr("publisher_v2.services.publishers.telegram.telegram.Bot", lambda **_kwargs: _Bot())
     image = tmp_path / "image.jpg"
     image.write_bytes(b"img")
     publisher = TelegramPublisher(TelegramConfig(bot_token="v1", channel_id="channel"), enabled=True)
@@ -83,27 +86,59 @@ def _payload(record: logging.LogRecord) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+def _assert_logged_by_class(caplog: pytest.LogCaptureFixture, error: Exception) -> None:
+    publish_records = [_payload(r) for r in caplog.records if _payload(r).get("message") == "publisher_publish"]
+    assert len(publish_records) == 1, caplog.text
+    assert publish_records[0]["success"] is False
+    assert publish_records[0]["error"] == type(error).__name__
+    for record in caplog.records:
+        assert MARKER not in record.getMessage()
+
+
+@pytest.mark.parametrize(
+    ("publish", "error"),
+    [
+        pytest.param(_publish_telegram, BadRequest(MARKER), id="telegram"),
+        pytest.param(_publish_email, smtplib.SMTPDataError(550, MARKER), id="email"),
+    ],
+)
+async def test_publisher_failure_log_uses_class_description(
+    publish: Publish,
+    error: Exception,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The ``publisher_publish`` record's ``error`` is the class name; the result text is unchanged.
+
+    The errors are refusals: since PUB-109 only a certain failure keeps its text in the result.
+    """
+    caplog.set_level(logging.INFO)
+
+    result = await publish(monkeypatch, tmp_path, error)
+
+    _assert_logged_by_class(caplog, error)
+    assert result.success is False
+    assert MARKER in (result.error or "")
+    assert result.error == sanitize_publisher_error(error)
+
+
 @pytest.mark.parametrize(
     "publish",
     [pytest.param(_publish_telegram, id="telegram"), pytest.param(_publish_email, id="email")],
 )
-async def test_publisher_failure_log_uses_class_description(
+async def test_unconfirmed_delivery_log_uses_class_description(
     publish: Publish,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The ``publisher_publish`` record's ``error`` is the class name; the result text is unchanged."""
+    """PUB-109: an unexpected error while sending logs its class; the result has the fixed text."""
     caplog.set_level(logging.INFO)
     error = RuntimeError(MARKER)
 
     result = await publish(monkeypatch, tmp_path, error)
 
-    publish_records = [_payload(r) for r in caplog.records if _payload(r).get("message") == "publisher_publish"]
-    assert len(publish_records) == 1, caplog.text
-    assert publish_records[0]["success"] is False
-    assert publish_records[0]["error"] == "RuntimeError"
-    for record in caplog.records:
-        assert MARKER not in record.getMessage()
+    _assert_logged_by_class(caplog, error)
     assert result.success is False
-    assert result.error == sanitize_publisher_error(error)
+    assert result.error == "delivery unconfirmed: check the platform before reposting"

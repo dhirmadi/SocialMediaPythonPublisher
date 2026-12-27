@@ -152,7 +152,7 @@ class _FakeBot:
 
     sent: ClassVar[list[str]] = []
 
-    def __init__(self, token: str) -> None:
+    def __init__(self, token: str, request: Any = None, get_updates_request: Any = None) -> None:
         self.token = token
 
     async def send_photo(self, chat_id: str, photo: Any, caption: str) -> SimpleNamespace:
