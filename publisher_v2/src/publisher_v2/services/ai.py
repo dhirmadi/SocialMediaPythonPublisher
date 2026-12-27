@@ -764,6 +764,9 @@ class VisionAnalyzerOpenAI:
                 if (reply_usage := _extract_usage(resp)) is not None:
                     spent.append(reply_usage)
                     ai_usage = _combine_usages(ai_usage, reply_usage)
+                if not resp.choices:
+                    error_type = "empty_reply"
+                    raise self._unusable_reply(error_type, ai_usage)
                 choice = resp.choices[0]
                 # PUB-132 (#388): a refused, filtered, truncated or blank reply is a failure,
                 # not an empty analysis. Read with getattr: older test doubles lack both fields.
