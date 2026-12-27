@@ -42,8 +42,9 @@ class TrackingStorage(BaseDummyStorage):
     async def write_sidecar_text(self, folder: str, filename: str, text: str) -> None:
         self.sidecars += 1
 
-    async def archive_image(self, folder: str, filename: str, archive_folder: str) -> None:
+    async def archive_image(self, folder: str, filename: str, archive_folder: str) -> str:
         self.archived += 1
+        return filename
 
 
 @pytest.mark.asyncio

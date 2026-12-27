@@ -421,14 +421,16 @@ class BaseDummyStorage:
     async def download_sidecar_if_exists(self, folder: str, filename: str) -> bytes | None:
         return None  # Default: no sidecar
 
-    async def archive_image(self, folder: str, filename: str, archive_folder: str) -> None:
+    async def archive_image(self, folder: str, filename: str, archive_folder: str) -> str:
         self.archives += 1
+        return filename  # PUB-107: the stored name
 
-    async def move_image_with_sidecars(self, folder: str, filename: str, target: str) -> None:
+    async def move_image_with_sidecars(self, folder: str, filename: str, target: str) -> str:
         self.moves.append((folder, filename, target))
+        return filename
 
-    async def delete_file_with_sidecar(self, folder: str, filename: str) -> None:
-        pass
+    async def delete_file_with_sidecar(self, folder: str, filename: str) -> Any:
+        return SimpleNamespace(found=True, sidecar_removed=False)  # the fields of DeleteOutcome
 
     async def ensure_folder_exists(self, folder_path: str) -> None:
         pass

@@ -11,15 +11,17 @@ import asyncio
 import contextlib
 import contextvars
 import io
+import itertools
 import logging
 import os
 import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
+from weakref import WeakKeyDictionary, WeakValueDictionary
 
 import boto3
 from botocore.config import Config as BotoConfig
@@ -30,8 +32,8 @@ from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponen
 
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings
 from publisher_v2.config.schema import ManagedStorageConfig
-from publisher_v2.core.exceptions import StorageError
-from publisher_v2.services.storage_protocol import FileMetadata, ThumbnailFormat, ThumbnailSize
+from publisher_v2.core.exceptions import StorageConflictError, StorageError
+from publisher_v2.services.storage_protocol import DeleteOutcome, FileMetadata, ThumbnailFormat, ThumbnailSize
 from publisher_v2.utils.logging import log_json, safe_error_code
 from publisher_v2.utils.memory_io import reader_over
 
@@ -50,6 +52,11 @@ _BOTO_MAX_POOL_CONNECTIONS = 32
 # PUB-091 #345: one render gate per event loop, shared by every ManagedStorage
 # instance (every tenant), so the cap bounds the process, not each tenant.
 _RENDER_GATE: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+# PUB-107: (endpoint, bucket, folder) -> lock, shared by every ManagedStorage instance, so two moves
+# never choose the same destination name. An entry lives as long as a move holds or awaits its lock.
+_FOLDER_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, WeakValueDictionary[tuple[str, str, str], asyncio.Lock]] = (
+    WeakKeyDictionary()
+)
 # PUB-092: the ETag the calling task's last download_image GET returned: the store key must
 # name the bytes just downloaded. Set in the task, never inside the thread, whose context is a copy.
 _DOWNLOAD_ETAG: contextvars.ContextVar[str | None] = contextvars.ContextVar("pv2_download_etag", default=None)
@@ -93,6 +100,44 @@ def _is_missing_key_error(exc: ClientError) -> bool:
     """True for the 404 answers that only mean "no such object"."""
     code = str((exc.response or {}).get("Error", {}).get("Code", ""))
     return code in ("NoSuchKey", "404", "NotFound")
+
+
+def _says_missing(exc: StorageError) -> bool:
+    """True when the S3 answer behind ``exc`` only means "no such object"."""
+    return isinstance(exc.__cause__, ClientError) and _is_missing_key_error(exc.__cause__)
+
+
+def _stem(filename: str) -> str:
+    return os.path.splitext(filename)[0]
+
+
+def _shares_stem(filename: str, names: Mapping[str, str]) -> bool:
+    """True when an image other than ``filename`` has its stem, and so uses the same sidecar."""
+    sidecar = f"{_stem(filename)}.txt"
+    return any(_stem(name) == _stem(filename) and name not in (filename, sidecar) for name in names)
+
+
+def _stored_name(filename: str, source: Mapping[str, str], taken: Mapping[str, str]) -> str:
+    """The name a moved image gets, from the ``{name: etag}`` listings of both folders (PUB-107).
+
+    First a name that already holds this image (a repeated move): same ETag, no other caption, and no
+    other image that would gain this one's caption.
+    Otherwise the original name, or the smallest free ``<stem>-<k><ext>`` with ``k >= 2``.
+    """
+    stem, ext = os.path.splitext(filename)
+    etag, caption = source.get(filename), source.get(f"{stem}.txt")
+    numbered = re.compile(rf"{re.escape(stem)}-([1-9][0-9]*){re.escape(ext)}")
+    suffixes = sorted(int(match[1]) for name in taken if (match := numbered.fullmatch(name)))
+    for name in [filename, *(f"{stem}-{k}{ext}" for k in suffixes if k >= 2)]:
+        stored_caption = taken.get(f"{_stem(name)}.txt")
+        fits = stored_caption == caption or (stored_caption is None and not _shares_stem(name, taken))
+        if etag and taken.get(name) == etag and (caption is None or fits):
+            return name
+
+    taken_stems = {_stem(name) for name in taken}
+    if stem not in taken_stems:
+        return filename
+    return next(f"{stem}-{k}{ext}" for k in itertools.count(2) if f"{stem}-{k}" not in taken_stems)
 
 
 def _is_transient_s3_error(exc: BaseException) -> bool:
@@ -223,8 +268,7 @@ class ManagedStorage:
 
     def _sidecar_key(self, folder: str, filename: str) -> str:
         """Build the .txt sidecar key for an image."""
-        stem = os.path.splitext(filename)[0]
-        return self._key(folder, f"{stem}.txt")
+        return self._key(folder, f"{_stem(filename)}.txt")
 
     @staticmethod
     def _move_destination_prefix(folder: str, target_subfolder: str) -> str:
@@ -241,8 +285,8 @@ class ManagedStorage:
             return ts
         return f"{fn}/{ts}"
 
-    async def _list_images(self, folder: str, what: str) -> list[tuple[str, str]]:
-        """``(filename, etag)`` of the images directly under ``folder``; a fault restarts the listing."""
+    async def _list_names(self, prefix: str, suffixes: tuple[str, ...], what: str) -> list[tuple[str, str]]:
+        """``(filename, etag)`` of the objects at ``prefix``, not below it; a fault restarts the listing."""
 
         def _list() -> list[tuple[str, str]]:
             out: list[tuple[str, str]] = []
@@ -250,11 +294,11 @@ class ManagedStorage:
             try:
                 # #184: Delimiter elides nested keys (archive/) server-side, so only
                 # immediate children are paged and billed.
-                for page in paginator.paginate(Bucket=self._bucket, Prefix=f"{folder.strip('/')}/", Delimiter="/"):
+                for page in paginator.paginate(Bucket=self._bucket, Prefix=prefix, Delimiter="/"):
                     self._count_ops()  # PUB-045: count each page as one R2 request
                     for obj in page.get("Contents", []):
                         fname = obj["Key"].rsplit("/", 1)[-1]
-                        if fname.lower().endswith(_IMAGE_EXTENSIONS):
+                        if fname.lower().endswith(suffixes):
                             out.append((fname, (obj.get("ETag") or "").strip('"')))
             except (ClientError, BotoCoreError):
                 self._count_ops()  # the page request that failed
@@ -262,6 +306,16 @@ class ManagedStorage:
             return out
 
         return await _run(_list, what)
+
+    async def _list_images(self, folder: str, what: str) -> list[tuple[str, str]]:
+        return await self._list_names(f"{folder.strip('/')}/", _IMAGE_EXTENSIONS, what)
+
+    async def _list_stem(self, folder: str, filename: str, what: str) -> dict[str, str]:
+        """``{name: etag}`` of the images and sidecars whose name starts with the stem of ``filename``."""
+        prefix = self._key(folder, _stem(filename))
+        names = await self._list_names(prefix, (*_IMAGE_EXTENSIONS, ".txt"), what)
+        # Unlike an image suffix, ".txt" has one spelling: "a.TXT" is no sidecar.
+        return {name: etag for name, etag in names if name.endswith(".txt") or not name.lower().endswith(".txt")}
 
     async def list_images(self, folder: str) -> list[str]:
         """Return the image filenames directly under ``folder`` (no recursion).
@@ -399,72 +453,166 @@ class ManagedStorage:
 
         await _run(_copy, what)
 
-    async def _move_keys(self, pairs: list[tuple[str, str]], what: str) -> None:
-        """Move (source, destination) pairs, the image first and its sidecar, if any, second.
+    async def _copy_pairs(self, pairs: list[tuple[str, str]], what: str, undo: bool) -> list[str]:
+        """Copy (source, destination) pairs, the image first; return the sources that were copied.
 
-        Everything is copied before anything is deleted, and the image is deleted last, so a
-        failed copy leaves the source complete. Only a not-found answer means "no sidecar".
-        The image's thumbnails are invalidated even on failure: a partly applied move would
-        otherwise leave a stale one on the destination (#140).
+        Only a not-found answer for a sidecar is tolerated. ``undo`` removes the copies again on
+        failure, also one whose answer was lost: the caller knows the destinations did not exist.
         """
-        image, *sidecars = pairs
-        copied = [image[0]]
+        copied: list[str] = []
+        attempted: list[str] = []
         try:
-            await self._copy_key(*image, what)
-            for src_key, dst_key in sidecars:
+            for src_key, dst_key in pairs:
+                attempted.append(dst_key)
                 try:
                     await self._copy_key(src_key, dst_key, what)
                 except StorageError as exc:
-                    if not (isinstance(exc.__cause__, ClientError) and _is_missing_key_error(exc.__cause__)):
+                    if src_key == pairs[0][0] or not _says_missing(exc):
                         raise
                 else:
                     copied.append(src_key)
-            for src_key in reversed(copied):
+        except StorageError:
+            for dst_key in attempted if undo else ():
+                try:
+                    await self._delete_key(dst_key, what)
+                except StorageError as exc:
+                    error = type(exc.__cause__ or exc).__name__
+                    log_json(logger, logging.WARNING, "library_move_cleanup_failed", error=error)
+            raise
+        return copied
+
+    async def _move_keys(
+        self, pairs: list[tuple[str, str]], what: str, *, keep_sidecar: bool = False, undo: bool = False
+    ) -> None:
+        """Move (source, destination) pairs, the image first and its sidecar, if any, second.
+
+        Everything is copied before anything is deleted, and the image is deleted last, so a
+        failed copy leaves the source complete. ``keep_sidecar`` leaves the source sidecar in place.
+        The image's thumbnails are invalidated even on failure: a partly applied move would
+        otherwise leave a stale one on the destination (#140).
+        """
+        image = pairs[0]
+        try:
+            copied = await self._copy_pairs(pairs, what, undo)
+            for src_key in reversed(copied[:1] if keep_sidecar else copied):
                 await self._delete_key(src_key, what)
         finally:
             self.invalidate_thumbnail(*image)
 
-    async def _move_with_sidecar(self, folder: str, dest_prefix: str, filename: str, what: str) -> None:
-        """Move an image and its sidecar from ``folder`` to ``dest_prefix``."""
-        pairs = [(key_of(folder, filename), key_of(dest_prefix, filename)) for key_of in (self._key, self._sidecar_key)]
-        await self._move_keys(pairs, what)
+    def _folder_lock(self, folder: str) -> asyncio.Lock:
+        """The lock for choosing names in and copying to ``folder`` (PUB-107), scoped to the running loop."""
+        locks = _FOLDER_LOCKS.setdefault(asyncio.get_running_loop(), WeakValueDictionary())
+        return locks.setdefault((self.config.endpoint_url, self._bucket, folder.strip("/")), asyncio.Lock())
 
-    async def archive_image(self, folder: str, filename: str, archive_folder: str) -> None:
-        """Move an image and its sidecar into ``archive_folder``; a missing sidecar is not an error.
+    async def _move_image(
+        self,
+        src: str,
+        dst: str,
+        filename: str,
+        stored: str,
+        source: Mapping[str, str],
+        what: str,
+        *,
+        undo: bool = False,
+    ) -> None:
+        """Move ``filename`` and its sidecar, if ``source`` (the listing of ``src``) has one, to ``stored``."""
+        pairs = [(self._key(src, filename), self._key(dst, stored))]
+        if f"{_stem(filename)}.txt" in source:
+            pairs.append((self._sidecar_key(src, filename), self._sidecar_key(dst, stored)))
+        await self._move_keys(pairs, what, keep_sidecar=_shares_stem(filename, source), undo=undo)
+
+    async def _move_to_free_name(self, src: str, dst: str, filename: str, what: str) -> str:
+        """Move an image and its sidecar to a name that is free in ``dst``; return that name."""
+        if src.strip("/") == dst.strip("/"):
+            raise StorageError(f"{what}: the destination is the source folder")
+        async with self._folder_lock(dst):
+            source = await self._list_stem(src, filename, what)
+            stored = _stored_name(filename, source, await self._list_stem(dst, filename, what))
+            await self._move_image(src, dst, filename, stored, source, what)
+        return stored
+
+    async def archive_image(self, folder: str, filename: str, archive_folder: str) -> str:
+        """Move an image and its sidecar into ``archive_folder``; return the name it is stored under.
+
+        A taken name gets a suffix. A missing sidecar is not an error.
 
         Raises:
-            StorageError: A copy or delete failed after retries; the call can be repeated.
+            StorageError: A listing, copy or delete failed after retries (the call can be repeated),
+                or ``archive_folder`` is ``folder``.
         """
-        await self._move_with_sidecar(folder, archive_folder, filename, f"Failed to archive {filename}")
+        return await self._move_to_free_name(folder, archive_folder, filename, f"Failed to archive {filename}")
 
-    async def move_image_with_sidecars(self, folder: str, filename: str, target_subfolder: str) -> None:
-        """Move an image and its ``.txt`` sidecar into ``target_subfolder`` relative to ``folder``.
+    async def move_image_with_sidecars(self, folder: str, filename: str, target_subfolder: str) -> str:
+        """Move an image and its sidecar into ``target_subfolder`` relative to ``folder``; return the stored name.
 
-        A missing sidecar is not an error.
+        A taken name gets a suffix. A missing sidecar is not an error.
 
         Raises:
-            StorageError: A copy or delete failed after retries; the call can be repeated.
+            StorageError: A listing, copy or delete failed after retries (the call can be repeated),
+                or the target is ``folder`` itself.
         """
         dest_prefix = self._move_destination_prefix(folder, target_subfolder)
-        await self._move_with_sidecar(folder, dest_prefix, filename, f"Failed to move {filename} to {target_subfolder}")
+        what = f"Failed to move {filename} to {target_subfolder}"
+        return await self._move_to_free_name(folder, dest_prefix, filename, what)
 
-    async def delete_file_with_sidecar(self, folder: str, filename: str) -> None:
-        """Delete an image, then its sidecar; an S3 error answer on the sidecar is ignored.
+    async def move_between_folders(self, src_folder: str, dst_folder: str, filename: str) -> None:
+        """Move an image and its sidecar between two full folder prefixes, never under another name.
 
-        The cached thumbnail is invalidated even if the delete fails.
+        Both folders are locked: the source may itself be a curation folder, where a late retry of
+        our delete would hit an image that was just stored under the freed name.
 
         Raises:
-            StorageError: The image delete failed, or the store could not be reached.
+            StorageConflictError: The destination has the name, its stem or its sidecar. Nothing was written.
+            StorageError: A listing, copy or delete failed after retries. The copies are removed
+                again unless a source delete was attempted.
+        """
+        what = f"Failed to move {filename}"
+        # Sorted, so that two opposite moves cannot wait for each other.
+        first, second = sorted((src_folder.strip("/"), dst_folder.strip("/")))
+        if first == second:
+            raise StorageError(f"{what}: the destination is the source folder")
+        async with self._folder_lock(first), self._folder_lock(second):
+            source = await self._list_stem(src_folder, filename, what)
+            taken = await self._list_stem(dst_folder, filename, what)
+            if filename in taken:
+                raise StorageConflictError(f"{what}: the name exists", reason="exists")
+            if _stem(filename) in map(_stem, taken):
+                raise StorageConflictError(f"{what}: the name is shared", reason="shared_name")
+            await self._move_image(src_folder, dst_folder, filename, filename, source, what, undo=True)
+
+    async def names_with_stem(self, folder: str, filename: str) -> list[str]:
+        """Names directly in ``folder`` with the stem of ``filename``: images and the sidecar, freshly listed.
+
+        Raises:
+            StorageError: The listing failed after retries.
+        """
+        names = await self._list_stem(folder, filename, f"Failed to list the names like {filename}")
+        return [name for name in names if _stem(name) == _stem(filename)]
+
+    async def delete_file_with_sidecar(self, folder: str, filename: str) -> DeleteOutcome:
+        """Delete an image's sidecar, unless another image shares it, and then the image.
+
+        One listing decides; an absent image deletes nothing. The cached thumbnail is
+        invalidated even if the delete fails.
+
+        Raises:
+            StorageError: The listing or a delete failed after retries; the image is deleted last.
         """
         key = self._key(folder, filename)
         what = f"Failed to delete {filename}"
         try:
+            names = await self._list_stem(folder, filename, what)
+            if filename not in names:
+                return DeleteOutcome(found=False, sidecar_removed=False)
+            remove_sidecar = f"{_stem(filename)}.txt" in names and not _shares_stem(filename, names)
+            if remove_sidecar:
+                try:
+                    await self._delete_key(self._sidecar_key(folder, filename), what)
+                except StorageError as exc:
+                    if not _says_missing(exc):
+                        raise
             await self._delete_key(key, what)
-            try:
-                await self._delete_key(self._sidecar_key(folder, filename), what)
-            except StorageError as exc:
-                if not isinstance(exc.__cause__, ClientError):
-                    raise
+            return DeleteOutcome(found=True, sidecar_removed=remove_sidecar)
         finally:
             self.invalidate_thumbnail(key)
 

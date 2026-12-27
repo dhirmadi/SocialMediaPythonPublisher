@@ -435,6 +435,7 @@ class _StubService:
 
     def __init__(self, storage: Any) -> None:
         self.storage = storage
+        self._tenant = "default"  # PUB-107: the stem lock of the library writes is keyed on it
         self.config = SimpleNamespace(
             # Non-None -> library routes are available; the value itself is unused.
             managed=SimpleNamespace(bucket="bucket"),
@@ -556,7 +557,8 @@ def matrix_client(
 def _send(client: TestClient, route: AdminRoute, headers: dict[str, str]) -> Any:
     kwargs: dict[str, Any] = {"headers": headers}
     if route.shaping.get("upload"):
-        kwargs["files"] = {"file": ("img.png", _png_bytes(), "image/png")}
+        # Not img.png: that shares the stem of the stored img.jpg, which an upload may not (PUB-107 AC10).
+        kwargs["files"] = {"file": ("new.png", _png_bytes(), "image/png")}
     if "json" in route.shaping:
         kwargs["json"] = route.shaping["json"]
     return client.request(route.method, route.url, **kwargs)

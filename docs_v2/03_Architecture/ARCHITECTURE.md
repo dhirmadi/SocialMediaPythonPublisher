@@ -50,7 +50,22 @@ Storage:
 - download_image(folder, filename) -> bytes
 - get_temporary_link(folder, filename) -> str
 - get_thumbnail(folder, filename, size, format) -> bytes (server-side thumbnail, Feature 018)
-- archive_image(folder, filename, archive_folder) -> None
+- archive_image(folder, filename, archive_folder) -> str  (the stored filename)
+- move_image_with_sidecars(folder, filename, target_subfolder) -> str  (the stored filename)
+- delete_file_with_sidecar(folder, filename) -> DeleteOutcome(found, sidecar_removed)
+- move_between_folders(src_folder, dst_folder, filename) -> None  (library move; never renames)
+
+Moves and deletes (PUB-107):
+- Archive, keep and remove never overwrite. A name is taken when the destination holds an image or a `.txt`
+  file with the same stem. The image and its caption are then stored under the smallest free number:
+  `image-2.jpg` and `image-2.txt`. Repeating a failed move reuses the copy it left,
+  unless that would give another image with the same stem a caption.
+- Every copy comes before the first delete. The caption file is deleted before the image.
+- A caption file that another image with the same stem uses stays in the source folder.
+- A library move does not rename. It refuses a taken name. If it fails before the first source delete, it
+  removes the copies it made.
+- Publish, keep, remove, delete, upload, library delete and library move share one lock per tenant and stem.
+  The lock covers this process only. Choosing a destination name and copying to it also holds a lock per folder.
 
 AI:
 - VisionAnalyzer.analyze(url_or_bytes) -> ImageAnalysis(caption, tags, mood, nsfw_flags)
@@ -86,9 +101,12 @@ cookie is unchanged. `/docs`, `/redoc` and `/openapi.json` are not served at all
 - `GET /api/images/random` → ImageResponse (random image with metadata, includes `thumbnail_url`; `temp_url`, the link to the stored original, is set for admin sessions and `null` otherwise)
 - `GET /api/images/{filename}/thumbnail` → JPEG thumbnail bytes (fast preview, Feature 018)
 - `POST /api/images/{filename}/analyze` → AnalysisResponse (run AI analysis). #147: `platform_captions` carries one caption per enabled platform and is the field to read. The legacy scalar `caption` is now **the email caption when email is enabled** (it was the first platform's), so a machine client that reads `caption` for Telegram gets a text trimmed to email's 240-character limit — read `platform_captions["telegram"]` instead. After a publish, both fields serve what that run submitted (`caption_submitted` in the sidecar) in preference to the AI's `caption_generated`.
-- `POST /api/images/{filename}/publish` → PublishResponse (publish to platforms); `409` when a publish for the same image is already running in this process, or (no `DATABASE_URL`) when the image is already in the posted set (#139); `400` when `captions` does not cover exactly the enabled platforms (#147 — enforced in `WebImageService.publish_image`, not only in the route, so every caller gets the same refusal)
-- `POST /api/images/{filename}/keep` → CurationResponse (move to keep folder)
-- `POST /api/images/{filename}/remove` → CurationResponse (move to remove folder)
+- `POST /api/images/{filename}/publish` → PublishResponse (publish to platforms); `409` when a publish or another operation on the same image, or on an image with the same stem, is already running in this process (PUB-107), or (no `DATABASE_URL`) when the image is already in the posted set (#139); `400` when `captions` does not cover exactly the enabled platforms (#147 — enforced in `WebImageService.publish_image`, not only in the route, so every caller gets the same refusal)
+- `POST /api/images/{filename}/keep` → CurationResponse (move to keep folder; a taken name gets a number)
+- `POST /api/images/{filename}/remove` → CurationResponse (move to remove folder; a taken name gets a number)
+- `POST /api/images/{filename}/delete` → CurationResponse (delete the caption file, then the image)
+  Keep, remove and delete answer `409` "Publish already in progress" when a publish, an upload or another
+  operation holds the image or its stem. Nothing is written (PUB-107)
 - `GET /api/config/features` → dict (high-level feature flags; `storage_provider` is always `managed`)
 - `GET /api/config/publishers` → dict[str, bool] (platform enablement state; keys `telegram`, `email` — PUB-089 dropped `instagram`)
 - `GET /api/config/web_ui_text` → dict (i18n UI text from static config)
@@ -100,20 +118,34 @@ cookie is unchanged. `/docs`, `/redoc` and `/openapi.json` are not served at all
 - `GET /health` → {"status": "ok"} (legacy/compat)
 
 Admin Library API (PUB-031):
+
+Common answers (PUB-107):
+- `409` carries the header `X-Conflict-Reason`: `exists` (the filename is taken), `shared_name` (another image or a
+  caption file has the same stem) or `busy` (another operation on this image or stem is in progress; retry later).
+  Nothing is written.
+- `503` on any storage fault. The answer never contains the storage error. Retry the request.
+
 - `GET /api/library/objects` → LibraryListResponse (paginated object list; query params: prefix, cursor, limit)
 - `POST /api/library/upload` → LibraryUploadResponse (multipart upload; MIME allowlist, 20 MB limit, rate limited).
   Query param `overwrite` (bool, default false). 415 when the name's suffix is not `.jpg`/`.jpeg`/`.png`
   — checked before the image decode, so JPEG bytes cannot be written under a sidecar `.txt` name;
-  409 when the name already exists and `overwrite` is not set (PUB-048 AC8/AC9);
+  409 `exists` when the name already exists and `overwrite` is not set (PUB-048 AC8/AC9);
+  409 `shared_name` when another image has the same stem, also with `overwrite`; 409 `busy` (PUB-107);
   503 when storage cannot say whether the name exists and `overwrite` is not set — nothing is written, retry (PUB-063)
 - `DELETE /api/library/objects/{filename}` → LibraryDeleteResponse (delete image + sidecar). 404 unless the
-  name has an image suffix **and** is in the root listing — a raw sidecar key cannot be deleted (PUB-048 AC10)
+  name has an image suffix **and** is in the root listing — a raw sidecar key cannot be deleted (PUB-048 AC10).
+  The caption file is deleted first. It stays, with `sidecar_deleted: false`, when another image has the same stem.
+  When its delete fails, the answer is 503 and the image stays. 409 `busy` (PUB-107)
 - `POST /api/library/objects/{filename}/move` → LibraryMoveResponse (move to keep/remove/archive/root).
   Body field `source_folder` (same four values, default `root`) selects the source prefix; the sidecar follows it.
-  400 when the resolved source and target keys are equal, 409 when the destination name already exists
+  400 when the resolved source and target keys are equal, 409 `exists` when the destination name already exists
   (no overwrite flag — delete the destination first), 404 when a non-root source object is missing or is not
   an image key, 503 when storage cannot say whether the destination name exists (PUB-063).
-  Every refusal happens before any copy or delete (PUB-048 AC6/AC7/AC11)
+  409 `shared_name` when the destination holds an image or a caption file with the same stem; 409 `busy` (PUB-107).
+  Every 400, 404 and 409 comes before any copy or delete (PUB-048 AC6/AC7/AC11).
+  A 503 can follow a partial move: before the first source delete the copies are removed again; after it nothing
+  is removed, so both folders can hold the image. Then keep the destination copy, which is complete, and
+  remove the source copy, whose caption may be gone
 
 ## 4. Execution Model
 - Async entrypoint; wrap blocking SDK methods with `asyncio.to_thread`.

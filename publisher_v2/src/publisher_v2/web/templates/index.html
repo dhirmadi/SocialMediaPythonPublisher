@@ -1902,7 +1902,7 @@
           progress: 0,
           retries: 0,
           error: null,
-          noRetry: false,     // true when a retry can never succeed (the file already exists)
+          noRetry: false,     // true when a retry can never succeed (the name is taken)
         });
       }
       // A pick the client rejects entirely changes nothing (the "Skipped" toasts above say why).
@@ -2088,6 +2088,7 @@
             reject({
               is429: false,
               status: xhr.status,
+              conflict: xhr.getResponseHeader("X-Conflict-Reason"),
               message: textDetail(body) || `Upload failed (${xhr.status})`,
             });
           }
@@ -2117,9 +2118,11 @@
             await new Promise(r => setTimeout(r, backoff));
           } else {
             entry.status = "failed";
-            // Upload's only 409 is "already exists"; the server's text names an option this page lacks.
-            entry.noRetry = err.status === 409;
-            entry.error = entry.noRetry ? UPLOAD_EXISTS_MESSAGE : (err.message || "Upload failed");
+            // A retry only helps when the image was busy. For "exists" the server's text names an
+            // option this page lacks.
+            const conflict = err.status === 409 ? (err.conflict || "exists") : null;
+            entry.noRetry = conflict !== null && conflict !== "busy";
+            entry.error = conflict === "exists" ? UPLOAD_EXISTS_MESSAGE : (err.message || "Upload failed");
             try { renderUploadQueue(); } catch (_) { /* error boundary */ }
             return;
           }

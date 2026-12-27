@@ -1287,14 +1287,16 @@ class WorkflowOrchestrator:
             ):
                 archive_start = now_monotonic()
                 try:
-                    await self.storage.archive_image(
+                    stored_as = await self.storage.archive_image(
                         self.config.storage_paths.image_folder,
                         selected_image,
                         self.config.storage_paths.archive_folder,
                     )
                     archived = True
                     if self._catalog_hooks is not None:
-                        await self._catalog_hooks.moved(selected_image, source="root", target="archive")
+                        await self._catalog_hooks.moved(
+                            selected_image, source="root", target="archive", stored_as=stored_as
+                        )
                 except Exception:
                     # Idempotent archive: a previous run may have already moved
                     # the file (state-saved-then-crash before archive completed
@@ -1710,8 +1712,8 @@ class WorkflowOrchestrator:
         action: str,
         preview_mode: bool = False,
         dry_run: bool = False,
-    ) -> None:
-        """Internal helper for Keep/Remove-style curation actions.
+    ) -> str:
+        """Internal helper for Keep/Remove-style curation actions; returns the stored filename.
 
         When preview_mode or dry_run is True, this prints a human-readable
         description of the intended move and performs no storage operations.
@@ -1733,7 +1735,7 @@ class WorkflowOrchestrator:
                 source_folder=source_folder,
                 target_subfolder=target_subfolder,
             )
-            return
+            return filename
 
         # Live move via a server-side storage move.
         log_json(
@@ -1745,16 +1747,18 @@ class WorkflowOrchestrator:
             source_folder=source_folder,
             target_subfolder=target_subfolder,
         )
-        await self.storage.move_image_with_sidecars(source_folder, filename, target_subfolder)
+        stored_as = await self.storage.move_image_with_sidecars(source_folder, filename, target_subfolder)
         log_json(
             self.logger,
             logging.INFO,
             "workflow_curation_complete",
             image=filename,
+            stored_as=stored_as,
             action=action,
             source_folder=source_folder,
             target_subfolder=target_subfolder,
         )
+        return stored_as
 
     async def keep_image(
         self,
@@ -1766,7 +1770,7 @@ class WorkflowOrchestrator:
         """Move an image (and its sidecars) into the configured keep folder."""
         if not self.config.features.keep_enabled:
             raise StorageError("Keep feature is disabled via FEATURE_KEEP_CURATE toggle")
-        await self._curate_image(
+        stored_as = await self._curate_image(
             filename=filename,
             target_subfolder=self.config.storage_paths.folder_keep,
             action="keep",
@@ -1774,7 +1778,7 @@ class WorkflowOrchestrator:
             dry_run=dry_run,
         )
         if self._catalog_hooks is not None and not preview_mode and not dry_run:
-            await self._catalog_hooks.moved(filename, source="root", target="keep")
+            await self._catalog_hooks.moved(filename, source="root", target="keep", stored_as=stored_as)
 
     async def remove_image(
         self,

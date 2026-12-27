@@ -25,6 +25,14 @@ class FileMetadata:
     size: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class DeleteOutcome:
+    """What ``delete_file_with_sidecar`` found and removed (PUB-107)."""
+
+    found: bool
+    sidecar_removed: bool
+
+
 class ThumbnailSize(StrEnum):
     """Protocol-level thumbnail sizes matching the web API's ThumbnailSizeParam."""
 
@@ -118,31 +126,31 @@ class StorageProtocol(Protocol):
         """
         ...
 
-    async def archive_image(self, folder: str, filename: str, archive_folder: str) -> None:
-        """Move the image and its sidecar out of ``folder`` into ``archive_folder``.
+    async def archive_image(self, folder: str, filename: str, archive_folder: str) -> str:
+        """Move the image and its sidecar into ``archive_folder``; return the stored filename.
 
-        Server-side move; nothing is deleted before every copy succeeded. Only a
-        missing sidecar is tolerated: any other image or sidecar failure raises
-        ``StorageError``. Must never be called from preview mode.
+        Never overwrites: a taken name gets a suffix (``image-2.jpg``), and a repeated
+        call reuses the copy an earlier failed one left (PUB-107). Nothing is deleted
+        before every copy succeeded, and a sidecar another image uses stays. Only a
+        missing sidecar is tolerated: any other failure raises ``StorageError``, as does
+        a destination equal to ``folder``. Must never be called from preview mode.
         """
         ...
 
-    async def move_image_with_sidecars(self, folder: str, filename: str, target_subfolder: str) -> None:
+    async def move_image_with_sidecars(self, folder: str, filename: str, target_subfolder: str) -> str:
         """Move the image and its .txt sidecar into ``target_subfolder`` under ``folder``.
 
-        Backs the curation actions (Keep/Remove) and archiving. The destination
-        is created if needed. Nothing is deleted before every copy succeeded.
-        Only a missing sidecar is tolerated: any other image or sidecar failure
-        raises ``StorageError``.
+        Backs the curation actions (Keep/Remove). Follows the same rules as
+        ``archive_image`` and also returns the stored filename.
         """
         ...
 
-    async def delete_file_with_sidecar(self, folder: str, filename: str) -> None:
-        """Permanently delete the image and its .txt sidecar.
+    async def delete_file_with_sidecar(self, folder: str, filename: str) -> DeleteOutcome:
+        """Permanently delete the image and its .txt sidecar; report what was found and removed.
 
-        Destructive and not undoable — no trash, no restore. An S3 error answer on
-        the sidecar delete is ignored; a failed image delete, or a store that cannot
-        be reached for either delete, raises ``StorageError``.
+        Destructive and not undoable — no trash, no restore. The sidecar goes first, and
+        stays when another image shares the stem. An absent image deletes nothing and is
+        not an error. A refused sidecar or image delete raises ``StorageError``.
         """
         ...
 
@@ -261,5 +269,24 @@ class ObjectStorageProtocol(Protocol):
         Costs at least two metered requests (each retry is metered) and invalidates
         cached thumbnails for both keys. Raises ``StorageError``, or ``StorageNotSupportedError`` on
         backends without object-level access.
+        """
+        ...
+
+    async def names_with_stem(self, folder: str, filename: str) -> list[str]:
+        """Names directly in ``folder`` with exactly the stem of ``filename``: images and the .txt sidecar.
+
+        Reads a fresh listing; each page is one metered request. Raises ``StorageError``
+        on failure, or ``StorageNotSupportedError`` on backends without object-level access.
+        """
+        ...
+
+    async def move_between_folders(self, src_folder: str, dst_folder: str, filename: str) -> None:
+        """Move the image and its .txt sidecar between two full folder prefixes (PUB-107).
+
+        Never renames: raises ``StorageConflictError`` before any write when the destination
+        holds the name, another image with its stem, or a sidecar for it. A failure before the
+        first source delete removes the copies this call made. A sidecar another image uses is
+        copied and stays. Raises ``StorageError`` on any other failure, or
+        ``StorageNotSupportedError`` on backends without object-level access.
         """
         ...

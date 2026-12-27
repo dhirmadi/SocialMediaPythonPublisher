@@ -271,3 +271,16 @@ async def test_a_hung_hook_call_is_cut_off_with_a_warning() -> None:
         )
         await asyncio.wait_for(hooks.record_analysis("a.jpg", vision_result(), data=image("red")), timeout=5)
         assert await catalog_rows(factory) == [], "nothing was written"
+
+
+async def test_pub107_moved_with_a_stored_name_leaves_the_original_name_alone() -> None:
+    """PUB-107 AC24: ``stored_as`` names the row at the destination; the row that has the original name stays."""
+    body, other = image("red"), image("blue")
+    async with memory_db() as factory:
+        await seed_row(factory, folder="Photos", filename="a.jpg", body=body)
+        await seed_row(factory, folder="Photos/keep", filename="a.jpg", body=other)
+
+        await _hooks(_store(factory)).moved("a.jpg", source="root", target="keep", stored_as="a-2.jpg")
+
+        rows = {(r.folder, r.filename): r.sha256 for r in await catalog_rows(factory)}
+        assert rows == {("Photos/keep", "a.jpg"): sha256(other), ("Photos/keep", "a-2.jpg"): sha256(body)}

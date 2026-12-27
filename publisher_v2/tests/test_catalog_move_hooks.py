@@ -71,8 +71,9 @@ class _Storage(BaseDummyStorage):
         super().__init__(images=images or ["test.jpg"], content=BODY)
         self.deleted: list[str] = []
 
-    async def delete_file_with_sidecar(self, folder: str, filename: str) -> None:
+    async def delete_file_with_sidecar(self, folder: str, filename: str) -> SimpleNamespace:
         self.deleted.append(filename)
+        return SimpleNamespace(found=True, sidecar_removed=False)  # the fields of DeleteOutcome (PUB-107)
 
 
 def _library_service(s3: CatalogS3, hooks: Any) -> Any:
@@ -83,6 +84,7 @@ def _library_service(s3: CatalogS3, hooks: Any) -> Any:
         catalog_hooks=hooks,
         invalidate_image_listing=lambda: None,
         ensure_known_image=AsyncMock(return_value=None),
+        _tenant=TENANT,  # PUB-107: the stem lock is keyed on (tenant, stem)
     )
 
 

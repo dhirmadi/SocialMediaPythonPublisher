@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from caption_pipeline_fakes import make_app_config, stub_ai_service
 
@@ -11,8 +13,9 @@ class _DummyStorage:
     def __init__(self) -> None:
         self.delete_calls: list[tuple[str, str]] = []
 
-    async def delete_file_with_sidecar(self, folder: str, filename: str) -> None:
+    async def delete_file_with_sidecar(self, folder: str, filename: str) -> SimpleNamespace:
         self.delete_calls.append((folder, filename))
+        return SimpleNamespace(found=True, sidecar_removed=False)  # the fields of DeleteOutcome (PUB-107)
 
 
 @pytest.mark.asyncio

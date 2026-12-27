@@ -11,6 +11,7 @@ credentials behind them are resolved on first use.
 """
 
 import asyncio
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -20,6 +21,7 @@ import random
 import time
 import urllib.parse
 from collections import OrderedDict, deque
+from collections.abc import AsyncIterator
 from typing import Any, cast
 from weakref import WeakKeyDictionary
 
@@ -185,20 +187,22 @@ def _select_voice_examples(
 _PUBLISH_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, OrderedDict[tuple[str, str], asyncio.Lock]] = (
     WeakKeyDictionary()
 )
-# One lock per (tenant, image) ever published would grow for the life of the
+# PUB-107: keyed on the stem, because images that share one share a caption file. Curation,
+# upload and the library routes take the same lock through ``image_lock``.
+# One lock per (tenant, stem) ever used would grow for the life of the
 # process, so old idle ones are dropped; a held lock is never evicted, since the
 # next arrival would then build a fresh one and the serialization would be lost.
 _PUBLISH_LOCK_MAX_KEYS = 1024
 
 
 def _publish_lock(tenant: str, filename: str) -> asyncio.Lock:
-    """Per-(tenant, image) publish lock, scoped to the running event loop."""
+    """The (tenant, stem of ``filename``) publish lock, scoped to the running event loop."""
     loop = asyncio.get_running_loop()
     per_loop = _PUBLISH_LOCKS.get(loop)
     if per_loop is None:
         per_loop = OrderedDict()
         _PUBLISH_LOCKS[loop] = per_loop
-    key = (tenant, filename)
+    key = (tenant, os.path.splitext(filename)[0])
     lock = per_loop.get(key)
     if lock is None:
         lock = asyncio.Lock()
@@ -209,6 +213,20 @@ def _publish_lock(tenant: str, filename: str) -> asyncio.Lock:
             continue
         del per_loop[stale]
     return lock
+
+
+@contextlib.asynccontextmanager
+async def image_lock(tenant: str, filename: str) -> AsyncIterator[None]:
+    """Hold the publish lock of ``filename``'s stem; raises ``PublishInProgressError`` at once when it is held.
+
+    It fails fast instead of queueing: a publish can run for minutes, and the caller would hit a
+    proxy timeout first.
+    """
+    lock = _publish_lock(tenant, filename)
+    if lock.locked():
+        raise PublishInProgressError(f"Another operation on {filename} is in progress")
+    async with lock:
+        yield
 
 
 class WebImageService:
@@ -799,17 +817,18 @@ class WebImageService:
         """PUB-048 (AC7): existence check for an image outside the root listing.
 
         ``ensure_known_image`` only ever consults the root folder listing, so a
-        move whose source is keep/remove/archive needs a direct ``head_object``.
+        move whose source is keep/remove/archive needs its own existence check.
         The suffix gate is deliberately the same one ``ensure_known_image``
         applies: ``.txt`` sidecars live next to images in every folder this
         reaches, and an existence-only check would make a raw sidecar key
-        addressable. Raises FileNotFoundError (mapped to 404).
+        addressable. Raises FileNotFoundError (mapped to 404), or StorageError when
+        storage cannot say whether the image exists (PUB-107).
         """
         if not filename or not filename.lower().endswith(self._IMAGE_SUFFIXES):
             raise FileNotFoundError(f"Image {filename} not found")
         storage = cast(ObjectStorageProtocol, self.storage)
         key = f"{folder.strip('/')}/{filename}".lstrip("/")
-        if await storage.head_object(key) is None:
+        if not await storage.object_exists(key):
             raise FileNotFoundError(f"Image {filename} not found")
 
     async def get_image_details(self, filename: str) -> ImageResponse:
@@ -1356,20 +1375,17 @@ class WebImageService:
         execute_kwargs: dict[str, Any] = {"caption_override": caption_override}
         if caption_overrides:
             execute_kwargs["caption_overrides"] = caption_overrides
-        lock = _publish_lock(self._tenant, filename)
-        if lock.locked():
-            # Fail fast instead of queueing behind a publish that can run for
-            # minutes — the caller would otherwise hit a proxy timeout while the
-            # first publish is still working.
+        try:
+            async with image_lock(self._tenant, filename):
+                result = await orchestrator.execute(
+                    select_filename=filename,
+                    dry_publish=False,
+                    preview_mode=False,
+                    **execute_kwargs,
+                )
+        except PublishInProgressError:
             log_json(self.logger, logging.INFO, "web_publish_already_in_progress", image=filename)
-            raise PublishInProgressError(f"A publish for {filename} is already in progress")
-        async with lock:
-            result = await orchestrator.execute(
-                select_filename=filename,
-                dry_publish=False,
-                preview_mode=False,
-                **execute_kwargs,
-            )
+            raise
         if result.error and result.error.startswith(ALREADY_PUBLISHED_ERROR):
             # #139: no publish store, and this image is already in the posted set.
             log_json(self.logger, logging.INFO, "web_publish_already_published", image=filename)
@@ -1393,6 +1409,18 @@ class WebImageService:
             any_success=any_success,
         )
 
+    @contextlib.asynccontextmanager
+    async def _curating(self, filename: str) -> AsyncIterator[None]:
+        """Hold the image's lock, and drop the cached listing afterwards, also after a failure.
+
+        PUB-092: a photo that left the folder must not stay in the listing (or keep a trusted v).
+        """
+        async with image_lock(self._tenant, filename):
+            try:
+                yield
+            finally:
+                self.invalidate_image_listing()
+
     async def keep_image(self, filename: str) -> CurationResponse:
         """Keep the specified image by moving it (and its sidecars) into the configured keep folder."""
         await self.ensure_known_image(filename)
@@ -1406,13 +1434,8 @@ class WebImageService:
             raise PermissionError("Keep feature is disabled via FEATURE_KEEP_CURATE toggle")
 
         orchestrator = await self._ensure_orchestrator()
-        await orchestrator.keep_image(
-            filename,
-            preview_mode=False,
-            dry_run=False,
-        )
-        # PUB-092: the photo left the folder; it must not stay in the listing (or keep a trusted v).
-        self.invalidate_image_listing()
+        async with self._curating(filename):
+            await orchestrator.keep_image(filename, preview_mode=False, dry_run=False)
 
         dest = self.config.storage_paths.folder_keep or ""
         return CurationResponse(
@@ -1435,13 +1458,8 @@ class WebImageService:
             raise PermissionError("Remove feature is disabled via FEATURE_REMOVE_CURATE toggle")
 
         orchestrator = await self._ensure_orchestrator()
-        await orchestrator.remove_image(
-            filename,
-            preview_mode=False,
-            dry_run=False,
-        )
-        # PUB-092: the photo left the folder; it must not stay in the listing (or keep a trusted v).
-        self.invalidate_image_listing()
+        async with self._curating(filename):
+            await orchestrator.remove_image(filename, preview_mode=False, dry_run=False)
 
         dest = self.config.storage_paths.folder_remove or ""
         return CurationResponse(
@@ -1467,13 +1485,8 @@ class WebImageService:
             raise PermissionError("Delete feature is disabled via FEATURE_DELETE toggle")
 
         orchestrator = await self._ensure_orchestrator()
-        await orchestrator.delete_image(
-            filename,
-            preview_mode=False,
-            dry_run=False,
-        )
-        # PUB-092: the photo left the folder; it must not stay in the listing (or keep a trusted v).
-        self.invalidate_image_listing()
+        async with self._curating(filename):
+            await orchestrator.delete_image(filename, preview_mode=False, dry_run=False)
 
         return CurationResponse(
             filename=filename,
