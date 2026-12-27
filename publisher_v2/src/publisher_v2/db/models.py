@@ -147,9 +147,10 @@ class ImageCatalog(Base):
 class PublishRecord(Base):
     """Per-tenant, per-content-hash, per-platform publish state and lease (#85).
 
-    ``status`` lifecycle: leased → published | failed | unknown.
-    ``failed`` rows are re-leasable; ``unknown`` (e.g. publish timeout — the
-    upload may have completed) are never retried automatically.
+    ``status`` lifecycle: leased → unknown (just before the send) → published |
+    failed | unknown. ``failed`` (certainly not delivered) rows are re-leasable;
+    ``unknown`` (possibly delivered: a timeout, a lost connection, or a run that
+    died while sending) are never retried automatically.
     """
 
     __tablename__ = "pv2_publish_record"

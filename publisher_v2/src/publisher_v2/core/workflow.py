@@ -17,6 +17,7 @@ import os
 import random
 import tempfile
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -37,6 +38,7 @@ from publisher_v2.core.exceptions import (
     StorageError,
     VisionReplyError,
 )
+from publisher_v2.core.graceful_stop import GracefulStop
 from publisher_v2.core.models import CaptionSpec, ImageAnalysis, PublishResult, WorkflowResult
 from publisher_v2.services.ai import AIService
 from publisher_v2.services.flow_pick import PickOutcome, pick_order
@@ -77,6 +79,50 @@ class _ImageSelection:
     pick_reason: str | None = None
 
 
+@dataclasses.dataclass(slots=True)
+class _HeldBack:
+    """PUB-109: the images automatic selection passes over until an operator confirms a delivery."""
+
+    blocked: set[str]
+    #: Image name -> the hash its publish rows are stored under.
+    skipped: dict[str, str] = dataclasses.field(default_factory=dict)
+
+    def holds(self, name: str, key: str) -> bool:
+        """Whether ``name`` is held back under ``key`` (content hash or SHA-256); notes it when so."""
+        if not key or key not in self.blocked:
+            return False
+        self.skipped[name] = key
+        return True
+
+    def nothing_left_error(self) -> str:
+        """The selection error when no candidate remains."""
+        if self.skipped:
+            return f"No new images to post ({len(self.skipped)} awaiting a delivery check)"
+        return "No new images to post (all duplicates)"
+
+
+@dataclasses.dataclass(slots=True)
+class _RunLease:
+    """The publish rows one run holds. Never shared between runs of an orchestrator (PUB-109)."""
+
+    content_hash: str = ""
+    #: #139: platform -> the ``leased_at`` this run stamped, used to fence its marks.
+    tokens: dict[str, datetime] = dataclasses.field(default_factory=dict)
+    #: #139: platforms whose row is still ``leased``; nothing was sent to them.
+    pending: set[str] = dataclasses.field(default_factory=set)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _PlannedSend:
+    """One publisher call, worked out completely before anything is marked or sent."""
+
+    publisher: Publisher
+    image_path: str
+    text: str
+    context: dict[str, Any]
+    timeout: float
+
+
 # #139: prefix of the WorkflowResult.error a run returns when the file-based
 # posted state (no publish store) refuses a re-publish. The web layer maps it to
 # a 409 so the operator sees the reason instead of an empty result set.
@@ -87,6 +133,54 @@ _VARIANT_FAILED = "variant render failed"
 
 # PublishResult.error for a platform the model wrote no usable caption for.
 NO_VALID_CAPTION = "no valid caption"
+
+# PublishResult.error for a platform that was not sent because its row could not be marked first.
+_NOT_STARTED = "publish not started: the publish record could not be updated"
+
+# Row error between the mark before the send and the outcome (PUB-109).
+_SEND_STARTED = "send started; outcome not recorded"
+
+# PUB-109: the part of the time after a cancel that publishers get to stop in. The rest is for
+# recording the outcomes.
+_STOP_SHARE = 0.5
+
+
+def _row_status(result: PublishResult) -> str:
+    """The publish-record status of one result: only a certain failure may be sent again."""
+    if result.success:
+        return "published"
+    return "unknown" if result.ambiguous else "failed"
+
+
+def _cancelled_result(platform: str) -> PublishResult:
+    return PublishResult(success=False, platform=platform, error="publish cancelled", ambiguous=True)
+
+
+async def _run_send(send: _PlannedSend) -> PublishResult:
+    """Call one publisher and turn every way it can end into a result.
+
+    A send that was cut short, by its timeout or by a cancel, may have been delivered: a cancelled
+    ``to_thread`` upload goes on in its thread. Only an error the publisher raised by itself is a
+    certain failure.
+    """
+    platform = send.publisher.platform_name
+    timeout = asyncio.timeout(send.timeout)
+    try:
+        async with timeout:
+            return await send.publisher.publish(send.image_path, send.text, context=send.context)
+    except asyncio.CancelledError:
+        # The task belongs to the run, which waits for this result.
+        return _cancelled_result(platform)
+    except Exception as exc:  # publishers must not raise; one that does must not stop the others
+        if timeout.expired() or isinstance(exc, TimeoutError):
+            return PublishResult(success=False, platform=platform, error="publish timeout", ambiguous=True)
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            return _cancelled_result(platform)
+        from publisher_v2.services.publishers._sanitize import sanitize_publisher_error
+
+        # sanitize_publisher_error() already prepends type(exc).__name__.
+        return PublishResult(success=False, platform=platform, error=sanitize_publisher_error(exc))
 
 
 class WorkflowOrchestrator:
@@ -144,8 +238,6 @@ class WorkflowOrchestrator:
         self._image_catalog_store = image_catalog_store
         # PUB-133: test seam for the flow pick's randomness; None means a fresh ``random.Random()``.
         self._flow_rng: random.Random | None = None
-        # #139: platform -> the leased_at this run stamped, used to fence marks.
-        self._lease_tokens: dict[str, datetime] = {}
         # #143: tunables are read once, when the orchestrator is built.
         self._settings = settings if settings is not None else load_runtime_settings()
         self.logger = logging.getLogger("publisher_v2.workflow")
@@ -188,10 +280,45 @@ class WorkflowOrchestrator:
         log_json(self.logger, logging.INFO, "flow_pick", **outcome.log_fields)
         return outcome
 
+    async def _held_back_hashes(self) -> set[str]:
+        """PUB-109: hashes no enabled platform can be sent, at least one awaiting a delivery check. Read-only.
+
+        Without an answer selection goes on as if nothing were held back: the claim still refuses
+        to send such an image.
+        """
+        if self._publish_store is None:
+            return set()
+        platforms = [p.platform_name for p in self.publishers if p.is_enabled()]
+        try:
+            return await asyncio.wait_for(
+                self._publish_store.blocked_hashes(self._tenant, platforms),
+                timeout=self._settings.publish_claim_timeout_seconds,
+            )
+        except Exception as exc:  # any store error; see above
+            log_json(self.logger, logging.WARNING, "selection_blocked_query_failed", error=type(exc).__name__)
+            return set()
+
     async def _select_image(
         self, select_filename: str | None = None, respect_posted_state: bool = True
     ) -> _ImageSelection:
-        """Select the next image to publish, applying dedup logic.
+        """Select the next image to publish; an automatic pick passes over held-back images (PUB-109)."""
+        held = _HeldBack(await self._held_back_hashes() if not select_filename else set())
+        selection = await self._pick_image(select_filename, respect_posted_state, held)
+        if held.skipped:
+            # The publish records have no filename: this line links each image to its rows.
+            log_json(
+                self.logger,
+                logging.WARNING,
+                "selection_skipped_unconfirmed",
+                tenant=self._tenant,
+                images=[{"image": name, "content_hash": key} for name, key in held.skipped.items()],
+            )
+        return selection
+
+    async def _pick_image(
+        self, select_filename: str | None, respect_posted_state: bool, held: _HeldBack
+    ) -> _ImageSelection:
+        """Apply the dedup logic to the listing and download the chosen image.
 
         Uses content-hash dedup from the listing when the storage supports it,
         otherwise falls back to the legacy SHA256-only path (test/dummy storages).
@@ -220,6 +347,13 @@ class WorkflowOrchestrator:
             posted_content_hashes = load_posted_content_hashes()
 
             if not select_filename:
+                # Dropped before the ranking, so its reason describes the image that is chosen.
+                images_with_hashes = [(n, ch) for n, ch in images_with_hashes if not held.holds(n, ch or "")]
+                if not images_with_hashes:
+                    none_left = held.nothing_left_error()
+                    return _ImageSelection(
+                        "", b"", "", "", dropbox_list_ms, elapsed_ms(selection_start), error=none_left
+                    )
                 outcome = await self._flow_order(
                     [(name, ch or "") for name, ch in images_with_hashes], image_folder, managed=True
                 )
@@ -279,7 +413,7 @@ class WorkflowOrchestrator:
                             "",
                             dropbox_list_ms,
                             elapsed_ms(selection_start),
-                            error="No new images to post (all duplicates)",
+                            error=held.nothing_left_error(),
                         )
 
                 # Prefer candidates whose content_hash is not already posted
@@ -297,7 +431,7 @@ class WorkflowOrchestrator:
                 for name, ch in non_posted + remainder:
                     blob = await self.storage.download_image(image_folder, name)
                     digest = hashlib.sha256(blob).hexdigest()
-                    if digest in posted_hashes:
+                    if digest in posted_hashes or held.holds(name, digest):
                         continue
                     selected_image = name
                     content = blob
@@ -347,7 +481,7 @@ class WorkflowOrchestrator:
                 for name in images:
                     blob = await self.storage.download_image(image_folder, name)
                     digest = hashlib.sha256(blob).hexdigest()
-                    if digest in posted_hashes:
+                    if digest in posted_hashes or held.holds(name, digest):
                         continue
                     selected_image = name
                     content = blob
@@ -362,7 +496,7 @@ class WorkflowOrchestrator:
                 "",
                 dropbox_list_ms,
                 elapsed_ms(selection_start),
-                error="No new images to post (all duplicates)",
+                error=held.nothing_left_error(),
             )
 
         selection_ms = elapsed_ms(selection_start)
@@ -386,12 +520,15 @@ class WorkflowOrchestrator:
     ) -> WorkflowResult:
         """Run the full workflow once and return its outcome.
 
-        On any exit path, leases this run took but never published are marked failed so the
+        On any exit path, leases this run took but never sent are marked failed so the
         next run can re-lease them — unless the run held them past the lease TTL, in which
         case another run may already own them and the release is left to the TTL (#139).
 
         The run uses the current request's ID; outside a request it makes one, which all lines
         logged during the run carry.
+
+        A cancelled run still records what it sent (PUB-109): it goes on for at most
+        ``publish_claim_timeout_seconds`` and then re-raises the cancellation.
 
         Args:
             select_filename: Publish this specific image instead of picking the next one.
@@ -441,9 +578,8 @@ class WorkflowOrchestrator:
         tmp_path = ""
         variant_paths: dict[str, str] = {}
         publish_results: dict[str, PublishResult] = {}
-        # #139: platforms this run holds a lease on but has not published yet.
-        pending_leases: set[str] = set()
-        lease_hash = ""
+        lease = _RunLease()
+        stop = GracefulStop(self._settings.publish_claim_timeout_seconds)
         publish_targets: list[Publisher] = []
         lease_claimed_at = 0.0
         skip_ai_stage = False
@@ -539,7 +675,7 @@ class WorkflowOrchestrator:
             # could never be published again), and a double-click paid for a full
             # vision + caption run before discovering it owned nothing.
             enabled_publishers = [p for p in self.publishers if p.is_enabled()]
-            lease_hash = selected_content_hash or selected_hash
+            lease.content_hash = selected_content_hash or selected_hash
             will_publish = (
                 self.config.features.publish_enabled
                 and bool(enabled_publishers)
@@ -548,21 +684,20 @@ class WorkflowOrchestrator:
                 and not preview_mode
             )
             publish_targets = list(enabled_publishers)
-            if will_publish and self._publish_store is not None and lease_hash:
+            if will_publish and self._publish_store is not None and lease.content_hash:
                 # Stamped before the claim round-trip so the release fence below
                 # can only ever over-estimate how fresh this run's lease is.
                 lease_claimed_at = now_monotonic()
                 # PUB-086 (#315): the claim commits one lease row per platform, so a
                 # cancellation or the claim's own timeout landing mid-claim used to
                 # strand the rows already committed. The store records each token
-                # into claimed_tokens as it leases, and the claim runs as a shielded
+                # into lease.tokens as it leases, and the claim runs as a shielded
                 # task: on cancel — however many times — wait for it to finish
                 # (bounded by publish_claim_timeout_seconds), hand what it leased to
                 # the finally below for a token-fenced release, then re-raise.
-                claimed_tokens: dict[str, datetime] = {}
                 claim = asyncio.create_task(
                     self._claim_publish_targets(
-                        lease_hash, enabled_publishers, publish_results, correlation_id, claimed_tokens
+                        lease.content_hash, enabled_publishers, publish_results, correlation_id, lease.tokens
                     )
                 )
                 try:
@@ -574,8 +709,7 @@ class WorkflowOrchestrator:
                     while not claim.done():
                         with contextlib.suppress(asyncio.CancelledError):
                             await asyncio.wait({claim})
-                    self._lease_tokens.update(claimed_tokens)
-                    pending_leases = set(claimed_tokens)
+                    lease.pending = set(lease.tokens)
                     # Retrieve the outcome (no "exception never retrieved"); the
                     # outer cancellation is what propagates.
                     with contextlib.suppress(PublishStoreUnavailableError, asyncio.CancelledError):
@@ -584,7 +718,7 @@ class WorkflowOrchestrator:
                 except PublishStoreUnavailableError:
                     # PUB-086 AC7: rows the claim committed before it failed are
                     # still this run's; the finally marks them failed (fenced).
-                    pending_leases = set(claimed_tokens)
+                    lease.pending = set(lease.tokens)
                     # AC8 (#186): fail closed. A store is configured but could not
                     # be reached, so nothing is leased and nothing may be published.
                     # Not re-raised: the /publish call site reads success/error off
@@ -599,7 +733,7 @@ class WorkflowOrchestrator:
                         error="publish_store_unavailable",
                         correlation_id=correlation_id,
                     )
-                pending_leases = {p.platform_name for p in publish_targets}
+                lease.pending = {p.platform_name for p in publish_targets}
                 # Nothing left to publish: skip the AI stage entirely (it only
                 # feeds the publish + sidecar path for this run).
                 skip_ai_stage = not publish_targets
@@ -1016,65 +1150,39 @@ class WorkflowOrchestrator:
                         if p.platform_name not in captionless or isinstance(p, UnavailablePublisher)
                     ]
                     variant_paths = await self._render_publish_variants(tmp_path, captioned)
-                    # #139: from here on every target gets an explicit mark, so the
-                    # finally-release must not also touch them. Cleared after variant
-                    # rendering: a failure in there still releases the leases.
-                    pending_leases = set()
+                    # Every text and timeout is worked out before anything is marked or sent: an
+                    # error here still releases every lease (#139).
                     # A platform whose variant did not render is not sent anything.
-                    rendered_targets = [p for p in publish_targets if p.platform_name in variant_paths]
-                    gathered = await asyncio.gather(
-                        *[
-                            asyncio.wait_for(
-                                p.publish(
-                                    variant_paths[p.platform_name],
-                                    format_caption(
-                                        p.platform_name,
-                                        platform_captions.get(p.platform_name, caption),
-                                        smart_hashtags=self.config.features.smart_hashtags_enabled,
-                                    ),
-                                    context=context,
-                                ),
-                                timeout=self._settings.publish_timeout_for(p.platform_name),
-                            )
-                            for p in rendered_targets
-                        ],
-                        return_exceptions=True,
-                    )
-                    publish_parallel_ms = elapsed_ms(publish_start)
-                    results_by_platform = {
-                        p.platform_name: res for p, res in zip(rendered_targets, gathered, strict=True)
+                    sends = {
+                        p.platform_name: _PlannedSend(
+                            publisher=p,
+                            image_path=variant_paths[p.platform_name],
+                            text=format_caption(
+                                p.platform_name,
+                                platform_captions.get(p.platform_name, caption),
+                                smart_hashtags=self.config.features.smart_hashtags_enabled,
+                            ),
+                            context=context,
+                            timeout=self._settings.publish_timeout_for(p.platform_name),
+                        )
+                        for p in publish_targets
+                        if p.platform_name in variant_paths
                     }
-                    for pub in publish_targets:
-                        if pub.platform_name not in results_by_platform:
-                            reason = NO_VALID_CAPTION if pub.platform_name in captionless else _VARIANT_FAILED
-                            pr = PublishResult(success=False, platform=pub.platform_name, error=reason)
-                            await self._mark_publish(lease_hash, pub.platform_name, "failed", error=reason)
-                            publish_results[pub.platform_name] = pr
-                            continue
-                        res = results_by_platform[pub.platform_name]
-                        if isinstance(res, asyncio.TimeoutError):
-                            # The cancelled to_thread upload may still complete
-                            # upstream: record as unknown, never auto-retried.
-                            pr = PublishResult(
-                                success=False,
-                                platform=pub.platform_name,
-                                error="publish timeout",
-                            )
-                            await self._mark_publish(lease_hash, pub.platform_name, "unknown", error="publish timeout")
-                        elif isinstance(res, BaseException):
-                            from publisher_v2.services.publishers._sanitize import sanitize_publisher_error
-
-                            # sanitize_publisher_error() already prepends type(exc).__name__.
-                            detail = sanitize_publisher_error(res)
-                            pr = PublishResult(success=False, platform=pub.platform_name, error=detail)
-                            await self._mark_publish(lease_hash, pub.platform_name, "failed", error=detail)
-                        else:
-                            pr = res
-                            status = "published" if res.success else "failed"
-                            await self._mark_publish(
-                                lease_hash, pub.platform_name, status, post_id=res.post_id, error=res.error
-                            )
-                        publish_results[pub.platform_name] = pr
+                    not_sent = {
+                        p.platform_name: PublishResult(
+                            success=False,
+                            platform=p.platform_name,
+                            error=NO_VALID_CAPTION if p.platform_name in captionless else _VARIANT_FAILED,
+                        )
+                        for p in publish_targets
+                        if p.platform_name not in variant_paths
+                    }
+                    outcomes = await self._publish_and_record(sends, not_sent, lease, stop)
+                    publish_results.update({p.platform_name: outcomes[p.platform_name] for p in publish_targets})
+                    # Straight after the marks: a cancel at any later step cannot lose it (PUB-109).
+                    self._save_posted(publish_results.values(), selected_hash, selected_content_hash)
+                    stop.raise_if_cancelled()
+                    publish_parallel_ms = elapsed_ms(publish_start)
                 else:
                     for p in enabled_publishers:
                         if isinstance(p, UnavailablePublisher):
@@ -1109,9 +1217,11 @@ class WorkflowOrchestrator:
             # PUB-051: the sidecar view the override update read, reused for the override angles.
             override_sidecar_view: dict[str, Any] | None = None
             override_sidecar_update_failed = False
-            # PUB-035: Update sidecar with published caption when caption_override was used
+            # PUB-035: Update sidecar with published caption when caption_override was used.
+            # PUB-109: only when this run sent it somewhere; an ambiguous send may be out there.
+            sent_now = [publish_results[p.platform_name] for p in publish_targets if p.platform_name in publish_results]
             if (
-                any_success
+                any(r.success or r.ambiguous for r in sent_now)
                 and (caption_override or overrides)
                 and not sd_caption
                 and not self.config.content.debug
@@ -1235,25 +1345,6 @@ class WorkflowOrchestrator:
                     submitted={p: platform_captions.get(p, caption) for p in published_now},
                 )
 
-            # 6. Persist "already posted" state BEFORE archive. If the process
-            # crashes between publish and archive, the next workflow run still
-            # sees the hash in the posted set and won't re-publish. The image
-            # stays in the source folder until a (manual) re-run completes
-            # archiving — preferable to double-posting on every platform.
-            # #85: with a publish store, per-platform records own retry logic —
-            # only a fully published image enters the file-based posted set, so
-            # a partial publish stays selectable for the retry run. Without a
-            # store, keep the legacy any-success semantics (file state has no
-            # per-platform granularity; not saving would double-post).
-            record_posted = all_success if self._publish_store is not None else any_success
-            if record_posted and not self.config.content.debug and not dry_publish and not preview_mode:
-                if selected_hash:
-                    with contextlib.suppress(OSError):
-                        save_posted_hash(selected_hash)
-                if selected_content_hash:
-                    with contextlib.suppress(OSError):
-                        save_posted_content_hash(selected_content_hash)
-
             # PUB-131/PUB-133 seam: a publish has succeeded and the image has not moved yet. PUB-133 records
             # the publish on the catalog row here (via self._image_catalog_store), so the archive hook below
             # must keep updating that row in place (store.move) for the column to survive.
@@ -1276,7 +1367,7 @@ class WorkflowOrchestrator:
                         error=type(exc).__name__,
                     )
 
-            # 7. Archive if any success and not debug
+            # 6. Archive if every platform succeeded and not debug
             archived = False
             if (
                 all_success
@@ -1350,6 +1441,9 @@ class WorkflowOrchestrator:
                 image_folder=self.config.storage_paths.image_folder if preview_mode else None,
                 pick_reason=sel.pick_reason if preview_mode else None,
             )
+        except asyncio.CancelledError as cancel:
+            stop.begin(cancel)  # the lease release below is limited from here on
+            raise
         finally:
             if tmp_path and os.path.exists(tmp_path):  # noqa: ASYNC240 — fast local FS check in finally cleanup
                 with contextlib.suppress(Exception):
@@ -1359,13 +1453,14 @@ class WorkflowOrchestrator:
                 if variant != tmp_path and os.path.exists(variant):  # noqa: ASYNC240 — fast local FS check
                     with contextlib.suppress(Exception):
                         os.unlink(variant)
-            # #139: any lease still pending here was never published — the run
-            # aborted (exception or early return) between lease and publish, so
-            # mark those rows failed and let the next run re-lease them. Last in
-            # the block and shielded: a cancellation delivered at this await must
-            # neither skip the temp-file cleanup above nor drop the release.
+            # #139: any lease still pending here was never sent — the run aborted
+            # (exception or early return) between lease and publish, or the mark
+            # before the send did not land (PUB-109) — so mark those rows failed and
+            # let the next run re-lease them. Last in the block and kept going
+            # through a cancel: a cancellation delivered at this await must neither
+            # skip the temp-file cleanup above nor drop the release.
             held_for = now_monotonic() - lease_claimed_at if lease_claimed_at else 0.0
-            if pending_leases and held_for >= self._settings.publish_lease_ttl_seconds:
+            if lease.pending and held_for >= self._settings.publish_lease_ttl_seconds:
                 # #139: this run held the lease past the TTL, so another run may
                 # have reclaimed it and be publishing right now. Marking it failed
                 # would make it re-leasable mid-publish. Leave it to the TTL.
@@ -1374,28 +1469,30 @@ class WorkflowOrchestrator:
                     logging.WARNING,
                     "publish_lease_release_skipped_expired",
                     correlation_id=correlation_id,
-                    platforms=sorted(pending_leases),
+                    platforms=sorted(lease.pending),
                     held_seconds=round(held_for, 1),
                 )
-                pending_leases = set()
-            if pending_leases:
-                release = asyncio.gather(
-                    *[
-                        self._mark_publish(lease_hash, platform, "failed", error="run aborted before publish (#139)")
-                        for platform in sorted(pending_leases)
-                    ]
+                lease.pending = set()
+            if lease.pending:
+                already_cancelled = stop.cancelled
+                await stop.finish(
+                    self._mark_results(
+                        lease,
+                        {
+                            platform: PublishResult(
+                                success=False, platform=platform, error="run aborted before publish (#139)"
+                            )
+                            for platform in sorted(lease.pending)
+                        },
+                    )
                 )
-                try:
-                    await asyncio.shield(release)
-                except asyncio.CancelledError:
-                    # Let the release finish (it is shielded), then re-raise:
-                    # swallowing the cancellation here turned an aborted run into
+                if not already_cancelled:
+                    # Swallowing a cancellation that landed here turned an aborted run into
                     # a normal WorkflowResult and lost an outer asyncio.timeout.
-                    await release
-                    raise
+                    stop.raise_if_cancelled()
 
             # PUB-045: flush R2 storage ops counter even in preview mode (real R2 costs).
-            # PUB-047 #185: a cancellation delivered during the shielded lease release above
+            # PUB-047 #185: a cancellation delivered during the lease release above
             # re-raises before this line, so that run's drained ops stay in the storage
             # counter until the periodic loop or the next run flushes them — the lease is
             # worth more than a few minutes of billing delay, and nothing is lost. Do not
@@ -1404,13 +1501,95 @@ class WorkflowOrchestrator:
             if meter is not None:
                 await meter.flush()
 
+    async def _publish_and_record(
+        self,
+        sends: dict[str, _PlannedSend],
+        not_sent: dict[str, PublishResult],
+        lease: _RunLease,
+        stop: GracefulStop,
+    ) -> dict[str, PublishResult]:
+        """Send to every platform in parallel and record each outcome; returns a result per platform.
+
+        PUB-109: with a store, no publisher is called before its row is ``unknown``. From there on
+        only a result of the publisher itself changes the row, so a run that dies at any moment
+        never leads to a second send.
+
+        A cancel before the first send raises: nothing went out, and the caller releases the leases.
+        A cancel after it is absorbed until the outcomes are recorded; the caller then has to call
+        ``stop.raise_if_cancelled()``.
+        """
+        results = dict(not_sent)
+        for platform, send in sends.items():
+            if isinstance(send.publisher, UnavailablePublisher):
+                # Does no I/O: reports the platform's fixed failure reason.
+                results[platform] = await send.publisher.publish(send.image_path, send.text)
+        ready = {platform: send for platform, send in sends.items() if platform not in results}
+
+        if self._publish_store is not None:
+            started = {
+                platform: PublishResult(success=False, platform=platform, error=_SEND_STARTED, ambiguous=True)
+                for platform in ready
+            }
+            marked = await stop.finish(self._mark_results(lease, {**results, **started}), share=_STOP_SHARE)
+            stop.raise_if_cancelled()
+            marked = marked or set()
+            lease.pending -= marked
+            for platform in ready.keys() - marked:
+                results[platform] = PublishResult(success=False, platform=platform, error=_NOT_STARTED)
+            ready = {platform: send for platform, send in ready.items() if platform in marked}
+
+        # No await between the first and the last task: nothing can end the run in between.
+        tasks = {platform: asyncio.create_task(_run_send(send)) for platform, send in ready.items()}
+        if not tasks:
+            return results
+        try:
+            await asyncio.wait(tasks.values())
+        except asyncio.CancelledError as cancel:
+            stop.begin(cancel)
+            for task in tasks.values():
+                task.cancel()
+            await stop.wait(tasks.values(), share=_STOP_SHARE)
+        sent = {
+            platform: task.result() if task.done() and not task.cancelled() else _cancelled_result(platform)
+            for platform, task in tasks.items()
+        }
+        if self._publish_store is not None:
+            await stop.finish(self._mark_results(lease, sent))
+        return {**results, **sent}
+
+    def _save_posted(self, results: Iterable[PublishResult], sha256: str, content_hash: str) -> None:
+        """Add the image to the file-based posted set when it must not be selected again.
+
+        #85: with a publish store, per-platform records own retry logic — only a
+        fully published image enters the set, so a partial publish stays selectable
+        for the retry run. Without a store the file has no per-platform granularity:
+        one platform that has the post, or may have it (PUB-109), is enough, because
+        not saving would double-post.
+
+        Runs before the archive step: if the process crashes in between, the next run
+        still sees the hash and won't re-publish. The image stays in the source folder
+        until a (manual) re-run completes archiving.
+        """
+        if self._publish_store is not None:
+            record = all(r.success for r in results)
+        else:
+            record = any(r.success or r.ambiguous for r in results)
+        if not record:
+            return
+        if sha256:
+            with contextlib.suppress(OSError):
+                save_posted_hash(sha256)
+        if content_hash:
+            with contextlib.suppress(OSError):
+                save_posted_content_hash(content_hash)
+
     async def _claim_publish_targets(
         self,
         lease_hash: str,
         enabled_publishers: list[Publisher],
         publish_results: dict[str, PublishResult],
         correlation_id: str,
-        claimed_tokens: dict[str, datetime] | None = None,
+        lease_tokens: dict[str, datetime],
     ) -> list[Publisher]:
         """Lease platforms for this run (#85) and pre-fill publish_results.
 
@@ -1420,34 +1599,31 @@ class WorkflowOrchestrator:
         and never re-published automatically. PUB-047 #186: a store failure now
         fails *closed* — it raises :class:`PublishStoreUnavailableError` instead
         of falling back to publishing everywhere unleased.
+
+        ``lease_tokens`` belongs to the run (PUB-109) and is filled by the store as each
+        lease is taken (PUB-086), so a claim cut short by its timeout or a cancellation
+        still leaves the caller what it holds. Each token is the ``leased_at`` of its
+        row, which fences the later marks (#139).
         """
         store = self._publish_store
         if store is None:  # pragma: no cover — caller guards
             return list(enabled_publishers)
         to_claim: list[str] = []
-        # PUB-086: filled by the store as each lease is taken, so a claim cut short
-        # by its timeout (or a cancellation) still leaves the caller what it holds.
-        if claimed_tokens is None:
-            claimed_tokens = {}
-        committed = claimed_tokens
 
-        async def _claim() -> tuple[set[str], dict[str, datetime]]:
+        async def _claim() -> set[str]:
             nonlocal to_claim
             posted = await store.posted_platforms(self._tenant, lease_hash)
             to_claim = [p.platform_name for p in enabled_publishers if p.platform_name not in posted]
-            return posted, await store.acquire_lease(self._tenant, lease_hash, to_claim, owned=committed)
+            lease_tokens.update(await store.acquire_lease(self._tenant, lease_hash, to_claim, owned=lease_tokens))
+            return posted
 
         try:
             # One budget covers both round-trips. At the default 10s it fires well
             # before asyncpg's 30s command_timeout — that timeout is not redundant,
             # it still bounds CaptionStore and every other DB call that is not
             # wrapped in a claim budget, so don't "simplify" either one away.
-            already_published, owned_tokens = await asyncio.wait_for(
-                _claim(), timeout=self._settings.publish_claim_timeout_seconds
-            )
+            already_published = await asyncio.wait_for(_claim(), timeout=self._settings.publish_claim_timeout_seconds)
         except Exception as exc:
-            # PUB-086 AC7: fence the release of whatever committed before the failure.
-            self._lease_tokens.update(committed)
             log_json(
                 self.logger,
                 logging.WARNING,
@@ -1456,10 +1632,7 @@ class WorkflowOrchestrator:
                 exc_info=True,
             )
             raise PublishStoreUnavailableError("publish store unavailable during lease claim") from exc
-        # #139: the token each lease was stamped with, so a later mark can be
-        # fenced against a lease this run no longer holds.
-        self._lease_tokens.update(owned_tokens)
-        owned = set(owned_tokens)
+        owned = set(lease_tokens)
         blocked = set(to_claim) - owned
         for name in already_published:
             publish_results[name] = PublishResult(success=True, platform=name)
@@ -1486,24 +1659,51 @@ class WorkflowOrchestrator:
         lease_hash: str,
         platform: str,
         status: str,
+        lease_tokens: dict[str, datetime],
+        *,
         post_id: str | None = None,
         error: str | None = None,
-    ) -> None:
-        """Best-effort per-platform outcome record (#85). Never breaks the run."""
+    ) -> bool:
+        """Best-effort per-platform record (#85); returns whether it landed. Never breaks the run.
+
+        A platform without a lease token is refused: the store would write it unfenced.
+        """
         if self._publish_store is None or not lease_hash:
-            return
+            return False
+        lease_token = lease_tokens.get(platform)
+        if lease_token is None:
+            log_json(self.logger, logging.WARNING, "publish_record_mark_without_lease", platform=platform)
+            return False
         try:
-            await self._publish_store.mark(
+            return await self._publish_store.mark(
                 self._tenant,
                 lease_hash,
                 platform,
                 status,
                 post_id=post_id,
                 error=error,
-                lease_token=self._lease_tokens.get(platform),
+                lease_token=lease_token,
             )
         except Exception:
             log_json(self.logger, logging.WARNING, "publish_record_mark_failed", platform=platform, exc_info=True)
+            return False
+
+    async def _mark_results(self, lease: _RunLease, results: dict[str, PublishResult]) -> set[str]:
+        """Record several results at once; returns the platforms whose record landed."""
+        landed = await asyncio.gather(
+            *[
+                self._mark_publish(
+                    lease.content_hash,
+                    platform,
+                    _row_status(result),
+                    lease.tokens,
+                    post_id=result.post_id,
+                    error=result.error,
+                )
+                for platform, result in results.items()
+            ]
+        )
+        return {platform for platform, ok in zip(results, landed, strict=True) if ok}
 
     def _published_captions(
         self,

@@ -149,7 +149,7 @@ Common answers (PUB-107):
 
 ## 4. Execution Model
 - Async entrypoint; wrap blocking SDK methods with `asyncio.to_thread`.
-- Parallel publishing with `asyncio.gather(return_exceptions=True)`.
+- Parallel publishing, one task per platform; one platform's failure or timeout does not stop the others.
 - Retries (tenacity) for transient failures; per‑service backoff.
 - Rate limiting per external API.
 
@@ -158,8 +158,8 @@ Common answers (PUB-107):
 2) Storage returns tmp link or bytes.
 3) Vision analysis extracts description, tags, mood, safety.
 4) Caption generator produces platform‑aware copy from templates.
-5) Publishers run in parallel on per-platform copies re-encoded without embedded metadata (oriented, ICC profile kept, capped at `resize_width_px`); a platform whose copy fails to render is skipped and recorded failed. Collect results.
-6) If any success and not debug → archive; cleanup temp; update posted state with SHA256 and, when available, the storage content hash (kept in `posted.json` under the historical key `dropbox_content_hashes`); log metrics.
+5) Publishers run in parallel on per-platform copies re-encoded without embedded metadata (oriented, ICC profile kept, capped at `resize_width_px`); a platform whose copy fails to render is skipped and recorded failed. Each send ends as published, failed (certainly not delivered) or unknown (possibly delivered); only failed is retried automatically (PUB-109). With a publish store, the platform's `pv2_publish_record` row goes from `leased` to `unknown` before the publisher is called and to the outcome after it, so a run that dies while sending never leads to a second send; automatic selection passes over images held back by `unknown`.
+6) Update posted state (with a publish store: when every platform succeeded; without: when any platform has the post or may have it) with SHA256 and, when available, the storage content hash (kept in `posted.json` under the historical key `dropbox_content_hashes`); if every platform succeeded and not debug → archive; cleanup temp; log metrics.
 
 ### Feature Toggle Integration (v2.5+)
 - `FEATURE_ANALYZE_CAPTION=false` → orchestrator skips steps 3–4; preview + web return cached sidecar data when available and log `feature_analyze_caption_skipped`.

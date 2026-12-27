@@ -17,9 +17,9 @@ from email.mime.text import MIMEText
 from publisher_v2.config.schema import EmailConfig
 from publisher_v2.config.static_loader import get_static_config
 from publisher_v2.core.models import PublishResult
-from publisher_v2.services.publishers.base import Publisher
+from publisher_v2.services.publishers.base import DELIVERY_UNCONFIRMED, Publisher
 from publisher_v2.utils.captions import normalize_tags, platform_caption_limit, smart_truncate
-from publisher_v2.utils.logging import describe_error, log_publisher_publish, now_monotonic
+from publisher_v2.utils.logging import describe_error, log_json, log_publisher_publish, now_monotonic
 
 logger = logging.getLogger("publisher_v2.publishers.email")
 
@@ -70,6 +70,24 @@ def _open_smtp(config: EmailConfig, timeout: float, context: ssl.SSLContext) -> 
     return smtplib.SMTP(config.smtp_server, config.smtp_port, timeout=timeout)
 
 
+# Errors of ``sendmail`` raised only before the server has accepted the message.
+_REFUSALS = (
+    smtplib.SMTPRecipientsRefused,
+    smtplib.SMTPSenderRefused,
+    smtplib.SMTPHeloError,
+    smtplib.SMTPNotSupportedError,
+    ValueError,
+)
+
+
+def _certainly_not_delivered(error: Exception) -> bool:
+    """Whether an error of the service ``sendmail`` proves that the mail was not accepted."""
+    if isinstance(error, smtplib.SMTPDataError):
+        # A code below 400 (-1 for an unreadable reply) is no refusal.
+        return error.smtp_code >= 400
+    return isinstance(error, _REFUSALS)
+
+
 class EmailPublisher(Publisher):
     """Publish an image by emailing it, with an optional confirmation copy.
 
@@ -113,6 +131,9 @@ class EmailPublisher(Publisher):
 
         Never raises: SMTP and file errors come back as a ``PublishResult`` with
         ``success=False`` and a sanitized message that cannot leak the password.
+        Only the service mail decides the result: an error while sending it that
+        is not a refusal gives an ``ambiguous`` result with a fixed message, and
+        a failed confirmation copy or session close is only logged.
         Line breaks in the caption are folded into spaces before it is used as a
         subject header. ``context["analysis_tags"]``, when present, is
         normalized into the tag line of the confirmation copy. The attachment is
@@ -162,7 +183,64 @@ class EmailPublisher(Publisher):
                     msg.attach(img)
                 return msg
 
-            def _send_emails() -> None:
+            def _send_confirmation(server: smtplib.SMTP, subject: str, service_body: str) -> None:
+                analysis_tags: list = []
+                if context and isinstance(context.get("analysis_tags"), list):
+                    analysis_tags = context.get("analysis_tags") or []
+                tags = normalize_tags(analysis_tags, config.confirmation_tags_count)
+                tags_line = (
+                    f"Image Tags (FetLife context): {', '.join(tags)}"
+                    if tags
+                    else "Image Tags (FetLife context): (none)"
+                )
+                confirm_body = f"{service_body}\n\n---\n{tags_line}"
+                confirm_rcpt = self._admin_login_emails or [config.sender]
+                confirm_msg = _build_message(confirm_rcpt, subject, confirm_body)
+                server.sendmail(config.sender, confirm_rcpt, confirm_msg.as_string())
+
+            def _converse(server: smtplib.SMTP, tls_context: ssl.SSLContext) -> Exception | None:
+                """Log in and send both mails; returns the error of the service ``sendmail``, if any."""
+                if config.smtp_port != _IMPLICIT_TLS_PORT:
+                    server.starttls(context=tls_context)
+                server.login(config.smtp_username or config.sender, password)
+
+                prefix_map = {
+                    "normal": "",
+                    "private": "Private: ",
+                    "avatar": "Avatar: ",
+                }
+                prefix = prefix_map.get((config.subject_mode or "normal").lower(), "")
+
+                if config.caption_target.lower() == "subject" or config.caption_target.lower() == "both":
+                    # #281: the prefix counts toward the FetLife subject limit (#146).
+                    subject_caption = smart_truncate(
+                        caption, platform_caption_limit("email") - len(prefix), ellipsis="..."
+                    )
+                    service_subject = f"{prefix}{subject_caption}"
+                else:  # "body"
+                    service_subject = f"{prefix}Photo upload"
+
+                # Built outside the try below: a build error is always a certain failure.
+                service_msg = _build_message(config.recipient, service_subject, caption).as_string()
+                try:
+                    server.sendmail(config.sender, [config.recipient], service_msg)
+                except Exception as exc:  # classified by the caller; the QUIT that follows must not replace it
+                    return exc
+
+                if config.confirmation_to_sender:
+                    try:
+                        _send_confirmation(server, service_subject, caption)
+                    except Exception as exc:  # the service mail was accepted; the copy cannot undo that
+                        log_json(
+                            logger,
+                            logging.WARNING,
+                            "email_confirmation_failed",
+                            platform=self.platform_name,
+                            error=describe_error(exc),
+                        )
+                return None
+
+            def _send_emails() -> Exception | None:
                 # Use the context manager so QUIT always runs and the
                 # connection is closed even when sendmail raises mid-batch.
                 # #97 stage 3: timeout from static config (was hard-coded 30);
@@ -170,49 +248,34 @@ class EmailPublisher(Publisher):
                 timeout = get_static_config().service_limits.smtp.timeout_seconds or 30
                 # The default context verifies the server certificate and host name.
                 tls_context = ssl.create_default_context()
-                with _open_smtp(config, timeout, tls_context) as server:
-                    if config.smtp_port != _IMPLICIT_TLS_PORT:
-                        server.starttls(context=tls_context)
-                    server.login(config.smtp_username or config.sender, password)
+                send_finished = False
+                send_error: Exception | None = None
+                try:
+                    with _open_smtp(config, timeout, tls_context) as server:
+                        send_error = _converse(server, tls_context)
+                        send_finished = True
+                except Exception as exc:  # the QUIT on leaving the block can fail in any way
+                    if not send_finished:
+                        raise
+                    log_json(
+                        logger,
+                        logging.WARNING,
+                        "email_session_close_failed",
+                        platform=self.platform_name,
+                        error=describe_error(exc),
+                    )
+                return send_error
 
-                    prefix_map = {
-                        "normal": "",
-                        "private": "Private: ",
-                        "avatar": "Avatar: ",
-                    }
-                    prefix = prefix_map.get((config.subject_mode or "normal").lower(), "")
-
-                    if config.caption_target.lower() == "subject" or config.caption_target.lower() == "both":
-                        # #281: the prefix counts toward the FetLife subject limit (#146).
-                        subject_caption = smart_truncate(
-                            caption, platform_caption_limit("email") - len(prefix), ellipsis="..."
-                        )
-                        service_subject = f"{prefix}{subject_caption}"
-                        service_body = caption
-                    else:  # "body"
-                        service_subject = f"{prefix}Photo upload"
-                        service_body = caption
-
-                    service_msg = _build_message(config.recipient, service_subject, service_body)
-                    server.sendmail(config.sender, [config.recipient], service_msg.as_string())
-
-                    if config.confirmation_to_sender:
-                        analysis_tags: list = []
-                        if context and isinstance(context.get("analysis_tags"), list):
-                            analysis_tags = context.get("analysis_tags") or []
-                        tags = normalize_tags(analysis_tags, config.confirmation_tags_count)
-                        tags_line = (
-                            f"Image Tags (FetLife context): {', '.join(tags)}"
-                            if tags
-                            else "Image Tags (FetLife context): (none)"
-                        )
-                        confirm_body = f"{service_body}\n\n---\n{tags_line}"
-                        confirm_subject = service_subject
-                        confirm_rcpt = self._admin_login_emails or [config.sender]
-                        confirm_msg = _build_message(confirm_rcpt, confirm_subject, confirm_body)
-                        server.sendmail(config.sender, confirm_rcpt, confirm_msg.as_string())
-
-            await asyncio.to_thread(_send_emails)
+            send_error = await asyncio.to_thread(_send_emails)
+            if send_error is not None:
+                if _certainly_not_delivered(send_error):
+                    raise send_error
+                log_publisher_publish(
+                    logger, self.platform_name, start, success=False, error=describe_error(send_error)
+                )
+                return PublishResult(
+                    success=False, platform=self.platform_name, error=DELIVERY_UNCONFIRMED, ambiguous=True
+                )
             log_publisher_publish(logger, self.platform_name, start, success=True)
             return PublishResult(success=True, platform=self.platform_name)
         except Exception as exc:

@@ -144,13 +144,16 @@ class PublishResult:
     """Outcome of publishing one image to one platform.
 
     ``post_id`` is set only on success; ``error`` carries the failure reason
-    otherwise.
+    otherwise. ``ambiguous`` is never true on success: it marks a send that may
+    have been delivered although it did not succeed, so it is not repeated
+    automatically. Without it a failure means certainly not delivered.
     """
 
     success: bool
     platform: str
     post_id: str | None = None
     error: str | None = None
+    ambiguous: bool = False
 
 
 @dataclass(frozen=True, slots=True)

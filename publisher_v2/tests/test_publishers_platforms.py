@@ -225,10 +225,11 @@ async def test_email_publisher_handles_exception(tmp_path: Path, monkeypatch: py
 class _FakeTelegramBot:
     def __init__(self, *_args, **_kwargs) -> None:
         self.sent: tuple[str, str] | None = None
-        self.shutdown_called = False
         self.fail = False
+        self.attempts = 0
 
     async def send_photo(self, chat_id: str, photo, caption: str):
+        self.attempts += 1
         if self.fail:
             raise RuntimeError("send fail")
         self.sent = (chat_id, caption)
@@ -239,13 +240,43 @@ class _FakeTelegramBot:
         return Message()
 
     async def shutdown(self) -> None:
+        return None
+
+
+class _FakeTelegramRequest:
+    """``HTTPXRequest`` stand-in: closing it is what releases the HTTP client (PUB-109).
+
+    ``Bot.shutdown()`` does nothing on a bot that was never initialised, so the tests below assert
+    on this object instead of on the bot.
+    """
+
+    def __init__(self, **_kwargs) -> None:
+        self.shutdown_called = False
+
+    async def shutdown(self) -> None:
         self.shutdown_called = True
+
+
+def _install_fake_telegram(monkeypatch: pytest.MonkeyPatch, bot: _FakeTelegramBot) -> _FakeTelegramRequest:
+    """Patch the bot and its request object; the bot must be given that request for both roles."""
+    http_request = _FakeTelegramRequest()
+
+    def _make_bot(token: str, request=None, get_updates_request=None) -> _FakeTelegramBot:
+        assert request is http_request
+        assert get_updates_request is http_request
+        return bot
+
+    module = "publisher_v2.services.publishers.telegram"
+    # raising=False: without a module-level HTTPXRequest the assertion in _make_bot fails, not the patch.
+    monkeypatch.setattr(f"{module}.HTTPXRequest", lambda **_kwargs: http_request, raising=False)
+    monkeypatch.setattr(f"{module}.telegram.Bot", _make_bot)
+    return http_request
 
 
 @pytest.mark.asyncio
 async def test_telegram_publisher_success(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     bot = _FakeTelegramBot()
-    monkeypatch.setattr("publisher_v2.services.publishers.telegram.telegram.Bot", lambda token: bot)
+    http_request = _install_fake_telegram(monkeypatch, bot)
 
     config = TelegramConfig(bot_token="token", channel_id="channel")
     publisher = TelegramPublisher(config=config, enabled=True)
@@ -256,14 +287,14 @@ async def test_telegram_publisher_success(monkeypatch: pytest.MonkeyPatch, tmp_p
     result = await publisher.publish(str(image_path), "caption", context={"alt_text": "A person standing by a window."})
     assert result.success is True
     assert bot.sent == ("channel", "caption")
-    assert bot.shutdown_called is True
+    assert http_request.shutdown_called is True
 
 
 @pytest.mark.asyncio
 async def test_telegram_publisher_handles_errors(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     bot = _FakeTelegramBot()
     bot.fail = True
-    monkeypatch.setattr("publisher_v2.services.publishers.telegram.telegram.Bot", lambda token: bot)
+    http_request = _install_fake_telegram(monkeypatch, bot)
 
     config = TelegramConfig(bot_token="token", channel_id="channel")
     publisher = TelegramPublisher(config=config, enabled=True)
@@ -273,7 +304,8 @@ async def test_telegram_publisher_handles_errors(monkeypatch: pytest.MonkeyPatch
 
     result = await publisher.publish(str(image_path), "caption")
     assert result.success is False
-    assert bot.shutdown_called is True
+    assert bot.attempts == 1
+    assert http_request.shutdown_called is True
 
 
 async def test_email_subject_folds_line_breaks_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
