@@ -134,6 +134,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-135 | Observability | [Log the Exception Class, Never Its Text](archive/PUB-135_exception-text-in-logs.md) | P2 | S | — | Done |
 | PUB-136 | Web UI | [Show Why an Upload Failed](archive/PUB-136_upload-failure-reason.md) | P2 | S | PUB-063 | Done |
 | PUB-126 | Foundation | [A Test Suite That Cannot Pass Silently](archive/PUB-126_test-suite-strictness.md) | P2 | M | — | Done |
+| PUB-109 | Publishing | [Publish Outcomes: No Resends After Ambiguous or Partial Success](archive/PUB-109_publish-outcome-integrity.md) | P0 | M | PUB-063, PUB-107, PUB-112, PUB-126 (all Done) | Done |
 | PUB-137 | AI | [Store List Replies in Text Fields as Plain Text](archive/PUB-137_list-values-in-text-fields.md) | P3 | S | — | Done |
 | PUB-113 | Observability | [Secrets Never Reach the Logs](archive/PUB-113_secrets-never-reach-logs.md) | P1 | L | PUB-135 (Done) | Done |
 | PUB-108 | Publishing | [A Credential Failure Must Not Silently Drop a Platform](archive/PUB-108_credential-failure-must-not-drop-platform.md) | P0 | S | — | Done |
