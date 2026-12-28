@@ -930,6 +930,7 @@
     const btnNext = document.getElementById("btn-next");
     const btnFullSize = document.getElementById("btn-fullsize");
     const btnAnalyze = document.getElementById("btn-analyze");
+    const btnRegenerate = document.getElementById("btn-regenerate");
     const btnPublish = document.getElementById("btn-publish");
     const btnKeep = document.getElementById("btn-keep");
     const btnRemove = document.getElementById("btn-remove");
@@ -980,6 +981,7 @@
     const deleteQueueDismiss = document.getElementById("delete-queue-dismiss");
 
     let currentFilename = null;
+    let imageBusy = false;      // PUB-120: true while runExclusive runs an image action or image load
     let currentDelivery = {};   // PUB-110: platform -> {status, token} of the image on screen
     let currentFullUrl = null;  // Store full-size URL for "Full Size" button
 
@@ -1392,6 +1394,7 @@
     function showImagePlaceholder(message) {
       if (imgEl) {
         imgEl.src = "";
+        imgEl.style.visibility = "";
         imgEl.classList.add("hidden");
       }
       if (imagePlaceholder) {
@@ -1409,20 +1412,23 @@
 
     async function handleFullSize() {
       if (!currentFullUrl) return;
+      // PUB-120: read once; another image may be on screen by the time the download is done.
+      const url = currentFullUrl;
+      const filename = currentFilename;
 
       // Attempt native share (Save to Photos on iOS)
       if (navigator.share && navigator.canShare) {
         setActivity("Preparing download...");
         try {
-           const response = await fetch(currentFullUrl);
+           const response = await fetch(url);
            const blob = await response.blob();
-           const file = new File([blob], currentFilename || "image.jpg", { type: blob.type });
+           const file = new File([blob], filename || "image.jpg", { type: blob.type });
 
            if (navigator.canShare({ files: [file] })) {
              await navigator.share({
                files: [file],
                title: 'Image',
-               text: currentFilename
+               text: filename
              });
              setActivity("Shared successfully.");
              return;
@@ -1433,7 +1439,7 @@
       }
 
       // Fallback
-      window.open(currentFullUrl, "_blank");
+      window.open(url, "_blank");
       setActivity("Opened in new tab.");
     }
 
@@ -1442,6 +1448,10 @@
         imagePlaceholder.classList.add("hidden");
       }
       if (imgEl) {
+        // PUB-120: the buttons act on the new image from here on, so the previous photo must not stay
+        // visible. initLayout shows the photo again on load or error; hiding keeps its space reserved.
+        // The same photo set again needs no hiding.
+        if (imgEl.getAttribute("src") !== thumbnailUrl) imgEl.style.visibility = "hidden";
         imgEl.src = thumbnailUrl;  // Load thumbnail (fast!)
         imgEl.alt = altText || "Image";
         imgEl.classList.remove("hidden");
@@ -1453,7 +1463,27 @@
       }
     }
 
+    // PUB-120: one image request at a time, so an answer always belongs to the image on screen. Does
+    // nothing while earlier work runs. Taken where the admin starts something, never inside the image
+    // loads: those also run as part of an action.
+    async function runExclusive(work) {
+      if (imageBusy) return;
+      imageBusy = true;
+      disableButtons(true);
+      try {
+        await work();
+      } finally {
+        imageBusy = false;
+        disableButtons(false);
+      }
+    }
+
     function disableButtons(disabled) {
+      // An image load inside an action calls disableButtons(false) before the action is done.
+      disabled = disabled || imageBusy;
+      btnPrev.disabled = disabled;
+      btnBackToGrid.disabled = disabled;
+      btnRegenerate.disabled = disabled;
       for (const button of deliveryPanel.querySelectorAll("button")) button.disabled = disabled;
       const nextShouldBeDisabled = disabled || (!isAdmin && !featureConfig.auto_view_enabled);
       btnNext.disabled = nextShouldBeDisabled;
@@ -1600,7 +1630,11 @@
     // runs), gerund (for the generic error), expired (401/403 message), query (URL suffix),
     // prepare (async, runs before the request; returns the JSON body, or false to stop).
     // onOk(data) handles the success response.
-    async function postImageAction(action, opts, onOk) {
+    function postImageAction(action, opts, onOk) {
+      return runExclusive(() => sendImageAction(action, opts, onOk));
+    }
+
+    async function sendImageAction(action, opts, onOk) {
       if (!currentFilename) {
         setActivity("No image selected.");
         return;
@@ -1609,12 +1643,12 @@
         setActivity(`Admin mode required to ${action}.`);
         return;
       }
-      const body = opts.prepare ? await opts.prepare() : undefined;
-      if (body === false) return;
-      setActivity(opts.busy);
-      disableButtons(true);
+      const filename = currentFilename;
       try {
-        const res = await fetch(`/api/images/${encodeURIComponent(currentFilename)}/${action}${opts.query || ""}`, {
+        const body = opts.prepare ? await opts.prepare() : undefined;
+        if (body === false) return;
+        setActivity(opts.busy);
+        const res = await fetch(`/api/images/${encodeURIComponent(filename)}/${action}${opts.query || ""}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: body === undefined ? undefined : JSON.stringify(body),
@@ -1627,12 +1661,16 @@
           }
           throw new Error(err.detail || err.error || `Failed to ${action} image`);
         }
-        await onOk(await res.json());
+        const data = await res.json();
+        // Second safety: never apply an answer to an image that did not ask for it.
+        if (filename !== currentFilename) {
+          setActivity(`The answer for ${filename} was not applied: another image is on screen.`);
+          return;
+        }
+        await onOk(data);
       } catch (e) {
         console.error(e);
         setActivity(e.message || `Error ${opts.gerund} image.`);
-      } finally {
-        disableButtons(false);
       }
     }
 
@@ -1795,7 +1833,7 @@
             if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleFileSelection(fname); }
           });
         } else {
-          item.addEventListener("click", () => selectGridItem(fname));
+          item.addEventListener("click", () => runExclusive(() => selectGridItem(fname)));
         }
         gridContainer.appendChild(item);
       }
@@ -1854,6 +1892,8 @@
     }
 
     async function backToGrid() {
+      // Checked but not taken: a grid that is still loading must not block picking a tile.
+      if (imageBusy) return;
       // Always refetch so the grid reflects the current library state
       // (images curated via publish/keep/remove/delete have moved).
       setViewState("grid");
@@ -2875,6 +2915,7 @@
       }, { passive: true });
 
       function handleSwipe() {
+        if (imageBusy) return;  // no animation either
         const diffX = touchStartX - touchEndX;
         const diffY = touchStartY - touchEndY;
 
@@ -2886,12 +2927,12 @@
                // Swipe Left -> Next
                imageContainer.classList.add("swiping-left");
                setTimeout(() => imageContainer.classList.remove("swiping-left"), 300);
-               handleNext();
+               runExclusive(handleNext);
              } else {
                // Swipe Right -> Previous
                imageContainer.classList.add("swiping-right");
                setTimeout(() => imageContainer.classList.remove("swiping-right"), 300);
-               handlePrev();
+               runExclusive(handlePrev);
              }
            }
         }
@@ -2976,8 +3017,8 @@
     }
 
     function initLayout() {
-      btnNext.addEventListener("click", handleNext);
-      btnPrev.addEventListener("click", handlePrev);
+      btnNext.addEventListener("click", () => runExclusive(handleNext));
+      btnPrev.addEventListener("click", () => runExclusive(handlePrev));
       if (btnBackToGrid) btnBackToGrid.addEventListener("click", backToGrid);
 
       if (btnFullSize) {
@@ -2987,9 +3028,9 @@
         // Wrap so the MouseEvent isn't passed as forceRefresh (#80).
         btnAnalyze.addEventListener("click", () => apiAnalyze(false));
       }
-      const btnRegenerate = document.getElementById("btn-regenerate");
-      if (btnRegenerate) {
-        btnRegenerate.addEventListener("click", () => apiAnalyze(true));
+      btnRegenerate.addEventListener("click", () => apiAnalyze(true));
+      for (const ending of ["load", "error"]) {
+        imgEl.addEventListener(ending, () => { imgEl.style.visibility = ""; });
       }
       if (btnPublish) {
         btnPublish.addEventListener("click", apiPublish);
@@ -3008,7 +3049,8 @@
       initGestures();
       initVoiceProfileEditor();
 
-      window.addEventListener("load", async () => {
+      // Exclusive from before the first request: an early swipe must not replace the start-up load.
+      window.addEventListener("load", () => runExclusive(async () => {
         featureConfig = await fetchFeatureConfig();
         await refreshAdminStatus();
         updateAdminUI();
@@ -3039,7 +3081,7 @@
           setDetails("");
           showImagePlaceholder(adminRequiredText());
         }
-      });
+      }));
     }
 
     initLayout();
