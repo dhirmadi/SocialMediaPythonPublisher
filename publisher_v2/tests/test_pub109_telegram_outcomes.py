@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import warnings
 from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ from telegram.error import (
     TelegramError,
     TimedOut,
 )
+from telegram.warnings import PTBDeprecationWarning
 
 from publisher_v2.config.runtime_settings import RuntimeSettings
 from publisher_v2.config.schema import TelegramConfig
@@ -198,13 +200,21 @@ _TRANSPORT_ERRORS: dict[str, tuple[str, Exception]] = {
     "unexpected-error": ("ambiguous", RuntimeError(DETAIL)),
 }
 
+
+def _flood_control() -> RetryAfter:
+    """The library warns about its own future change of ``retry_after``, which the publisher never reads."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", PTBDeprecationWarning)
+        return RetryAfter(30)
+
+
 # Raised by ``send_photo`` itself. BadRequest and TimedOut are both NetworkError subclasses.
 _SEND_PHOTO_ERRORS: dict[str, tuple[str, Exception]] = {
     "bad-request-caused-by-timeout": ("failed", _caused_by(BadRequest(DETAIL), httpx.ReadTimeout(DETAIL))),
     "bad-request": ("failed", BadRequest(DETAIL)),
     "forbidden": ("failed", Forbidden(DETAIL)),
     "invalid-token": ("failed", InvalidToken(DETAIL)),
-    "retry-after": ("failed", RetryAfter(30)),
+    "retry-after": ("failed", _flood_control()),
     "chat-migrated": ("failed", ChatMigrated(-200)),
     "conflict": ("failed", Conflict(DETAIL)),
     "timed-out-while-connecting": ("failed", _caused_by(TimedOut(DETAIL), httpx.ConnectTimeout(DETAIL))),
@@ -216,6 +226,7 @@ _SEND_PHOTO_ERRORS: dict[str, tuple[str, Exception]] = {
 }
 
 
+@pytest.mark.filterwarnings("ignore:Deprecated since version v22.2:telegram.warnings.PTBDeprecationWarning")
 @pytest.mark.parametrize(
     ("source", "name"),
     [
