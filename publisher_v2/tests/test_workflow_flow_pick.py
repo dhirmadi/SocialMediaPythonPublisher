@@ -321,7 +321,7 @@ async def test_automatic_pick_tries_candidates_in_ranked_order(
 ) -> None:
     """AC19: the download loop walks the ranking; the posted-hash check is unchanged and skips to the next."""
     s3 = _s3()
-    monkeypatch.setattr("publisher_v2.core.workflow.load_posted_hashes", lambda: {sha256(BODIES["a.jpg"])})
+    monkeypatch.setattr("publisher_v2.core.workflow.load_posted", lambda: ({sha256(BODIES["a.jpg"])}, set()))
     async with memory_db() as factory:
         await _seed_cold_start(factory)  # ranked order: a (bedroom), b (studio), c (other), d (uncatalogued)
         store = _Store(factory, s3)

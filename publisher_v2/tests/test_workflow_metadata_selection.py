@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from types import SimpleNamespace
 
 import pytest
@@ -102,8 +103,7 @@ async def test_metadata_selection_fast_path_duplicates(monkeypatch: pytest.Monke
     storage.images_with_hashes = [("one.jpg", "dbhash1")]
     storage.download_map["one.jpg"] = FAKE_IMAGE_BYTES
 
-    monkeypatch.setattr("publisher_v2.core.workflow.load_posted_hashes", lambda: {"h1"})
-    monkeypatch.setattr("publisher_v2.core.workflow.load_posted_content_hashes", lambda: {"dbhash1"})
+    monkeypatch.setattr("publisher_v2.core.workflow.load_posted", lambda: ({"h1"}, {"dbhash1"}))
 
     orchestrator = _make_orchestrator(storage)
     result = await orchestrator.execute()
@@ -130,13 +130,8 @@ async def test_metadata_sidecar_error_path(monkeypatch: pytest.MonkeyPatch) -> N
     storage.download_map["one.jpg"] = FAKE_IMAGE_BYTES
     storage.sidecar_raise = True
 
-    save_hashes: list[str] = []
-    save_content: list[str] = []
-    monkeypatch.setattr("publisher_v2.core.workflow.save_posted_hash", lambda value: save_hashes.append(value))
-    monkeypatch.setattr(
-        "publisher_v2.core.workflow.save_posted_content_hash",
-        lambda value: save_content.append(value),
-    )
+    saved: list[tuple[str, str]] = []
+    monkeypatch.setattr("publisher_v2.core.workflow.save_posted", lambda *value: saved.append(value))
 
     def _raise_chmod(*_args, **_kwargs):
         raise PermissionError("chmod fail")
@@ -152,4 +147,4 @@ async def test_metadata_sidecar_error_path(monkeypatch: pytest.MonkeyPatch) -> N
 
     assert result.success is True
     assert storage.archived is True
-    assert save_hashes and save_content
+    assert saved == [(hashlib.sha256(FAKE_IMAGE_BYTES).hexdigest(), "dbhash1")]

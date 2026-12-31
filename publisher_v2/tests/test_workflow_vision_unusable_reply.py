@@ -42,8 +42,8 @@ from publisher_v2.db.caption_draft_store import CaptionDraftStore
 from publisher_v2.db.caption_store import CaptionStore
 from publisher_v2.db.models import Base, CaptionDraft, CaptionHistory
 from publisher_v2.services.usage_meter import UsageMeter
+from publisher_v2.utils import state
 from publisher_v2.utils.captions import format_caption
-from publisher_v2.utils.state import load_posted_content_hashes, load_posted_hashes
 
 FILENAME = "a.jpg"
 PLATFORMS = ["telegram", "email"]
@@ -244,8 +244,7 @@ async def test_preview_with_refused_vision_raises_without_side_effects(fake_open
     assert rig.storage.sidecars_written == 0
     assert rig.storage.archives == 0
     assert rig.storage.moves == []
-    assert load_posted_hashes() == set()
-    assert load_posted_content_hashes() == set()
+    assert state.load_posted() == (set(), set())
 
 
 @pytest.mark.parametrize("mode", ["preview_mode", "dry_publish"])
@@ -267,5 +266,4 @@ async def test_preview_and_dry_publish_with_every_caption_have_no_side_effects(
         for model in (CaptionDraft, CaptionHistory):
             rows = (await session.execute(select(func.count()).select_from(model))).scalar_one()
             assert rows == 0, f"{model.__name__} rows were saved"
-    assert load_posted_hashes() == set()
-    assert load_posted_content_hashes() == set()
+    assert state.load_posted() == (set(), set())

@@ -137,7 +137,7 @@ Runtime tunables below the web/auth bootstrap layer are parsed centrally in `pub
 | `WEB_SECURE_COOKIES` | Require HTTPS for cookies: sends the admin cookie with `Secure`, and enables HSTS. Truthy values are `1`, `true`, `yes`, `on` (case-insensitive); anything else is off. Until #143 the cookie flag alone used a narrower set that excluded `on`, so `WEB_SECURE_COOKIES=on` sent HSTS but a cookie without `Secure` | `true` |
 | `WEB_ADMIN_COOKIE_TTL_SECONDS` | Admin session TTL (60-3600) | 3600 |
 | `WEB_TRUST_FORWARDED_FOR` | Trust the proxy's forwarded headers. Set to `true` **only behind a proxy that appends the real client IP as the rightmost `X-Forwarded-For` entry and sets `X-Forwarded-Proto`** (Heroku router contract). Rate limits key on the rightmost `X-Forwarded-For` entry (everything left of it is client-supplied); the CSRF same-origin check and the Auth0 callback URL take the scheme from `X-Forwarded-Proto` (`http`/`https` only), and only when every value it carries agrees — a header whose values disagree is not trusted and the scheme falls back to the connection's own. **Required on Heroku**: without it every browser `POST` under `/api` returns 403 "CSRF check failed" (#129). | `false` |
-| `DATABASE_URL` | Postgres URL. Enables caption history **and** the per-platform publish records/lease (`pv2_publish_record`, #85). **Absent:** both degrade to the legacy file-based posted-state (`~/.cache/publisher_v2/posted.json`) — no per-platform retry granularity: a partial publish records the image as posted (any-success semantics) and failed platforms are not retried automatically. A send that may have been delivered counts as posted (PUB-109). Concurrent publishes of the same image are then serialized **in-process only** (#139): run a single web worker without a database, or set `DATABASE_URL` so the DB lease covers multi-worker deployments. | (unset) |
+| `DATABASE_URL` | Postgres URL. Enables caption history **and** the per-platform publish records/lease (`pv2_publish_record`, #85). **Required in orchestrated mode** (PUB-054; see "Database, nothing left to publish and exit codes" below). **Absent in standalone mode:** both degrade to the legacy file-based posted-state (`~/.cache/publisher_v2/posted.json`) — no per-platform retry granularity: a partial publish records the image as posted (any-success semantics) and failed platforms are not retried automatically. A send that may have been delivered counts as posted (PUB-109). Concurrent publishes of the same image are then serialized **in-process only** (#139): run a single web worker without a database, or set `DATABASE_URL` so the DB lease covers multi-worker deployments. | (unset) |
 | `PGSSLMODE` | PUB-087: set to `PGSSLMODE=verify-full` so every database connection verifies the server certificate (asyncpg reads this libpq variable because the publisher passes no explicit `ssl` argument; that covers the web dyno and release-phase migrations). **Per app, only where `DATABASE_URL` points at Hetzner:** `fetlife-staging-org` (Hetzner `publisher_staging`) and `fetlife-production-org`, both now on Hetzner. Set it in the **same** `config:set` as a Hetzner `DATABASE_URL`. On an app still on Heroku Postgres it breaks every connection, because that certificate is not signed by the Hetzner CA. Removing it silently falls back to asyncpg's default `prefer` (encrypted, not verified). **Never put `sslmode=` or `ssl=` in `DATABASE_URL`:** `sslmode=` raises a `TypeError`, and `ssl=` becomes an explicit `ssl` argument that overrides `PGSSLMODE` and turns verification off. | (unset) |
 | `PGSSLROOTCERT` | PUB-087: CA bundle for `verify-full`: `PGSSLROOTCERT=/app/certs/hetzner-sqlca.crt` (the Hetzner CA, committed at `certs/hetzner-sqlca.crt`). Set together with `PGSSLMODE`. Pointing it at a missing file fails every connection. Check after setting: a one-off dyno with `PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt` must fail with `CERTIFICATE_VERIFY_FAILED`. | (unset) |
 | `PUBLISH_TIMEOUT_SECONDS` | Default per-publisher timeout (min 5s) | 120 |
@@ -209,7 +209,7 @@ sync runs the same backfill as its last step. On Eco, ping `/health/live` during
 - **Reading the `flow_pick` log.** One INFO line per automatic pick (workflow, or web publish mode).
   Fields: `mode` (`flow` or `random_fallback`), `reason` (the fallback reason: `disabled`,
   `no_database`, `storage_not_managed`, `catalog_read_error`, `catalog_empty`,
-  `no_catalogued_candidates`), `candidates` (listing size), and for `mode=flow` the target location,
+  `no_catalogued_candidates`), `candidates` (images still in the running: without those whose content hash shows that they are published, held back or in the posted-state file), and for `mode=flow` the target location,
   run length `r` of target `T`, `continue` or `switch`, previous and chosen intensity, the chosen tier
   and the candidate count per tier. It never carries a filename or URL. A wrong location label
   breaks a run for a day; look for an unexpected `switch`. A read error logs the exception class only.
@@ -282,15 +282,48 @@ uv run python -m publisher_v2.tools.catalog --mode sync --host <tenant host>    
   20 `tie_type` labels by hand. If fewer than about 70% are right, `tie_type` stays stored but is
   documented as unreliable, and the later planner must not rely on it.
 
+### Database, nothing left to publish and exit codes (PUB-054)
+
+**Orchestrated mode requires a database.** The mode is orchestrated when `ORCHESTRATOR_BASE_URL` is set in the
+process environment and `CONFIG_SOURCE` is not `env`. Without a database setting (missing or blank) the web app
+and the CLI then refuse to start with a `ConfigurationError` that names the variable, also for `--preview` and
+`--dry-publish`. The CLI accepts the database setting from its `--env` file, but an orchestrator address that is
+only in that file does not change the mode. Orchestrated runs never read or write the posted-state file, and a run
+that has no publish store sends nothing: it stops with the error `publish_store_unavailable`.
+
+**Set the database before the first start of a new instance.** The release phase skips the migrations when the
+setting is missing, so such a release passes and the app then does not start.
+
+**Automatic runs post something new or say that nothing is left.** Automatic selection passes over images that are
+`published` on every enabled platform, held back by a delivery check (see below) or, in standalone mode, listed in
+the posted-state file. When no image remains, or the folder is empty, `WorkflowResult.outcome` is
+`nothing_left_to_publish`, `success` is false, and one INFO line `nothing_left_to_publish` gives the number of
+images passed over as `published`, `held_back` and `state_file`. The same happens when the chosen image turns out
+to be published everywhere just before sending. A run for a named image (`--select`, the web page) never has this
+outcome.
+
+Published images that are still in the folder, because `content.archive` is off or archiving failed, are not
+archived by an automatic run. Finish one with `--select <filename>` or with the finish button on the page.
+
+| CLI exit code | Meaning |
+|---|---|
+| 0 | Posted, or a named image that was already published everywhere was finished; also a dry run or preview that worked |
+| 1 | Failed; also a named image that was not found or was refused, and a preview with nothing to show |
+| 2 | Tenant refused: `--tenant` is needed, or the check for other tenants failed |
+| 3 | Nothing left to publish (also with `--dry-publish`) |
+
+**Switching on a new platform with archiving off** makes every old image in the folder selectable again, for that
+platform only, one per run. In standalone mode the posted-state file prevents this as long as it exists.
+
 ### Posts awaiting a delivery check (PUB-109, PUB-110)
 
 With `DATABASE_URL` set, a post that may have been delivered (a timeout, a connection lost while
 sending, a run that was stopped in the middle) gets the status `unknown` in `pv2_publish_record`. It is
 never sent again by itself. When every enabled platform of an image is `published` or `unknown` and at
-least one is `unknown`, automatic selection passes over the image. Each time, one WARNING
+least one is `unknown`, automatic selection passes over the image (as it does for one that is `published` everywhere). Each time, one WARNING
 `selection_skipped_unconfirmed` lists the `tenant` and, under `images`, the filename and `content_hash`
 of every image passed over; the table itself has no filenames. If nothing else is left, the run ends with
-`No new images to post (N awaiting a delivery check)`.
+`No new images to post (N awaiting a delivery check)` and exit code 3.
 
 **From the page.** Open the image as an admin. Each platform that is waiting has two buttons. Check on the
 platform whether the post arrived, then choose:
@@ -314,7 +347,9 @@ WHERE tenant = '<tenant>' AND content_hash = '<content_hash>';
 ```
 
 Check on the platform whether the post arrived, then set the status: `published` when it arrived,
-`failed` when it did not and must be **sent again** by the next run. Keep every condition below, so that no
+`failed` when it did not and must be **sent again** by the next run. An image that is now `published` on
+every platform is not finished by the next automatic run: run once with `--select <filename>` to archive it.
+Keep every condition below, so that no
 other row, and no row of a run that is still busy, is changed:
 
 ```sql

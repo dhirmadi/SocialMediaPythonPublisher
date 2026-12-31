@@ -121,9 +121,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 "X-Forwarded-Proto will be ignored and browser POSTs under /api will return 403"
             ),
         )
+    from publisher_v2.db import init_db, require_database
+
     # #143: parse the runtime tunables once per process; request paths read
     # them from app.state instead of re-parsing the environment.
-    app.state.runtime_settings = load_runtime_settings()
+    settings = load_runtime_settings()
+    # Before the settings are stored: a refused start never reaches the shutdown part that clears them.
+    require_database(settings)
+    app.state.runtime_settings = settings
     # PUB-093: size the loop's default thread pool before anything calls to_thread.
     # No shutdown at lifespan exit: asyncio.run / Runner shut the default executor down,
     # and the shutdown block below (ManagedStorage.aclose) still needs it.
@@ -133,9 +138,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Avoid forcing a full ApplicationConfig load here because orchestrator mode
     # may not have standalone secrets configured at process start.
 
-    # Initialise caption history DB (optional — graceful degradation if not configured)
-    from publisher_v2.db import init_db
-
+    # Initialise the database (optional in standalone mode — graceful degradation if not configured)
     init_db(app.state.runtime_settings)
 
     # #144: resolve the standalone storage origin once, so the CSP on a cold

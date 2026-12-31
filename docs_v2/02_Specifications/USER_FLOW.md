@@ -8,7 +8,7 @@ Last Updated: September 19, 2026
 ### 1.1 Post Now
 1. Operator invokes CLI with a config path.
 2. System loads config (orchestrator / env-first / legacy INI — see `SPECIFICATION.md` §2), validates it, initializes storage/AI/publisher adapters.
-3. Selects an image from managed storage, deduplicated via the storage content hash (ETag) when available, else local SHA256.
+3. Selects an image from managed storage, deduplicated via the storage content hash (ETag) when available, else local SHA256. Images that every enabled platform already has are passed over; when none is left, the run ends as `nothing_left_to_publish` with exit code 3 (PUB-054).
 4. Analyzes (vision) and captions (per-platform, in one AI call when multiple platforms are enabled).
 5. Publishes to all enabled platforms in parallel; one platform failing/timing out never blocks the others.
 6. Persists "posted" state, then archives the source image on any publish success (unless debug).
@@ -32,10 +32,10 @@ Last Updated: September 19, 2026
 
 ### 1.5 Manual Selection (`--select filename.jpg`)
 - Targets a specific file by name instead of the random pick; the rest of the pipeline (analyze → caption → publish → archive) proceeds normally for that file.
-- It bypasses **random selection**, not the **already-published check** (#139). A file whose content hash is already recorded as posted exits 1 with `Already published: <filename>`, and the web UI returns 409 — this is what stops a double-click or a repeated run from posting the same image twice.
+- It bypasses **random selection**, not the **already-published check** (#139). Without a database, a file whose content hash is already recorded as posted exits 1 with `Already published: <filename>`, and the web UI returns 409. With a database, only the platforms that do not have the post yet are sent; when all have it, nothing is sent and the image is archived (when archiving is on). This is what stops a double-click or a repeated run from posting the same image twice.
 - `--preview` and `--dry-publish` are exempt and always run, since neither publishes or archives.
-- **Recovery, no database:** the posted hashes live in `posted.json` under `$XDG_CACHE_HOME/publisher_v2` (default `~/.cache/publisher_v2/posted.json`); delete the image's SHA256 entry and re-run. `--preview` prints the hash without touching any state.
-- **Recovery, with a database:** the per-platform publish rows hold the state; a `failed` row is re-leased by the next run automatically, and a `published` row is deliberately never re-published on its own.
+- **Recovery, no database (standalone mode only):** the posted hashes live in `posted.json` under `$XDG_CACHE_HOME/publisher_v2` (default `~/.cache/publisher_v2/posted.json`); delete the image's SHA256 entry and re-run. `--preview` prints the hash without touching any state.
+- **Recovery, with a database:** the per-platform publish rows hold the state; a `failed` row is re-leased by the next run automatically, and a `published` row is deliberately never re-published on its own. An image whose rows were set to `published` by hand is not finished by the next automatic run: finish it by name (`--select`) or with the finish button on the page.
 
 ## 2. Web Admin — Authentication
 
@@ -97,3 +97,4 @@ CLI flags:
 - `--dry-publish` (run the full pipeline but skip actual platform publish and archive)
 - `--preview` (side-effect-free preview; see §1.4)
 - `--tenant name` (tenant whose caption history and publish records the run reads and writes (default `default`; a blank value counts as not given). When the database holds rows for other tenants, the CLI requires it and otherwise exits with code 2 before doing any work; it also exits with code 2 when it cannot query the database for that check.)
+- Exit codes: 0 posted, 1 failed, 2 tenant refused, 3 nothing left to publish (see `CONFIGURATION.md`)

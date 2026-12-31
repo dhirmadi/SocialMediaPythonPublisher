@@ -9,6 +9,9 @@ import pytest
 from publisher_v2.config.source import RuntimeConfig
 from publisher_v2.web.tenant_factory import TenantServiceFactory
 
+#: Orchestrated mode does not start without a database (PUB-054); these tests never query it.
+UNOPENED_DATABASE = "sqlite+aiosqlite:///unopened.db"
+
 
 class _FakeService:
     # #143: the factory now forwards the already-parsed settings to the service.
@@ -121,6 +124,7 @@ class TestProcessFactorySingleton:
 
         monkeypatch.setenv("ORCHESTRATOR_BASE_URL", "https://orchestrator.example")
         monkeypatch.setenv("CONFIG_SOURCE", "orchestrator")
+        monkeypatch.setenv("DATABASE_URL", UNOPENED_DATABASE)
         self._stub_tenant_source(monkeypatch)
         mw.reset_tenant_service_factory()
         try:
@@ -165,6 +169,7 @@ class TestProcessFactorySingleton:
 
         monkeypatch.setenv("ORCHESTRATOR_BASE_URL", "https://orchestrator.example")
         monkeypatch.setenv("CONFIG_SOURCE", "orchestrator")
+        monkeypatch.setenv("DATABASE_URL", UNOPENED_DATABASE)
         self._stub_tenant_source(monkeypatch)
         mw.reset_tenant_service_factory()
         try:
@@ -197,6 +202,7 @@ class TestProcessFactorySingleton:
 
         monkeypatch.setenv("ORCHESTRATOR_BASE_URL", "https://orchestrator.example")
         monkeypatch.setenv("CONFIG_SOURCE", "orchestrator")
+        monkeypatch.setenv("DATABASE_URL", UNOPENED_DATABASE)
         self._stub_tenant_source(monkeypatch)
         mw.reset_tenant_service_factory()
         try:

@@ -208,9 +208,10 @@ def load_runtime_settings() -> RuntimeSettings:
 
     lease_ttl = _float_env("PUBLISH_LEASE_TTL_SECONDS", defaults.publish_lease_ttl_seconds)
     # #139: a lease older than this is assumed orphaned (its holder crashed) and
-    # becomes reclaimable. The floor is the longest a healthy run can legitimately
-    # hold a lease — the AI stage plus the slowest publish — with a margin; below
-    # that, a second run could reclaim a live lease mid-publish and double-post.
+    # becomes reclaimable. The floor is the AI stage plus the slowest publish, with
+    # a margin. A run that holds its lease longer can lose it to a second run, which
+    # wastes an AI call but never posts twice: a run that lost its lease cannot mark
+    # its row before the send, and without that mark it does not send (PUB-109).
     lease_floor = ai_stage + max([publish_timeout, *overrides.values()]) + 60.0
     lease_ttl = max(lease_floor, lease_ttl or defaults.publish_lease_ttl_seconds)
 

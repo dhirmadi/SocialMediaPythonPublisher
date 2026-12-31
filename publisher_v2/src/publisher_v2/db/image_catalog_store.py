@@ -14,7 +14,7 @@ import dataclasses
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import ColumnElement, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from publisher_v2.db.models import ImageCatalog, PublishRecord
@@ -186,19 +186,22 @@ class ImageCatalogStore:
             )
             await session.commit()
 
-    async def mark_published(self, tenant: str, sha256: str, at: datetime) -> int:
+    async def mark_published(self, tenant: str, sha256: str, at: datetime, *, only_missing: bool = False) -> int:
         """Stamp ``last_published_at = at`` on this tenant's rows with ``sha256`` where it is null or older.
 
-        Returns the number of rows changed.
+        With ``only_missing`` an existing date stays, also when it is older. Returns the number of rows changed.
         """
         at = _aware(at)
+        replaceable: ColumnElement[bool] = ImageCatalog.last_published_at.is_(None)
+        if not only_missing:
+            replaceable = or_(replaceable, ImageCatalog.last_published_at < at)
         async with self._session_factory() as session:
             stmt = (
                 update(ImageCatalog)
                 .where(
                     ImageCatalog.tenant == tenant,
                     ImageCatalog.sha256 == sha256,
-                    or_(ImageCatalog.last_published_at.is_(None), ImageCatalog.last_published_at < at),
+                    replaceable,
                 )
                 .values(last_published_at=at)
             )

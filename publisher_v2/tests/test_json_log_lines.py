@@ -618,7 +618,7 @@ def test_former_extra_fields_are_written(tmp_path: Path) -> None:
     _handler, stream = configured_root()
 
     load_static_config(str(tmp_path))
-    assert state.load_posted_hashes() == set()
+    assert state.load_posted() == (set(), set())
 
     output = stream.getvalue()
     [missing] = events(output, "Static config file missing")

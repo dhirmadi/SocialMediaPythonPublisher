@@ -166,7 +166,9 @@ disabled. Invalid boolean values raise `ConfigurationError` at startup (accepted
 
 1. **Select image**: dedup via provider content-hash (fast path, skips downloads for
    already-posted candidates) when `storage.supports_content_hashing()`, else legacy
-   SHA256-only dedup after downloading each candidate. Honors `select_filename` for manual
+   SHA256-only dedup after downloading each candidate. An automatic pick also passes over images
+   that no enabled platform can be sent, according to the publish records; with nothing left the
+   result has `outcome=nothing_left_to_publish` (PUB-054). Honors `select_filename` for manual
    targeting.
 2. **Acquire**: write to a `0600` temp file; fetch a temporary link; temp file is deleted in a
    `finally` block regardless of outcome.
@@ -191,7 +193,8 @@ disabled. Invalid boolean values raise `ConfigurationError` at startup (accepted
    or fails the others. Publisher context includes `alt_text` (PUB-026, when
    `alt_text_enabled`) and analysis tags.
 6. **Persist "posted" state** before archiving (crash-safe: a mid-run crash between publish and
-   archive won't cause a re-publish on the next run).
+   archive won't cause a re-publish on the next run). Orchestrated runs keep this state only in the
+   publish records, never in the state file (PUB-054).
 7. **Save published captions to `CaptionStore`** (DB) for future caption-history context,
    tracking per-platform truncation for monitoring — skipped in debug/dry/preview.
    **Caption drafts (PUB-100):** when a `CaptionDraftStore` is configured, step 4's model-written
@@ -375,6 +378,7 @@ uv run python publisher_v2/src/publisher_v2/app.py [--env path/to/.env] [--debug
 - `--dry-publish`: run the full pipeline but skip actual platform publish and archive.
 - `--preview`: side-effect-free preview (see §8).
 - `--tenant name`: Tenant whose caption history and publish records the run reads and writes (default `default`; a blank value counts as not given). When the database holds rows for other tenants, the CLI requires it and otherwise exits with code 2 before doing any work; it also exits with code 2 when it cannot query the database for that check.
+- Exit codes: `0` posted, `1` failed, `2` tenant refused, `3` nothing left to publish (see `CONFIGURATION.md`).
 
 ## 14. Testing
 - Unit: config loader/validator, prompt builders, caption post-processor, smart_truncate, sidecar builders.
