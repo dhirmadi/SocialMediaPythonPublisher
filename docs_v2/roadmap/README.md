@@ -73,7 +73,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-051 | AI | [Caption Prompt and Register Repair](archive/PUB-051_caption-prompt-and-register-repair.md) | P0 | M | PUB-049 | Done |
 | PUB-052 | AI | [Caption Candidate Selection and Model Trial](PUB-052_caption-candidate-selection.md) | P1 | S | PUB-049 (Done), PUB-051 (Done) | Not Started |
 | PUB-053 | Web UI | [Shared-Dyno Isolation](PUB-053_shared-dyno-isolation.md) | P1 | L | PUB-047, PUB-083 | Proposal |
-| PUB-054 | Foundation | [Publish State Integrity](PUB-054_publish-state-integrity.md) | P1 | M | PUB-047 | Proposal |
+| PUB-054 | Foundation | [Publish State Integrity](archive/PUB-054_publish-state-integrity.md) | P1 | M | PUB-047, PUB-109, PUB-110 (all Done) | Done |
 | PUB-055 | Ops | [CI Security Gates](archive/PUB-055_ci-security-gates.md) | P1 | S | — | Done |
 | PUB-056 | Storage | [Remove the Dropbox Backend and Consolidate Storage](archive/PUB-056_dropbox-removal-or-typing.md) | P1 | M | PUB-047, PUB-063 | Done |
 | PUB-107 | Storage | [Managed Storage Never Silently Overwrites or Half-Moves an Image](archive/PUB-107_managed-storage-no-silent-overwrite.md) | P0 | M | PUB-056, PUB-063 | Done |
@@ -193,7 +193,7 @@ deferred — pick it up after stabilization or when convenient.
 |-------|----|------|----------|--------|-------------------------------|
 | 0 | [PUB-084](archive/PUB-084_dry-review-standalone-batch.md) | DRY review standalone batch (waves 1-2 first) | P2 | L | ✅ Done — Wave 1 isolates posted-state in tests before PUB-054/058 rename its helpers; wave 2's `make_app_config` shrinks PUB-056 step 1 from 92 files to one; wave 5 lands before PUB-052. |
 | 1 | [PUB-077](PUB-077_db-pool-budget.md) | Fit the DB pool into the shared 20-connection Postgres | P1 | S | Not hypothetical — the orchestrator already hit `TooManyConnectionsError` once (#246) sharing this database. The control plane failing takes every tenant down. Highest-urgency stabilization item. |
-| 2 | [PUB-054](PUB-054_publish-state-integrity.md) | Publish state integrity (tenant-keyed state, dedup, lease) | P1 | M | Cross-tenant 409 leakage, "success with nothing published" loops, and double-post risk on crash. Also unblocks PUB-058 (dependency). |
+| 2 | [PUB-054](archive/PUB-054_publish-state-integrity.md) | Publish state integrity (tenant-keyed state, dedup, lease) | P1 | M | ✅ Done — Cross-tenant 409 leakage, "success with nothing published" loops, and double-post risk on crash. Also unblocks PUB-058 (dependency). |
 | 3 | [PUB-064](PUB-064_harness-voice-path-coverage.md) | Make the caption harness exercise the voice path | P1 | S | Cheap, isolated fix for a harness that is currently structurally blind to the PUB-050 feature it's supposed to be measuring — every caption-quality decision downstream (including PUB-052) is flying without instruments until this lands. |
 | 4 | [PUB-138](PUB-138_one-storage-protocol-and-library-router.md) | One storage protocol (split from PUB-056, whose parts A and B shipped) | P1 | M | Removes the `type: ignore` and `isinstance` checks around the web layer; blocks PUB-057. |
 | 5 | [PUB-057](PUB-057_configuration-consolidation.md) | Configuration consolidation | P1 | L | One config model, one bool parser, a written precedence table. Needs PUB-138 first; blocks PUB-059. |
