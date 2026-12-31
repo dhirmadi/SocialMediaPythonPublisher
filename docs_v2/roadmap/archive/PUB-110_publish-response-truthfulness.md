@@ -121,7 +121,7 @@ The **enabled set** is the set of platforms switched on in the configuration, wi
 
 ## Related
 
-- [PUB-109](PUB-109_publish-outcome-integrity.md), [PUB-054](../PUB-054_publish-state-integrity.md) (built after this item; both edit the claim), PUB-120, PUB-053 (#202)
+- [PUB-109](PUB-109_publish-outcome-integrity.md), [PUB-054](PUB-054_publish-state-integrity.md) (built after this item; both edit the claim), PUB-120, PUB-053 (#202)
 - Source: full code review of 2026-12-05 at commit `636cb9a`
 
 ## Change Log
