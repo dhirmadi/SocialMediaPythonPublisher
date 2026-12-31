@@ -7,7 +7,7 @@ readme = "README.md"
 license = {text = "GPL-3.0-or-later"}
 requires-python = ">=3.12,<4.0"
 dependencies = [
-    "python-telegram-bot>=20.0",
+    "python-telegram-bot>=22.8",
     "pillow>=13.0.0",
     "openai>=1.7.2",
     "python-dotenv>=1.0.0",

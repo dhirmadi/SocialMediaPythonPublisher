@@ -596,6 +596,18 @@ def test_secret_scan_runs_a_weekly_full_history_verified_scan() -> None:
     )
 
 
+def test_trufflehog_scanner_matches_the_pinned_action() -> None:
+    """The action only wraps `docker run`: Dependabot moves its SHA, but not the scanner's `version` input."""
+    pinned = re.search(r"uses:\s*trufflesecurity/trufflehog@[0-9a-f]{40}\s*#\s*v(\S+)", _read(SECRET_SCAN_WORKFLOW))
+    assert pinned, f"{SECRET_SCAN_WORKFLOW}: the TruffleHog pin has no `# vX.Y.Z` comment"
+    versions = [
+        (step.get("with") or {}).get("version")
+        for _job, step in _steps(_parse(SECRET_SCAN_WORKFLOW))
+        if _uses(step).lower().startswith("trufflesecurity/trufflehog")
+    ]
+    assert versions == [pinned.group(1)], f"scanner {versions} differs from the action's v{pinned.group(1)}"
+
+
 def test_every_job_installs_through_the_shared_setup_action() -> None:
     """AC23: one composite action installs uv and the project; no job repeats that inline."""
     action = _parse(SETUP_ACTION)
