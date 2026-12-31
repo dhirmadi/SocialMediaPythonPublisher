@@ -240,6 +240,8 @@ class TestOrchestratedRequestReachesTheHeader:
             **MANAGED_STORAGE_ENV,
             "R2_ENDPOINT_URL": "https://instance-account.r2.cloudflarestorage.com",
             "ORCHESTRATOR_BASE_URL": "https://orchestrator.example",
+            # Orchestrated mode does not start without a database (PUB-054); this test never queries it.
+            "DATABASE_URL": f"sqlite+aiosqlite:///{tmp_path / 'unopened.db'}",
         }
         for key, value in env.items():
             monkeypatch.setenv(key, value)

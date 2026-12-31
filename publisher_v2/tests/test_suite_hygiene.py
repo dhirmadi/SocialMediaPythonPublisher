@@ -26,11 +26,12 @@ _XDG_SETTERS = re.compile(
 )
 _BYPASS_DEDUP = re.compile(r"\bbypass_dedup\b")
 # Isolation-only no-op patches of the posted-state helpers, e.g.
-#   monkeypatch.setattr("publisher_v2.core.workflow.load_posted_hashes", lambda: set())
-#   monkeypatch.setattr("publisher_v2.core.workflow.save_posted_hash", lambda h: None)
+#   monkeypatch.setattr("publisher_v2.core.workflow.load_posted", lambda: (set(), set()))
+#   monkeypatch.setattr("publisher_v2.core.workflow.save_posted", lambda sha, content_hash: None)
 # Behavioural patches (non-empty sets, recorders such as ``lambda v: saved.append(v)``) are allowed.
 _NOOP_POSTED_STATE_PATCH = re.compile(
-    r"""setattr\(\s*[^()]*?\b(?:load|save)_posted_\w+["']?\s*,\s*lambda[^:()]*:\s*(?:set\(\s*\)|None)\s*,?\s*\)"""
+    r"""setattr\(\s*[^()]*?\b(?:load|save)_posted["']?\s*,\s*lambda[^:()]*:"""
+    r"""\s*(?:\(\s*set\(\s*\)\s*,\s*set\(\s*\)\s*\)|None)\s*,?\s*\)"""
 )
 
 
@@ -53,7 +54,7 @@ def test_posted_state_cache_is_isolated_per_test(tmp_path_factory: pytest.TempPa
     assert xdg, "autouse test setup must set XDG_CACHE_HOME for every test"
     assert Path(xdg).name.startswith("xdg-cache"), f"XDG_CACHE_HOME={xdg!r} is not the autouse per-test dir"
     assert list(Path(xdg).iterdir()) == [], f"XDG_CACHE_HOME={xdg!r} is not empty at test start ({run} run)"
-    assert state.load_posted_hashes() == set()
+    assert state.load_posted() == (set(), set())
 
     basetemp = tmp_path_factory.getbasetemp()
     home = Path.home()
@@ -64,8 +65,8 @@ def test_posted_state_cache_is_isolated_per_test(tmp_path_factory: pytest.TempPa
     assert _is_within(cache, Path(xdg)), f"posted-state cache {cache} does not resolve under {xdg}"
     assert not _is_within(cache, home / ".cache"), f"posted-state cache {cache} resolves under the real home"
 
-    state.save_posted_hash(f"hygiene-{run}")
-    assert state.load_posted_hashes() == {f"hygiene-{run}"}
+    state.save_posted(f"hygiene-{run}", "")
+    assert state.load_posted() == ({f"hygiene-{run}"}, set())
 
 
 def test_no_per_file_posted_state_isolation() -> None:
@@ -94,7 +95,7 @@ def test_no_per_file_posted_state_isolation() -> None:
     )
     assert not bypass_offenders, "bypass_dedup must not be defined or used; found in: " + ", ".join(bypass_offenders)
     assert not noop_patch_offenders, (
-        "no-op load_posted_*/save_posted_* patches are redundant with the autouse per-test XDG cache; "
+        "no-op load_posted/save_posted patches are redundant with the autouse per-test XDG cache; "
         "remove them from: " + ", ".join(noop_patch_offenders)
     )
 

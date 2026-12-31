@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import ColumnElement, case, func, or_, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -76,6 +76,15 @@ def _is_stale(leased_at: datetime | None, ttl_seconds: float) -> bool:
     if leased_at.tzinfo is None:
         leased_at = leased_at.replace(tzinfo=UTC)
     return (datetime.now(UTC) - leased_at).total_seconds() > ttl_seconds
+
+
+def _key(tenant: str, content_hash: str, platform: str) -> tuple[ColumnElement[bool], ...]:
+    """The conditions that name one row (the unique key)."""
+    return (
+        PublishRecord.tenant == tenant,
+        PublishRecord.content_hash == content_hash,
+        PublishRecord.platform == platform,
+    )
 
 
 class PublishStore:
@@ -147,13 +156,7 @@ class PublishStore:
         for platform in platforms:
             async with self._session_factory() as session:
                 existing = (
-                    await session.execute(
-                        select(PublishRecord).where(
-                            PublishRecord.tenant == tenant,
-                            PublishRecord.content_hash == content_hash,
-                            PublishRecord.platform == platform,
-                        )
-                    )
+                    await session.execute(select(PublishRecord).where(*_key(tenant, content_hash, platform)))
                 ).scalar_one_or_none()
                 if existing is None:
                     # Stamped here rather than by the column's server default, so
@@ -181,9 +184,7 @@ class PublishStore:
                     result = await session.execute(
                         sa_update(PublishRecord)
                         .where(
-                            PublishRecord.tenant == tenant,
-                            PublishRecord.content_hash == content_hash,
-                            PublishRecord.platform == platform,
+                            *_key(tenant, content_hash, platform),
                             PublishRecord.status == "failed",
                         )
                         .values(
@@ -213,9 +214,7 @@ class PublishStore:
                     result = await session.execute(
                         sa_update(PublishRecord)
                         .where(
-                            PublishRecord.tenant == tenant,
-                            PublishRecord.content_hash == content_hash,
-                            PublishRecord.platform == platform,
+                            *_key(tenant, content_hash, platform),
                             PublishRecord.status == "leased",
                             PublishRecord.leased_at < cutoff,
                         )
@@ -260,9 +259,7 @@ class PublishStore:
                 result = await session.execute(
                     sa_update(PublishRecord)
                     .where(
-                        PublishRecord.tenant == tenant,
-                        PublishRecord.content_hash == content_hash,
-                        PublishRecord.platform == platform,
+                        *_key(tenant, content_hash, platform),
                         PublishRecord.leased_at == lease_token,
                     )
                     .values(status=status, post_id=post_id, error=error, finished_at=datetime.now(UTC))
@@ -281,13 +278,7 @@ class PublishStore:
                 )
                 return False
             row = (
-                await session.execute(
-                    select(PublishRecord).where(
-                        PublishRecord.tenant == tenant,
-                        PublishRecord.content_hash == content_hash,
-                        PublishRecord.platform == platform,
-                    )
-                )
+                await session.execute(select(PublishRecord).where(*_key(tenant, content_hash, platform)))
             ).scalar_one_or_none()
             if row is None:
                 row = PublishRecord(tenant=tenant, content_hash=content_hash, platform=platform)
@@ -342,9 +333,7 @@ class PublishStore:
         """
         now = datetime.now(UTC)
         conditions = [
-            PublishRecord.tenant == tenant,
-            PublishRecord.content_hash == content_hash,
-            PublishRecord.platform == platform,
+            *_key(tenant, content_hash, platform),
             PublishRecord.status == "unknown",
             PublishRecord.leased_at == leased_at,
             # Not being sent, as in ``_platform_state``; a missing ``finished_at`` matches neither comparison.
@@ -366,19 +355,23 @@ class PublishStore:
             await session.commit()
         return getattr(result, "rowcount", 0) == 1
 
-    async def blocked_hashes(self, tenant: str, platforms: list[str]) -> set[str]:
-        """Hashes held back until an operator confirms a delivery (PUB-109). Read-only.
+    async def closed_hashes(self, tenant: str, platforms: list[str]) -> dict[str, bool]:
+        """Hashes a run could send nothing for, mapped to whether one waits for a delivery check. Read-only.
 
-        A hash is in the set when every one of ``platforms`` is ``published`` or ``unknown`` and at
-        least one is ``unknown``: a run could send nothing for it. No platforms gives an empty set.
+        A hash is named when every one of ``platforms`` is ``published`` or ``unknown``: False when all
+        are ``published`` (PUB-054), True when at least one is ``unknown``, which holds the image back
+        until an operator confirms the delivery (PUB-109). No platforms gives an empty result.
         """
         wanted = set(platforms)
         if not wanted:
-            return set()
+            return {}
         async with self._session_factory() as session:
             rows = (
                 await session.execute(
-                    select(PublishRecord.content_hash)
+                    select(
+                        PublishRecord.content_hash,
+                        func.sum(case((PublishRecord.status == "unknown", 1), else_=0)),
+                    )
                     .where(
                         PublishRecord.tenant == tenant,
                         PublishRecord.platform.in_(wanted),
@@ -386,10 +379,7 @@ class PublishStore:
                     )
                     .group_by(PublishRecord.content_hash)
                     # One row per platform (unique key), so the count covers every platform.
-                    .having(
-                        func.count() == len(wanted),
-                        func.sum(case((PublishRecord.status == "unknown", 1), else_=0)) > 0,
-                    )
+                    .having(func.count() == len(wanted))
                 )
             ).all()
-        return {content_hash for (content_hash,) in rows}
+        return {content_hash: unknown > 0 for content_hash, unknown in rows}

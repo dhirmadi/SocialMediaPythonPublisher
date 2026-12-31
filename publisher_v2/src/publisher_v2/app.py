@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from publisher_v2.config.loader import load_application_config
 from publisher_v2.config.runtime_settings import load_runtime_settings
 from publisher_v2.core.exceptions import StorageError
-from publisher_v2.core.workflow import NO_VALID_CAPTION, WorkflowOrchestrator
+from publisher_v2.core.workflow import NO_VALID_CAPTION, NOTHING_LEFT, WorkflowOrchestrator
 from publisher_v2.services.ai import AIService, CaptionGeneratorOpenAI, VisionAnalyzerOpenAI
 from publisher_v2.services.publishers import build_publishers
 from publisher_v2.services.storage_factory import create_storage
@@ -68,7 +68,11 @@ async def main_async() -> int:
         0 on success, 1 when the workflow failed or storage raised a
         ``StorageError`` (#88: reported as one line, not a traceback), 2 when
         the database holds other tenants' rows and no (or a blank) ``--tenant``
-        was given, or when that check cannot query the database.
+        was given, or when that check cannot query the database, 3 when an
+        automatic run has nothing left to publish (a preview then returns 1).
+
+    Raises:
+        ConfigurationError: The configuration is invalid, or orchestrated mode has no database.
     """
     args = parse_args()
 
@@ -96,12 +100,14 @@ async def main_async() -> int:
     publish_store = None
     caption_draft_store = None
     image_catalog_store = None
-    from publisher_v2.db import has_other_tenant_rows, init_db, is_db_available
+    from publisher_v2.db import has_other_tenant_rows, init_db, is_db_available, require_database
     from publisher_v2.db.caption_draft_store import CaptionDraftStore
     from publisher_v2.db.caption_store import CaptionStore
     from publisher_v2.db.image_catalog_store import ImageCatalogStore
     from publisher_v2.db.publish_store import PublishStore
 
+    # After the configuration, which reads the environment file; before any storage, AI or publish call.
+    require_database(settings)
     if is_db_available():
         sf = init_db(settings)
         # A database shared with other tenants needs an explicit tenant; checked before any side effect.
@@ -319,11 +325,14 @@ async def main_async() -> int:
         logging.INFO,
         "workflow_complete",
         success=result.success,
+        outcome=result.outcome,
         image=result.image_name,
         archived=result.archived,
         correlation_id=result.correlation_id,
         results={k: {"success": v.success, "post_id": v.post_id} for k, v in result.publish_results.items()},
     )
+    if result.outcome == NOTHING_LEFT:
+        return 3
     return 0 if result.success else 1
 
 

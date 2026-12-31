@@ -94,33 +94,33 @@ def test_state_helpers_handle_formats() -> None:
     # A corrupt-shape file now reads as empty rather than auto-migrating —
     # callers see an empty set and start fresh.
     cache_file.write_text(json.dumps(["legacy"]))
-    assert state.load_posted_hashes() == set()
+    assert state.load_posted() == (set(), set())
 
     cache_file.write_text(json.dumps({"hashes": ["one"], "dropbox_content_hashes": ["db1"]}))
-    assert state.load_posted_hashes() == {"one"}
-    assert state.load_posted_content_hashes() == {"db1"}
+    assert state.load_posted() == ({"one"}, {"db1"})
 
-    state.save_posted_hash("two")
-    state.save_posted_hash("two")
-    assert state.load_posted_hashes() == {"one", "two"}
+    # An empty value is not recorded, and the other one still is.
+    state.save_posted("two", "")
+    state.save_posted("two", "")
+    assert state.load_posted() == ({"one", "two"}, {"db1"})
 
-    state.save_posted_content_hash("db2")
-    state.save_posted_content_hash("")
-    assert state.load_posted_content_hashes() == {"db1", "db2"}
+    state.save_posted("", "db2")
+    state.save_posted("", "")
+    assert state.load_posted() == ({"one", "two"}, {"db1", "db2"})
 
 
 def test_state_handles_missing_and_corrupt_files() -> None:
     cache_dir = Path(os.environ["XDG_CACHE_HOME"]) / "publisher_v2"
     # Missing file path
-    assert state.load_posted_hashes() == set()
+    assert state.load_posted() == (set(), set())
 
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_file = cache_dir / "posted.json"
     cache_file.write_text("")
-    assert state.load_posted_content_hashes() == set()
+    assert state.load_posted() == (set(), set())
 
     cache_file.write_text("not json")
-    assert state.load_posted_hashes() == set()
+    assert state.load_posted() == (set(), set())
 
 
 def test_preview_helpers_cover_branches(capfd: pytest.CaptureFixture[str]) -> None:

@@ -32,12 +32,7 @@ from publisher_v2.db.models import Base, PublishRecord
 from publisher_v2.db.publish_store import PublishStore
 from publisher_v2.services.publishers.base import Publisher
 from publisher_v2.services.publishers.unavailable import UnavailablePublisher
-from publisher_v2.utils.state import (
-    load_posted_content_hashes,
-    load_posted_hashes,
-    save_posted_content_hash,
-    save_posted_hash,
-)
+from publisher_v2.utils import state
 
 TENANT = "t1"
 UNCONFIRMED = "delivery unconfirmed: check the platform before reposting"
@@ -375,7 +370,7 @@ def _log_lines(caplog: pytest.LogCaptureFixture, message: str) -> list[logging.L
 
 
 def _posted() -> tuple[set[str], set[str]]:
-    return load_posted_hashes(), load_posted_content_hashes()
+    return state.load_posted()
 
 
 POSTED_A = ({sha_of("a.jpg")}, {content_hash_of("a.jpg")})
@@ -633,8 +628,7 @@ async def test_pub109_nothing_left_but_blocked_images_names_the_count(
     """AC11: the error counts the held-back images, and known images are not downloaded for it."""
     await _seed(store, key_of("a.jpg"), {"telegram": "unknown"})
     await _seed(store, key_of("b.jpg"), {"telegram": "unknown"})
-    save_posted_hash(sha_of("posted.jpg"))
-    save_posted_content_hash(content_hash_of("posted.jpg"))
+    state.save_posted(sha_of("posted.jpg"), content_hash_of("posted.jpg"))
     telegram = _Platform("telegram")
     storage = _Library("a.jpg", "posted.jpg", "b.jpg", hashing=hashing)
 
@@ -669,7 +663,10 @@ async def test_pub109_new_platform_or_other_tenant_is_not_blocked(store: _SpySto
 
 
 async def test_pub109_blocked_hashes_rule(store: _SpyStore) -> None:
-    """The store query: every platform asked for is published or unknown, at least one is unknown."""
+    """The store query: every platform asked for is published or unknown; True when one is unknown.
+
+    PUB-054 made the query also name the images that are published everywhere (False).
+    """
     await _seed(store, "all-unknown", {"telegram": "unknown", "email": "unknown"})
     await _seed(store, "mixed", {"telegram": "published", "email": "unknown"})
     await _seed(store, "all-published", {"telegram": "published", "email": "published"})
@@ -678,15 +675,21 @@ async def test_pub109_blocked_hashes_rule(store: _SpyStore) -> None:
     await _seed(store, "one-missing", {"telegram": "unknown"})
     await _seed(store, "other-tenant", {"telegram": "unknown", "email": "unknown"}, tenant="t2")
 
-    assert hasattr(store, "blocked_hashes"), "PublishStore.blocked_hashes does not exist"
-    assert await store.blocked_hashes(TENANT, ["telegram", "email"]) == {"all-unknown", "mixed"}
-    assert await store.blocked_hashes(TENANT, ["telegram"]) == {
-        "all-unknown",
-        "one-failed",
-        "one-leased",
-        "one-missing",
+    assert hasattr(store, "closed_hashes"), "PublishStore.closed_hashes does not exist"
+    assert await store.closed_hashes(TENANT, ["telegram", "email"]) == {
+        "all-unknown": True,
+        "mixed": True,
+        "all-published": False,
     }
-    assert await store.blocked_hashes(TENANT, []) == set()
+    assert await store.closed_hashes(TENANT, ["telegram"]) == {
+        "all-unknown": True,
+        "mixed": False,
+        "all-published": False,
+        "one-failed": True,
+        "one-leased": True,
+        "one-missing": True,
+    }
+    assert await store.closed_hashes(TENANT, []) == {}
 
 
 @pytest.mark.parametrize("failure", ["raises", "hangs"])
@@ -697,13 +700,13 @@ async def test_pub109_selection_survives_store_query_failure(
     await _seed(store, content_hash_of("a.jpg"), {"telegram": "unknown"})
     queries: list[tuple[str, list[str]]] = []
 
-    async def _broken(_store: PublishStore, tenant: str, platforms: list[str]) -> set[str]:
+    async def _broken(_store: PublishStore, tenant: str, platforms: list[str]) -> dict[str, bool]:
         queries.append((tenant, list(platforms)))
         if failure == "hangs":
             await asyncio.Event().wait()
         raise RuntimeError("database unavailable")
 
-    monkeypatch.setattr(PublishStore, "blocked_hashes", _broken, raising=False)
+    monkeypatch.setattr(PublishStore, "closed_hashes", _broken, raising=False)
     telegram = _Platform("telegram")
     orchestrator = _orchestrator(
         [telegram], _Library("a.jpg", "b.jpg"), store, settings=RuntimeSettings(publish_claim_timeout_seconds=1.0)

@@ -117,6 +117,7 @@ def mock_workflow_result():
         correlation_id="test-123",
         publish_results={},
         error=None,
+        outcome=None,
         platform_captions={},
     )
 
@@ -137,6 +138,7 @@ def mock_failed_result():
         correlation_id=None,
         publish_results={},
         error="No images found",
+        outcome=None,
     )
 
 

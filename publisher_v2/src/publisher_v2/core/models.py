@@ -167,6 +167,8 @@ class WorkflowResult:
     ``partial`` is True when some but not all enabled platforms published (#85).
     The preview fields (``image_analysis``, ``caption_spec``) are populated when
     the run stopped before publishing.
+    ``outcome`` is ``nothing_left_to_publish`` when an automatic run had nothing new to
+    post (PUB-054), otherwise None.
     """
 
     success: bool
@@ -189,6 +191,7 @@ class WorkflowResult:
     image_folder: str | None = None
     # PUB-133: why the image was picked; set only in preview.
     pick_reason: str | None = None
+    outcome: str | None = None
 
     @property
     def dropbox_url(self) -> str | None:

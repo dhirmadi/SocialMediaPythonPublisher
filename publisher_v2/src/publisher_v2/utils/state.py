@@ -115,73 +115,36 @@ def _save_state_locked(state: dict[str, object]) -> None:
         raise
 
 
-def _load_state() -> dict[str, object]:
-    with _file_lock():
-        return _load_state_locked()
+def _hashes(state: dict[str, object], key: str) -> set[str]:
+    values = state.get(key)
+    return set(values) if isinstance(values, list) else set()
 
 
-def load_posted_hashes() -> set[str]:
-    """Return the SHA-256 hashes of already-published image bytes.
+def load_posted() -> tuple[set[str], set[str]]:
+    """Return the SHA-256 hashes and the storage content hashes of published images, from one read.
 
-    An empty set is returned when no state file exists yet or the stored value
-    is not a list.
+    The content hashes are stored under the legacy ``dropbox_content_hashes`` key. A set is empty
+    when there is no state file yet or the stored value is not a list.
     """
-    state = _load_state()
-    hashes = state.get("hashes")
-    if isinstance(hashes, list):
-        return {str(x) for x in hashes}
-    return set()
+    with _file_lock():
+        state = _load_state_locked()
+    return _hashes(state, "hashes"), _hashes(state, "dropbox_content_hashes")
 
 
-def save_posted_hash(hash_value: str) -> None:
-    """Record one image SHA-256 as published, under the advisory file lock.
+def save_posted(sha: str, content_hash: str) -> None:
+    """Record one image as published, under one hold of the advisory file lock.
 
-    Empty values and duplicates are no-ops. A failed write is logged and
-    re-raised rather than swallowed, so the caller knows the image may be
+    Empty and already recorded values are skipped; without a new one nothing is written. A failed
+    write is logged and re-raised rather than swallowed, so the caller knows the image may be
     re-published on the next run.
     """
-    if not hash_value:
-        return
     with _file_lock():
         state = _load_state_locked()
-        hashes = state.get("hashes")
-        if not isinstance(hashes, list):
-            hashes = []
-        if hash_value in hashes:
-            return
-        hashes.append(hash_value)
-        state["hashes"] = sorted({str(x) for x in hashes})
-        _save_state_locked(state)
-
-
-def load_posted_content_hashes() -> set[str]:
-    """Return the provider-supplied content hashes used for fast dedup.
-
-    Stored under the legacy ``dropbox_content_hashes`` key; an empty set is
-    returned when absent or malformed.
-    """
-    state = _load_state()
-    content_hashes = state.get("dropbox_content_hashes")
-    if isinstance(content_hashes, list):
-        return {str(x) for x in content_hashes}
-    return set()
-
-
-def save_posted_content_hash(hash_value: str) -> None:
-    """Record one provider content hash as published, under the advisory file lock.
-
-    Empty values and duplicates are no-ops; a failed write is logged and
-    re-raised.
-    """
-    if not hash_value:
-        return
-    with _file_lock():
-        state = _load_state_locked()
-        content_hashes = state.get("dropbox_content_hashes")
-        if not isinstance(content_hashes, list):
-            content_hashes = []
-        if hash_value in content_hashes:
-            return
-        content_hashes.append(hash_value)
-        state["dropbox_content_hashes"] = sorted({str(x) for x in content_hashes})
-        _save_state_locked(state)
+        changed = False
+        for key, value in (("hashes", sha), ("dropbox_content_hashes", content_hash)):
+            known = _hashes(state, key)
+            if value and value not in known:
+                state[key] = sorted(known | {value})
+                changed = True
+        if changed:
+            _save_state_locked(state)

@@ -71,7 +71,12 @@ class _Cli:
         self.publisher.platform_name = "telegram"
         self.publisher.is_enabled.return_value = True
         self.result = SimpleNamespace(
-            success=True, image_name="img.jpg", archived=False, correlation_id="corr-1", publish_results={}
+            success=True,
+            image_name="img.jpg",
+            archived=False,
+            correlation_id="corr-1",
+            publish_results={},
+            outcome=None,
         )
         self.execute = AsyncMock(return_value=self.result)
         self.workflows: list[dict[str, Any]] = []

@@ -1,7 +1,8 @@
 """Publisher V2 database layer.
 
-Provides optional Postgres-backed persistence for caption history.
-When DATABASE_URL is not set, all DB features gracefully degrade to no-ops.
+Provides Postgres-backed persistence for caption history, publish records and more.
+Orchestrated mode requires it (:func:`require_database`). In standalone mode without
+DATABASE_URL, all DB features gracefully degrade to no-ops.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from publisher_v2.config.runtime_settings import RuntimeSettings
+from publisher_v2.core.exceptions import ConfigurationError
 
 logger = logging.getLogger("publisher_v2.db")
 
@@ -39,6 +41,15 @@ def _normalize_database_url(raw: str) -> str:
 def is_db_available() -> bool:
     """Return True when a DATABASE_URL is configured."""
     return bool(os.environ.get("DATABASE_URL", "").strip())
+
+
+def require_database(settings: RuntimeSettings) -> None:
+    """Refuse to start in orchestrated mode without a database (PUB-054).
+
+    The publish records are what keeps tenants apart and stops a second post there.
+    """
+    if not settings.is_standalone and not is_db_available():
+        raise ConfigurationError("DATABASE_URL must be set in orchestrated mode")
 
 
 def init_db(

@@ -19,7 +19,7 @@ import tempfile
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from publisher_v2.db.caption_draft_store import CaptionDraftStore
@@ -60,12 +60,7 @@ from publisher_v2.utils.captions import (
     format_caption,
 )
 from publisher_v2.utils.logging import correlation_id_var, current_correlation_id, elapsed_ms, log_json, now_monotonic
-from publisher_v2.utils.state import (
-    load_posted_content_hashes,
-    load_posted_hashes,
-    save_posted_content_hash,
-    save_posted_hash,
-)
+from publisher_v2.utils.state import load_posted, save_posted
 
 
 @dataclasses.dataclass(slots=True)
@@ -84,24 +79,37 @@ class _ImageSelection:
 
 
 @dataclasses.dataclass(slots=True)
-class _HeldBack:
-    """PUB-109: the images automatic selection passes over until an operator confirms a delivery."""
+class _PassedOver:
+    """The images automatic selection passes over, counted by reason (PUB-109, PUB-054)."""
 
-    blocked: set[str]
-    #: Image name -> the hash its publish rows are stored under.
-    skipped: dict[str, str] = dataclasses.field(default_factory=dict)
+    #: ``PublishStore.closed_hashes``: True when the image waits for a delivery check.
+    closed: dict[str, bool]
+    #: Held back until an operator confirms a delivery: image name -> the hash its rows are stored under.
+    held_back: dict[str, str] = dataclasses.field(default_factory=dict)
+    #: Published on every enabled platform.
+    published: int = 0
+    #: Known only from the posted-state file.
+    state_file: int = 0
 
-    def holds(self, name: str, key: str) -> bool:
-        """Whether ``name`` is held back under ``key`` (content hash or SHA-256); notes it when so."""
-        if not key or key not in self.blocked:
+    def skips(self, name: str, key: str, posted: set[str]) -> bool:
+        """Whether ``name`` is passed over under ``key`` (content hash or SHA-256); counts it when so."""
+        if not key:
             return False
-        self.skipped[name] = key
+        if key in self.closed:
+            if self.closed[key]:
+                self.held_back[name] = key
+            else:
+                self.published += 1
+        elif key in posted:
+            self.state_file += 1
+        else:
+            return False
         return True
 
     def nothing_left_error(self) -> str:
         """The selection error when no candidate remains."""
-        if self.skipped:
-            return f"No new images to post ({len(self.skipped)} awaiting a delivery check)"
+        if self.held_back:
+            return f"No new images to post ({len(self.held_back)} awaiting a delivery check)"
         return "No new images to post (all duplicates)"
 
 
@@ -138,6 +146,9 @@ NO_IMAGES_ERROR = "No images found"
 
 # WorkflowResult.error of a ``finish_only`` run that would still have to send something.
 NOT_EVERYTHING_PUBLISHED = "not_everything_published"
+
+# WorkflowResult.outcome of an automatic run that had nothing new to post; also the log event (PUB-054).
+NOTHING_LEFT = "nothing_left_to_publish"
 
 # PublishResult.error for a platform whose publish copy could not be rendered.
 _VARIANT_FAILED = "variant render failed"
@@ -301,43 +312,47 @@ class WorkflowOrchestrator:
         log_json(self.logger, logging.INFO, "flow_pick", **outcome.log_fields)
         return outcome
 
-    async def _held_back_hashes(self) -> set[str]:
-        """PUB-109: hashes no enabled platform can be sent, at least one awaiting a delivery check. Read-only.
+    def _load_posted(self) -> tuple[set[str], set[str]]:
+        """The posted-state file, which only standalone runs use: it knows no tenants (PUB-054)."""
+        return load_posted() if self._settings.is_standalone else (set(), set())
 
-        Without an answer selection goes on as if nothing were held back: the claim still refuses
-        to send such an image.
+    async def _closed_hashes(self) -> dict[str, bool]:
+        """Hashes no enabled platform can be sent; True when one awaits a delivery check. Read-only.
+
+        Without an answer selection goes on as if there were none: the claim still refuses to send
+        such an image.
         """
         if self._publish_store is None:
-            return set()
+            return {}
         platforms = [p.platform_name for p in self.publishers if p.is_enabled()]
         try:
             return await asyncio.wait_for(
-                self._publish_store.blocked_hashes(self._tenant, platforms),
+                self._publish_store.closed_hashes(self._tenant, platforms),
                 timeout=self._settings.publish_claim_timeout_seconds,
             )
         except Exception as exc:  # any store error; see above
             log_json(self.logger, logging.WARNING, "selection_blocked_query_failed", error=type(exc).__name__)
-            return set()
+            return {}
 
     async def _select_image(
         self, select_filename: str | None = None, respect_posted_state: bool = True
-    ) -> _ImageSelection:
-        """Select the next image to publish; an automatic pick passes over held-back images (PUB-109)."""
-        held = _HeldBack(await self._held_back_hashes() if not select_filename else set())
-        selection = await self._pick_image(select_filename, respect_posted_state, held)
-        if held.skipped:
+    ) -> tuple[_ImageSelection, _PassedOver]:
+        """Select the next image to publish; an automatic pick passes over what it could send nowhere."""
+        passed = _PassedOver(await self._closed_hashes() if not select_filename else {})
+        selection = await self._pick_image(select_filename, respect_posted_state, passed)
+        if passed.held_back:
             # The publish records have no filename: this line links each image to its rows.
             log_json(
                 self.logger,
                 logging.WARNING,
                 "selection_skipped_unconfirmed",
                 tenant=self._tenant,
-                images=[{"image": name, "content_hash": key} for name, key in held.skipped.items()],
+                images=[{"image": name, "content_hash": key} for name, key in passed.held_back.items()],
             )
-        return selection
+        return selection, passed
 
     async def _pick_image(
-        self, select_filename: str | None, respect_posted_state: bool, held: _HeldBack
+        self, select_filename: str | None, respect_posted_state: bool, passed: _PassedOver
     ) -> _ImageSelection:
         """Apply the dedup logic to the listing and download the chosen image.
 
@@ -364,14 +379,15 @@ class WorkflowOrchestrator:
                 return _ImageSelection("", b"", "", "", dropbox_list_ms, None, error=NO_IMAGES_ERROR)
 
             selection_start = now_monotonic()
-            posted_hashes = load_posted_hashes()
-            posted_content_hashes = load_posted_content_hashes()
+            posted_hashes, posted_content_hashes = self._load_posted()
 
             if not select_filename:
                 # Dropped before the ranking, so its reason describes the image that is chosen.
-                images_with_hashes = [(n, ch) for n, ch in images_with_hashes if not held.holds(n, ch or "")]
+                images_with_hashes = [
+                    (n, ch) for n, ch in images_with_hashes if not passed.skips(n, ch or "", posted_content_hashes)
+                ]
                 if not images_with_hashes:
-                    none_left = held.nothing_left_error()
+                    none_left = passed.nothing_left_error()
                     return _ImageSelection(
                         "", b"", "", "", dropbox_list_ms, elapsed_ms(selection_start), error=none_left
                     )
@@ -414,45 +430,10 @@ class WorkflowOrchestrator:
                         error=f"{ALREADY_PUBLISHED_ERROR}{select_filename}",
                     )
             else:
-                # Fast-path: skip downloads when all content hashes are known and already posted
-                if posted_content_hashes:
-                    all_known = True
-                    has_unposted = False
-                    for _name, ch in images_with_hashes:
-                        if not ch:
-                            all_known = False
-                            has_unposted = True
-                            break
-                        if ch not in posted_content_hashes:
-                            has_unposted = True
-                            break
-                    if all_known and not has_unposted:
-                        return _ImageSelection(
-                            "",
-                            b"",
-                            "",
-                            "",
-                            dropbox_list_ms,
-                            elapsed_ms(selection_start),
-                            error=held.nothing_left_error(),
-                        )
-
-                # Prefer candidates whose content_hash is not already posted
-                non_posted = [
-                    (n, ch)
-                    for n, ch in images_with_hashes
-                    if ch and posted_content_hashes and ch not in posted_content_hashes
-                ]
-                remainder = [
-                    (n, ch)
-                    for n, ch in images_with_hashes
-                    if not (ch and posted_content_hashes and ch not in posted_content_hashes)
-                ]
-
-                for name, ch in non_posted + remainder:
+                for name, ch in images_with_hashes:
                     blob = await self.storage.download_image(image_folder, name)
                     digest = hashlib.sha256(blob).hexdigest()
-                    if digest in posted_hashes or held.holds(name, digest):
+                    if passed.skips(name, digest, posted_hashes):
                         continue
                     selected_image = name
                     content = blob
@@ -469,7 +450,7 @@ class WorkflowOrchestrator:
                 return _ImageSelection("", b"", "", "", dropbox_list_ms, None, error=NO_IMAGES_ERROR)
 
             selection_start = now_monotonic()
-            posted_hashes = load_posted_hashes()
+            posted_hashes, _ = self._load_posted()
             if not select_filename:
                 outcome = await self._flow_order([(name, "") for name in images], image_folder, managed=False)
                 images = outcome.order
@@ -502,7 +483,7 @@ class WorkflowOrchestrator:
                 for name in images:
                     blob = await self.storage.download_image(image_folder, name)
                     digest = hashlib.sha256(blob).hexdigest()
-                    if digest in posted_hashes or held.holds(name, digest):
+                    if passed.skips(name, digest, posted_hashes):
                         continue
                     selected_image = name
                     content = blob
@@ -517,7 +498,7 @@ class WorkflowOrchestrator:
                 "",
                 dropbox_list_ms,
                 elapsed_ms(selection_start),
-                error=held.nothing_left_error(),
+                error=passed.nothing_left_error(),
             )
 
         selection_ms = elapsed_ms(selection_start)
@@ -566,7 +547,8 @@ class WorkflowOrchestrator:
 
         Returns:
             A WorkflowResult. Expected non-outcomes (nothing to publish, an image already
-            published) come back as ``error`` text rather than an exception; an error
+            published) come back as ``error`` text rather than an exception; an automatic run
+            with nothing new to post also has ``outcome`` ``NOTHING_LEFT`` (PUB-054); an error
             prefixed with ``ALREADY_PUBLISHED_ERROR`` means file-based posted state refused
             the re-publish.
 
@@ -663,7 +645,19 @@ class WorkflowOrchestrator:
                 dry_publish=dry_publish,
             )
 
-        def _nothing_done(error: str) -> WorkflowResult:
+        def _log_nothing_left(published: int) -> None:
+            log_json(
+                self.logger,
+                logging.INFO,
+                NOTHING_LEFT,
+                tenant=self._tenant,
+                published=published,
+                held_back=len(passed.held_back),
+                state_file=passed.state_file,
+                correlation_id=correlation_id,
+            )
+
+        def _nothing_done(error: str, outcome: str | None = None) -> WorkflowResult:
             _log_timing()
             return WorkflowResult(
                 success=False,
@@ -673,6 +667,7 @@ class WorkflowOrchestrator:
                 archived=False,
                 error=error,
                 correlation_id=correlation_id,
+                outcome=outcome,
             )
 
         try:
@@ -680,12 +675,17 @@ class WorkflowOrchestrator:
             # #139: preview and dry-publish publish nothing, so the file-based
             # "already posted" veto must not block them — ``--select X --preview``
             # stays the explicit override it has always been.
-            sel = await self._select_image(select_filename, respect_posted_state=not preview_mode and not dry_publish)
+            sel, passed = await self._select_image(
+                select_filename, respect_posted_state=not preview_mode and not dry_publish
+            )
             dropbox_list_images_ms = sel.dropbox_list_ms
             image_selection_ms = sel.selection_ms
 
             if sel.error:
-                return _nothing_done(sel.error)
+                if select_filename:
+                    return _nothing_done(sel.error)
+                _log_nothing_left(passed.published)
+                return _nothing_done(sel.error, NOTHING_LEFT)
 
             selected_image = sel.image_name
             selected_hash = sel.sha256
@@ -728,6 +728,10 @@ class WorkflowOrchestrator:
             if finish_only and not (will_publish and self._publish_store is not None and lease.content_hash):
                 # Only the claim can tell that every platform has the post.
                 return _nothing_done(NOT_EVERYTHING_PUBLISHED)
+            if will_publish and self._publish_store is None and not self._settings.is_standalone:
+                # PUB-054: without the store nothing would stop a second post of this image.
+                log_json(self.logger, logging.WARNING, "publish_store_unavailable", correlation_id=correlation_id)
+                return _nothing_done("publish_store_unavailable")
             if will_publish and self._publish_store is not None and lease.content_hash:
                 # Stamped before the claim round-trip so the release fence below
                 # can only ever over-estimate how fresh this run's lease is.
@@ -1256,6 +1260,11 @@ class WorkflowOrchestrator:
                 any_success = self.config.content.debug if self.config.features.publish_enabled else False
                 all_success = any_success
 
+            # PUB-054: the image that was picked turned out, at the claim, to be published everywhere.
+            nothing_left = all_success and skip_ai_stage and not select_filename
+            if nothing_left:
+                _log_nothing_left(passed.published + 1)
+
             # PUB-051: the sidecar view the override update read, reused for the override angles.
             override_sidecar_view: dict[str, Any] | None = None
             override_sidecar_update_failed = False
@@ -1390,8 +1399,10 @@ class WorkflowOrchestrator:
             # PUB-131/PUB-133 seam: a publish has succeeded and the image has not moved yet. PUB-133 records
             # the publish on the catalog row here (via self._image_catalog_store), so the archive hook below
             # must keep updating that row in place (store.move) for the column to survive.
+            # PUB-054: only a new post moves the date; one that is missing is filled in once all have the post.
+            newly_posted = any(r.success for r in sent_now)
             if (
-                any_success
+                (newly_posted or all_success)
                 and selected_hash
                 and self._image_catalog_store is not None
                 and not self.config.content.debug
@@ -1399,7 +1410,13 @@ class WorkflowOrchestrator:
                 and not preview_mode
             ):
                 try:
-                    await self._image_catalog_store.mark_published(self._tenant, selected_hash, datetime.now(UTC))
+                    now = datetime.now(UTC)
+                    if newly_posted:
+                        await self._image_catalog_store.mark_published(self._tenant, selected_hash, now)
+                    else:
+                        await self._image_catalog_store.mark_published(
+                            self._tenant, selected_hash, now, only_missing=True
+                        )
                 except Exception as exc:
                     log_json(
                         self.logger,
@@ -1467,7 +1484,7 @@ class WorkflowOrchestrator:
             _log_timing()
 
             return WorkflowResult(
-                success=all_success,
+                success=all_success and not nothing_left,
                 partial=partial,
                 image_name=selected_image,
                 caption=caption,
@@ -1482,6 +1499,7 @@ class WorkflowOrchestrator:
                 sha256=selected_hash if preview_mode else None,
                 image_folder=self.config.storage_paths.image_folder if preview_mode else None,
                 pick_reason=sel.pick_reason if preview_mode else None,
+                outcome=NOTHING_LEFT if nothing_left else None,
             )
         except asyncio.CancelledError as cancel:
             stop.begin(cancel)  # the lease release below is limited from here on
@@ -1612,19 +1630,19 @@ class WorkflowOrchestrator:
         Runs before the archive step: if the process crashes in between, the next run
         still sees the hash and won't re-publish. The image stays in the source folder
         until a (manual) re-run completes archiving.
+
+        PUB-054: orchestrated runs have no such file; the publish records decide there.
         """
+        if not self._settings.is_standalone:
+            return
         if self._publish_store is not None:
             record = all(r.success for r in results)
         else:
             record = any(r.success or r.ambiguous for r in results)
         if not record:
             return
-        if sha256:
-            with contextlib.suppress(OSError):
-                save_posted_hash(sha256)
-        if content_hash:
-            with contextlib.suppress(OSError):
-                save_posted_content_hash(content_hash)
+        with contextlib.suppress(OSError):
+            save_posted(sha256, content_hash)
 
     async def _claim_publish_targets(
         self,
@@ -1654,9 +1672,7 @@ class WorkflowOrchestrator:
         still leaves the caller what it holds. Each token is the ``leased_at`` of its
         row, which fences the later marks (#139).
         """
-        store = self._publish_store
-        if store is None:  # pragma: no cover — caller guards
-            return list(enabled_publishers)
+        store = cast("PublishStore", self._publish_store)  # only called with a store
         blocked: dict[str, PublishResult] = {}
 
         async def _claim() -> set[str]:

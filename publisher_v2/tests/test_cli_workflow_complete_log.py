@@ -50,12 +50,18 @@ def _payload(record: logging.LogRecord) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+@pytest.mark.parametrize(("outcome", "exit_code"), [(None, 1), ("nothing_left_to_publish", 3)])
 async def test_workflow_complete_log_lists_success_and_post_id_only(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     records: list[logging.LogRecord],
+    outcome: str | None,
+    exit_code: int,
 ) -> None:
-    """Each logged result is ``{"success", "post_id"}``; error text stays out of the log."""
+    """Each logged result is ``{"success", "post_id"}``; error text stays out of the log.
+
+    The line also has the ``outcome`` of the run (PUB-054).
+    """
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setattr(sys, "argv", ["app.py"])
     config = SimpleNamespace(
@@ -68,6 +74,7 @@ async def test_workflow_complete_log_lists_success_and_post_id_only(
         image_name="image.jpg",
         archived=False,
         correlation_id="corr-1",
+        outcome=outcome,
         publish_results={
             "telegram": PublishResult(success=False, platform="telegram", error=f"RuntimeError: {MARKER}"),
             "email": PublishResult(success=True, platform="email", post_id="42"),
@@ -85,10 +92,12 @@ async def test_workflow_complete_log_lists_success_and_post_id_only(
     monkeypatch.setattr("publisher_v2.app.build_publishers", lambda _cfg: [])
     monkeypatch.setattr("publisher_v2.app.WorkflowOrchestrator", lambda *_a, **_kw: orchestrator)
 
-    assert await main_async() == 1
+    assert await main_async() == exit_code
 
     complete = [_payload(r) for r in records if _payload(r).get("message") == "workflow_complete"]
     assert len(complete) == 1
+    assert "outcome" in complete[0]
+    assert complete[0]["outcome"] == outcome
     assert complete[0]["results"] == {
         "telegram": {"success": False, "post_id": None},
         "email": {"success": True, "post_id": "42"},
