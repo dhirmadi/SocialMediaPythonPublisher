@@ -41,7 +41,7 @@ cli = startup.cli
 BRANCHES = pytest.mark.parametrize(
     ("hashing", "key_of"),
     [(True, content_hash_of), (True, sha_of), (False, sha_of)],
-    ids=["hashing-by-content-hash", "hashing-by-sha256", "legacy-by-sha256"],
+    ids=["hashing-by-content-hash", "hashing-by-sha256", "no-content-hash-by-sha256"],
 )
 
 
@@ -247,7 +247,7 @@ async def test_pub054_empty_folder_and_held_back_images_are_nothing_left(
     assert [[entry["image"] for entry in line["images"]] for line in skipped] == ([held] if held else [])
 
 
-@pytest.mark.parametrize("hashing", [True, False], ids=["hashing", "legacy"])
+@pytest.mark.parametrize("hashing", [True, False], ids=["hashing", "no-content-hash"])
 @pytest.mark.parametrize(
     ("case", "success", "error"),
     [

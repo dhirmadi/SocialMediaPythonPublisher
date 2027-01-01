@@ -208,7 +208,7 @@ sync runs the same backfill as its last step. On Eco, ping `/health/live` during
 - **Kill switch:** set `FLOW_PICK_DISABLED=1` and restart the web dyno. The pick is random again.
 - **Reading the `flow_pick` log.** One INFO line per automatic pick (workflow, or web publish mode).
   Fields: `mode` (`flow` or `random_fallback`), `reason` (the fallback reason: `disabled`,
-  `no_database`, `storage_not_managed`, `catalog_read_error`, `catalog_empty`,
+  `no_database`, `storage_not_managed` (web only), `catalog_read_error`, `catalog_empty`,
   `no_catalogued_candidates`), `candidates` (images still in the running: without those whose content hash shows that they are published, held back or in the posted-state file), and for `mode=flow` the target location,
   run length `r` of target `T`, `continue` or `switch`, previous and chosen intensity, the chosen tier
   and the candidate count per tier. It never carries a filename or URL. A wrong location label
@@ -412,6 +412,7 @@ role_prompt = Write one caption per platform below about this photograph.
 
 ; Stable-Diffusion sidecar (optional, defaults shown)
 sd_caption_enabled = true
+; no effect since PUB-058, still accepted:
 sd_caption_single_call_enabled = true
 ; sd_caption_model = gpt-4o-mini
 ; sd_caption_system_prompt = You are a fine-art photography curator...
@@ -485,10 +486,10 @@ Generate an additional fine‑art, PG‑13 training caption and write `<image>.t
 ```ini
 [openAI]
 sd_caption_enabled = true                 ; Master switch (default: true)
-sd_caption_single_call_enabled = true     ; Single JSON call with {caption, sd_caption}
-sd_caption_model = gpt-6-luna             ; Optional override (defaults to caption_model)
-sd_caption_system_prompt = ...            ; Optional override
-sd_caption_role_prompt = ...              ; Optional override
+sd_caption_single_call_enabled = true     ; Accepted, no effect since PUB-058
+sd_caption_model = gpt-6-luna             ; Accepted, never called since PUB-058
+sd_caption_system_prompt = ...            ; Accepted, no effect since PUB-058
+sd_caption_role_prompt = ...              ; Accepted, no effect since PUB-058
 
 [CaptionFile]
 ; Phase 2 extended contextual metadata in sidecar (PG-13, artistic/contextual)
@@ -496,8 +497,7 @@ extended_metadata_enabled = false
 ```
 
 Behavior:
-- When enabled, the caption generator prefers a single call returning `{caption, sd_caption}`.
-- On error or if disabled, falls back to legacy caption‑only path.
+- When enabled, the vision call also writes the SD caption; no separate call is made for it.
 - Sidecar write is skipped in preview/dry/debug modes and does not block publishing.
 - SD caption file (`<image>.txt`) format:
   - **One line only**: the `sd_caption` text (no metadata)

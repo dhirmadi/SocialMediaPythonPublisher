@@ -1306,22 +1306,17 @@ class WebImageService:
 
         try:
             caption_budget = max(0.05, ai_stage_deadline - time.monotonic())
-            if hasattr(ai, "create_multi_caption_pair_from_analysis"):
-                platform_captions_dict, sd_caption, caption_usages, angles = await asyncio.wait_for(
-                    ai.create_multi_caption_pair_from_analysis(
-                        analysis,
-                        specs,
-                        history=caption_history,
-                        voice_examples=voice_examples,
-                        history_angles=history_angles,
-                    ),
-                    timeout=caption_budget,
-                )
-                caption = self._primary_caption(platform_captions_dict)
-            else:
-                caption, sd_caption, caption_usages = await asyncio.wait_for(
-                    ai.create_caption_pair_from_analysis(analysis, spec), timeout=caption_budget
-                )
+            platform_captions_dict, sd_caption, caption_usages, angles = await asyncio.wait_for(
+                ai.create_multi_caption_pair_from_analysis(
+                    analysis,
+                    specs,
+                    history=caption_history,
+                    voice_examples=voice_examples,
+                    history_angles=history_angles,
+                ),
+                timeout=caption_budget,
+            )
+            caption = self._primary_caption(platform_captions_dict)
             if self._usage_meter and caption_usages:
                 await self._usage_meter.emit_all(caption_usages)
         except Exception as exc:
@@ -1363,8 +1358,7 @@ class WebImageService:
                 angles=angles,
             )
 
-        # PUB-051: the SD prompt now comes from the vision call; the caption stage
-        # only supplies one on the single-platform fallback path.
+        # PUB-051: the SD prompt comes from the vision call.
         sd_enabled = getattr(self.config.openai, "sd_caption_enabled", True)
         sd_from_vision = not sd_caption and sd_enabled and bool(analysis.sd_caption)
         if sd_from_vision:

@@ -48,20 +48,6 @@ async def test_caption_generate_enforces_length(fake_openai) -> None:
     assert text.endswith("…")
 
 
-@pytest.mark.asyncio
-async def test_generate_with_sd_parses_json(fake_openai) -> None:
-    payload = {"caption": "short", "sd_caption": "sd prompt"}
-    fake_openai(script=[payload])
-    cfg = OpenAIConfig(api_key="sk-xxxxxxxxxxxxxxxxxxxxxxxx", vision_max_dimension=0, vision_fallback_enabled=False)
-    gen = CaptionGeneratorOpenAI(cfg)
-    spec = CaptionSpec(platform="generic", style="style", hashtags="", max_length=50)
-    out, _usage = await gen.generate_with_sd(
-        ImageAnalysis(description="d", mood="m", tags=[], nsfw=False, safety_labels=[]), spec
-    )
-    assert out["caption"] == "short"
-    assert out["sd_caption"] == "sd prompt"
-
-
 # ---------- #84 (PERF-1): explicit timeout, one retry layer, hard deadline ----------
 
 

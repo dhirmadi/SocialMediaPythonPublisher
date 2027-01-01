@@ -84,15 +84,12 @@ class _DummyAI:
         async def generate(self, analysis, spec):
             return "caption", None
 
-        async def generate_with_sd(self, analysis, spec):
-            return {"caption": "caption", "sd_caption": None}, None
-
     def __init__(self):
         self.analyzer = self._Analyzer()
         self.generator = self._Generator()
 
-    async def create_caption_pair_from_analysis(self, analysis, spec):
-        return "caption", None, []
+    async def create_multi_caption_pair_from_analysis(self, analysis, specs, **_kwargs):
+        return dict.fromkeys(specs, "caption"), None, [], {}
 
 
 def _make_config(*, email_password: str | None = None) -> ApplicationConfig:

@@ -9,7 +9,7 @@ Pinned contract (what these tests import):
 - ``publisher_v2.utils.captions.CONTENT_ANGLES: dict[str, str]`` — ordered pool,
   key -> one-line directive naming what the caption dwells on; at least five
   entries; order is the deterministic tie-break.
-- ``publisher_v2.utils.captions.pick_content_angle(history_angles, exclude=frozenset()) -> str``
+- ``publisher_v2.utils.captions.pick_content_angle(history_angles, avoid=frozenset()) -> str``
   — returns a KEY. ``history_angles`` is most-recent-first; ``None`` (a legacy
   row with no stored angle) and unknown keys count as "never used"; least
   recently used wins, pool order breaks ties.
@@ -75,8 +75,7 @@ def _angles_in(prompt: str) -> Counter[str]:
     return Counter({key: prompt.count(text) for key, text in CONTENT_ANGLES.items() if prompt.count(text)})
 
 
-# History whose vocabulary shares nothing with the fake's fresh captions, so the
-# similarity gate stays quiet unless a test makes a draft copy it.
+# History whose vocabulary shares nothing with the fake's fresh captions.
 _TELEGRAM_HISTORY = [
     "Rope and light across her back tonight, slow and certain, nothing hurried about it.",
     "The second wrap took longer than the first and nobody minded the wait.",
@@ -126,28 +125,9 @@ def test_pick_content_angle_is_lru_over_stored_keys_with_pool_order_ties() -> No
     assert pick_content_angle(list(pool)) == pool[-1]
     assert pick_content_angle([pool[-1], *pool[:-1]]) == pool[-2]
     # Exclusions remove candidates.
-    assert pick_content_angle([], exclude=frozenset({pool[0]})) == pool[1]
-
-
-def test_pick_content_angle_respects_platform_exclusions() -> None:
-    """Scope: ``excluded_directives`` carries the per-platform exclusion contract forward against the new keys.
-
-    Migrated from TestDirectivesFitThePlatform (#138): an angle that would
-    contradict the platform brief is never picked, even when plain LRU would.
-    """
-    from publisher_v2.services.ai import excluded_directives
-    from publisher_v2.utils.captions import CONTENT_ANGLES, pick_content_angle
-
-    specs = [
-        CaptionSpec(platform="email", style="s", hashtags="", max_length=240),
-        CaptionSpec(platform="telegram", style="s", hashtags="", max_length=4096, closing="question"),
-    ]
-    for spec in specs:
-        excluded = excluded_directives(spec)
-        assert excluded <= set(CONTENT_ANGLES), f"{spec.platform}: exclusions name keys outside the pool"
-        # Every allowed key used recently, every excluded key never: plain LRU would pick an excluded one.
-        allowed = [k for k in CONTENT_ANGLES if k not in excluded]
-        assert pick_content_angle(allowed, exclude=excluded) not in excluded
+    assert pick_content_angle([], avoid=frozenset({pool[0]})) == pool[1]
+    # Every key avoided: the plain pick, never a failure.
+    assert pick_content_angle([], avoid=frozenset(pool)) == pool[0]
 
 
 async def test_each_platform_receives_exactly_one_angle_per_call(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -167,7 +147,7 @@ async def test_each_platform_receives_exactly_one_angle_per_call(monkeypatch: py
     assert set(captions) == set(specs)
     assert set(angles) == set(specs), "every platform, history or not, gets an angle"
     assert all(a in CONTENT_ANGLES for a in angles.values()), angles
-    assert len(fake.caption_calls) == 1, "fresh drafts must not trip the similarity gate"
+    assert len(fake.caption_calls) == 1, "one generation per call"
     prompt = user_text(fake.caption_calls[0])
     # Exactly the returned angles, once each per platform — no second angle, no extra directive.
     assert _angles_in(prompt) == Counter(angles.values()), prompt
@@ -244,45 +224,6 @@ async def test_angle_rotates_across_three_renders_using_stored_column(
             assert CONTENT_ANGLES[angle] in prompts_by_run[run], f"{platform} run {run}: stored angle not the one sent"
 
 
-async def test_regeneration_picks_a_different_angle_than_the_rejected_draft(monkeypatch: pytest.MonkeyPatch) -> None:
-    """AC1: the similarity gate's retry excludes the angle the rejected draft was written under.
-
-    The stored angles cover every pool key, most-recent-first in pool order, so
-    the draft is written under the last key — the least recently used one. That
-    key stays the plain-LRU pick on the retry unless it is excluded, so a retry
-    that forgets the rejected angle hands it straight back.
-    """
-    from publisher_v2.utils.captions import CONTENT_ANGLES
-
-    pool = list(CONTENT_ANGLES)
-    history = {"telegram": list(_TELEGRAM_HISTORY)}
-    history_angles: dict[str, list[str | None]] = {"telegram": list(pool)}
-
-    def _caption_text(call_number: int, platform: str) -> str:
-        # Draft 1 copies the most recent history caption (far over the 0.45 gate); draft 2 is fresh.
-        return history["telegram"][0] if call_number == 1 else "Cobalt dusk, a kettle ticking, the floor cold."
-
-    specs = _real_specs(telegram=True)
-    fake = FakeOpenAI(list(specs), caption_text=_caption_text)
-    install_fake_openai(monkeypatch, fake)
-    service = real_ai_service()
-
-    _captions, _sd, _usages, angles = await service.create_multi_caption_pair_from_analysis(
-        _analysis(), specs, history=history, history_angles=history_angles
-    )
-
-    assert len(fake.caption_calls) == 2, "the gate should have regenerated exactly once"
-    first = _angles_in(user_text(fake.caption_calls[0]))
-    retry = _angles_in(user_text(fake.caption_calls[1]))
-    assert sum(first.values()) == 1, first
-    assert sum(retry.values()) == 1, retry
-    (rejected,) = first
-    assert rejected == pool[-1], "setup: the draft should be written under the least recently used stored angle"
-    (chosen,) = retry
-    assert chosen != rejected, "the retry was handed the angle the rejected draft used"
-    assert angles == {"telegram": chosen}, "the returned angle must be the one the kept caption was written under"
-
-
 # ---------------------------------------------------------------------------
 # PUB-051 critique follow-up: distinct angles within one call.
 #
@@ -351,55 +292,6 @@ async def test_angles_stay_distinct_across_runs_on_a_fresh_tenant(monkeypatch: p
             )
 
 
-async def test_regeneration_offender_avoids_the_other_platforms_current_angle(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Reviewer W1: the retry's soft distinct-angle rule still holds for the offender.
-
-    Two platforms, only telegram offends. The stored angles are built so that
-    plain LRU for telegram on the retry — its rejected angle pushed to the front
-    of its history and excluded — lands exactly on generic's current angle.
-    Only the ``avoid`` preference steers telegram off it.
-    """
-    from publisher_v2.utils.captions import CONTENT_ANGLES, pick_content_angle
-
-    pool = list(CONTENT_ANGLES)
-    history = {"telegram": list(_TELEGRAM_HISTORY), "generic": list(_GENERIC_HISTORY)}
-    # telegram: every key used, pool order most-recent-first -> its draft goes under pool[-1] and,
-    # once that is rejected, plain LRU picks pool[-2].
-    # generic: every key but pool[-2] used -> pool[-2] is its only never-used key, so it takes it.
-    history_angles: dict[str, list[str | None]] = {
-        "telegram": list(pool),
-        "generic": [k for k in pool if k != pool[-2]],
-    }
-
-    def _caption_text(call_number: int, platform: str) -> str:
-        if platform == "telegram" and call_number == 1:
-            return history["telegram"][0]  # far over the similarity gate
-        return f"Cobalt dusk over the {platform} kettle, the floor cold, draft {call_number}."
-
-    specs = {**_real_specs(telegram=True), **_real_specs()}
-    fake = FakeOpenAI(list(specs), caption_text=_caption_text)
-    install_fake_openai(monkeypatch, fake)
-
-    _captions, _sd, _usages, angles = await real_ai_service().create_multi_caption_pair_from_analysis(
-        _analysis(), specs, history=history, history_angles=history_angles
-    )
-
-    assert len(fake.caption_calls) == 2, "only telegram should offend, and the gate regenerates exactly once"
-    first = _angles_in(user_text(fake.caption_calls[0]))
-    assert first == Counter({pool[-1]: 1, pool[-2]: 1}), f"setup: unexpected first-draft angles {dict(first)}"
-    rejected = pool[-1]
-    other = angles["generic"]
-    assert other == pool[-2], "setup: the non-offender should keep the angle it was first given"
-    # The fixture forces the collision: without the soft rule, the retry pick IS the other platform's angle.
-    assert pick_content_angle([rejected, *history_angles["telegram"]], frozenset({rejected})) == other
-
-    new = angles["telegram"]
-    assert new != rejected, "the retry was handed the angle the rejected draft used"
-    assert new != other, f"the offender's retry angle collides with generic's current angle {other!r}"
-    retry = _angles_in(user_text(fake.caption_calls[1]))
-    assert retry == Counter({new: 1, other: 1}), f"retry prompt angles {dict(retry)} != returned {angles}"
-
-
 # ---------------------------------------------------------------------------
 # PUB-051 critique follow-up: angle starvation under the production window.
 #
@@ -412,11 +304,7 @@ async def test_regeneration_offender_avoids_the_other_platforms_current_angle(mo
 
 
 def _disjoint_caption_text(call_number: int, platform: str) -> str:
-    """Captions sharing no word with any other call, so the similarity gate never regenerates.
-
-    A regeneration re-picks the offender's angle; keeping the gate quiet means
-    every stored angle is the plain rotation pick under test.
-    """
+    """Captions sharing no word with any other call."""
     return " ".join(f"w{call_number}x{platform}x{i}" for i in range(8)) + "."
 
 
@@ -464,7 +352,7 @@ async def test_production_window_rotation_uses_every_angle_over_twenty_runs(
         result = await orchestrator.execute(select_filename=image)
         assert result.success, result.error
 
-    assert len(fake.caption_calls) == 20, "setup: the similarity gate regenerated; angles are not plain rotation picks"
+    assert len(fake.caption_calls) == 20, "one generation per run"
     async with session_factory() as session:
         rows = (await session.execute(select(CaptionHistory).order_by(CaptionHistory.id))).scalars().all()
     for platform in platforms:

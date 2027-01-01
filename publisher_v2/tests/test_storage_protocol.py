@@ -21,7 +21,7 @@ from publisher_v2.services.storage_protocol import StorageProtocol, ThumbnailFor
 
 
 class TestProtocolDefinition:
-    """AC1: StorageProtocol defines all 14 public methods."""
+    """AC1: StorageProtocol defines every public method."""
 
     EXPECTED_METHODS = [
         "list_images",
@@ -36,7 +36,6 @@ class TestProtocolDefinition:
         "delete_file_with_sidecar",
         "ensure_folder_exists",
         "get_thumbnail",
-        "supports_content_hashing",
     ]
 
     def test_protocol_is_runtime_checkable(self) -> None:
@@ -52,19 +51,12 @@ class TestProtocolDefinition:
         for method in self.EXPECTED_METHODS:
             assert method in protocol_members, f"StorageProtocol missing method: {method}"
 
-    def test_protocol_has_13_async_methods(self) -> None:
-        """12 async I/O methods + get_thumbnail = 13 async, 1 sync (supports_content_hashing)."""
-        async_count = 0
-        sync_count = 0
-        for name in self.EXPECTED_METHODS:
-            func = getattr(StorageProtocol, name, None)
-            assert func is not None, f"Missing method: {name}"
-            if inspect.iscoroutinefunction(func):
-                async_count += 1
-            else:
-                sync_count += 1
-        assert async_count == 12, f"Expected 12 async methods, got {async_count}"
-        assert sync_count == 1, f"Expected 1 sync method, got {sync_count}"
+    def test_protocol_methods_are_async(self) -> None:
+        """Every protocol method does I/O, so every one is async."""
+        not_async = [
+            name for name in self.EXPECTED_METHODS if not inspect.iscoroutinefunction(getattr(StorageProtocol, name))
+        ]
+        assert not_async == []
 
 
 # ---------------------------------------------------------------------------

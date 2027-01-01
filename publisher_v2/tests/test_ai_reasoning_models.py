@@ -18,7 +18,6 @@ from publisher_v2.services.ai import (
     DEFAULT_CAPTION_TEMPERATURE,
     REASONING_TOKEN_HEADROOM,
     SHORT_LIMIT_MAX_TOKENS_SINGLE,
-    SHORT_LIMIT_MAX_TOKENS_SINGLE_SD,
     SHORT_LIMIT_TEMPERATURE,
     CaptionGeneratorOpenAI,
     VisionAnalyzerOpenAI,
@@ -109,21 +108,6 @@ async def test_generate_email_on_effort_none_models(fake_openai, model: str) -> 
     _no_penalties(call)
 
 
-# ---------- AC4: generate_with_sd follows sd_caption_model ----------
-
-
-async def test_generate_with_sd_on_luna(fake_openai) -> None:
-    fake = fake_openai(script=[json.dumps({"caption": "Rope by the window.", "sd_caption": "rope, window light"})])
-    gen = CaptionGeneratorOpenAI(openai_config(caption_model="gpt-4o-mini", sd_caption_model=LUNA))
-    await gen.generate_with_sd(_analysis(), _email())
-    call = fake.calls[0]
-    assert call["model"] == LUNA
-    assert call["reasoning_effort"] == "none"
-    assert call["max_completion_tokens"] == SHORT_LIMIT_MAX_TOKENS_SINGLE_SD
-    assert "max_tokens" not in call
-    _no_penalties(call)
-
-
 # ---------- AC5: condense pass ----------
 
 
@@ -181,21 +165,18 @@ async def test_gpt_4o_mini_requests_unchanged(fake_openai) -> None:
 
 
 async def test_gpt_4o_mini_single_platform_request_keys_unchanged(fake_openai) -> None:
-    """generate, generate_with_sd and the condense pass send exactly the pre-PUB-095 keys."""
+    """generate and the condense pass send exactly the pre-PUB-095 keys."""
     fake = fake_openai(
         script=[
             "word " * 70,  # generate: overshoots 240, so the condense pass runs
             "Rope by the window.",  # condense
-            json.dumps({"caption": "Rope by the window.", "sd_caption": "rope"}),  # generate_with_sd
         ]
     )
     gen = CaptionGeneratorOpenAI(openai_config(caption_model="gpt-4o-mini"))
     await gen.generate(_analysis(), _email())
-    await gen.generate_with_sd(_analysis(), _email())
-    generate, condense, with_sd = fake.calls
+    generate, condense = fake.calls
     assert set(generate) == {"model", "messages", "temperature", "presence_penalty", "max_tokens"}
     assert set(condense) == {"model", "messages", "temperature", "max_tokens"}
-    assert set(with_sd) == {"model", "messages", "response_format", "temperature", "presence_penalty", "max_tokens"}
 
 
 async def test_gpt_4o_mini_vision_unchanged(fake_openai) -> None:

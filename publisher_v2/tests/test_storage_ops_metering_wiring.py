@@ -180,8 +180,7 @@ def _build_workflow(*, preview: bool, meter: MagicMock):
     )
 
     storage = MagicMock()
-    storage.supports_content_hashing = MagicMock(return_value=False)
-    storage.list_images = AsyncMock(return_value=["test.jpg"])
+    storage.list_images_with_hashes = AsyncMock(return_value=[("test.jpg", "")])
     storage.download_image = AsyncMock(return_value=b"\x89PNG\r\n\x1a\n")
     storage.get_temporary_link = AsyncMock(return_value="https://link")
 

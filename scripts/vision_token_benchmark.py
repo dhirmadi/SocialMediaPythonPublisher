@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-r"""Benchmark OpenAI vision cost vs downstream caption+SD quality (publisher-equivalent).
+r"""Benchmark OpenAI vision cost vs downstream caption quality (publisher-equivalent).
 
 Vision (per image, three variants — same prompts/model params as VisionAnalyzerOpenAI):
   A) Long side 1024px JPEG + detail=low
   B) Long side 1024px JPEG + detail=high
   C) Full-resolution JPEG + detail=high
 
-Downstream (same as CaptionGeneratorOpenAI.generate_with_sd when SD single-call is enabled):
+Downstream (CaptionGeneratorOpenAI.generate_multi, the publisher's caption call):
   Builds ImageAnalysis from vision JSON (same field mapping as VisionAnalyzerOpenAI),
-  then one caption+sd_caption call using static ai_prompts.yaml caption/SD prompts.
+  then one caption call for the chosen platform using the static ai_prompts.yaml caption prompts.
 
 Requires OPENAI_API_KEY. Optional: OPENAI_VISION_MODEL and OPENAI_CAPTION_MODEL
 (default: the publisher's built-in defaults in publisher_v2.config.schema).
@@ -160,7 +160,6 @@ def _caption_spec_for_platform(platform: str, hashtag_placeholder: str) -> Capti
         style=style_cfg.style,
         hashtags=hashtag_placeholder if style_cfg.hashtags else "",
         max_length=style_cfg.max_length,
-        examples=tuple(style_cfg.examples),
         guidance=style_cfg.guidance,
     )
 
@@ -202,7 +201,7 @@ async def _run_downstream(
     spec: CaptionSpec,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
-    pair, ai_usage = await generator.generate_with_sd(analysis, spec)
+    captions, ai_usage = await generator.generate_multi(analysis, {spec.platform: spec})
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     if ai_usage is not None:
         usage_d = {
@@ -213,8 +212,7 @@ async def _run_downstream(
     else:
         usage_d = {}
     return {
-        "caption": pair.get("caption", ""),
-        "sd_caption": pair.get("sd_caption", ""),
+        "caption": captions.get(spec.platform, ""),
         "elapsed_ms": elapsed_ms,
         "prompt_tokens": int(usage_d.get("prompt_tokens") or 0),
         "completion_tokens": int(usage_d.get("completion_tokens") or 0),
@@ -235,7 +233,7 @@ async def benchmark_image(
     """Run all three vision variants on one image and return a row per variant.
 
     Each row carries the vision usage/tokens, the parsed vision JSON and, unless
-    the vision output was degenerate, the downstream caption+SD result. Tag and
+    the vision output was degenerate, the downstream caption result. Tag and
     caption overlap are scored against the full-resolution ``detail=high``
     variant, which is treated as the reference. Makes six or more billed OpenAI
     calls per image and sleeps between them to stay under the rate limit.
@@ -283,7 +281,6 @@ async def benchmark_image(
             "vision_degenerate": degenerate,
             "downstream": None,
             "caption_word_jaccard_vs_original": None,
-            "sd_caption_word_jaccard_vs_original": None,
         }
 
         if not degenerate:
@@ -300,12 +297,10 @@ async def benchmark_image(
 
     # Second pass: caption word overlap vs original (same image)
     ref_caption_words: set[str] | None = None
-    ref_sd_words: set[str] | None = None
     orig = next(r for r in rows if r["variant"] == "original_detail_high")
     ds_o = orig.get("downstream")
     if isinstance(ds_o, dict) and "caption" in ds_o and not ds_o.get("error"):
         ref_caption_words = _word_set(ds_o["caption"])
-        ref_sd_words = _word_set(ds_o.get("sd_caption") or "")
 
     if ref_caption_words is not None:
         for r in rows:
@@ -313,9 +308,7 @@ async def benchmark_image(
             if not isinstance(ds, dict) or "caption" not in ds or ds.get("error"):
                 continue
             cap_w = _word_set(ds["caption"])
-            sd_w = _word_set(ds.get("sd_caption") or "")
             r["caption_word_jaccard_vs_original"] = _jaccard(cap_w, ref_caption_words)
-            r["sd_caption_word_jaccard_vs_original"] = _jaccard(sd_w, ref_sd_words or set())
 
     return rows
 
@@ -342,11 +335,6 @@ def _summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         cap_j = [
             x["caption_word_jaccard_vs_original"] for x in items if x["caption_word_jaccard_vs_original"] is not None
         ]
-        sd_j = [
-            x["sd_caption_word_jaccard_vs_original"]
-            for x in items
-            if x["sd_caption_word_jaccard_vs_original"] is not None
-        ]
         combined: list[int] = []
         for x in items:
             vt = x["total_tokens"]
@@ -372,7 +360,6 @@ def _summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "tag_jaccard_vs_original_mean": round(statistics.mean(jj), 3),
             "tag_count_mean": round(statistics.mean([x["tag_count"] for x in items]), 1),
             "caption_word_jaccard_vs_original_mean": round(statistics.mean(cap_j), 3) if cap_j else None,
-            "sd_caption_word_jaccard_vs_original_mean": round(statistics.mean(sd_j), 3) if sd_j else None,
             "downstream_total_tokens_mean": round(statistics.mean(ds_tokens), 1) if ds_tokens else None,
             "vision_plus_downstream_total_tokens_mean": round(statistics.mean(combined), 1) if combined else None,
         }
@@ -442,7 +429,7 @@ def _collect_images(images_dir: Path) -> list[Path]:
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     """The benchmark's argument parser; model defaults are read from the environment when it is built."""
-    p = argparse.ArgumentParser(description="Vision + downstream caption/SD benchmark (publisher-equivalent).")
+    p = argparse.ArgumentParser(description="Vision + downstream caption benchmark (publisher-equivalent).")
     p.add_argument(
         "--images-dir",
         type=Path,
@@ -517,15 +504,13 @@ def main() -> int:
             continue
         sk = s[k]
         logger.info(
-            "%s: vision_total≈%s, downstream_ok=%s/%s, vision_degen=%s, "
-            "cap_jaccard_vs_orig≈%s, sd_jaccard≈%s, end_to_end_tokens≈%s",
+            "%s: vision_total≈%s, downstream_ok=%s/%s, vision_degen=%s, cap_jaccard_vs_orig≈%s, end_to_end_tokens≈%s",
             k,
             sk.get("vision_total_tokens_mean"),
             sk.get("downstream_success_runs"),
             sk.get("n"),
             sk.get("vision_degenerate_runs"),
             sk.get("caption_word_jaccard_vs_original_mean"),
-            sk.get("sd_caption_word_jaccard_vs_original_mean"),
             sk.get("vision_plus_downstream_total_tokens_mean"),
         )
     return 0

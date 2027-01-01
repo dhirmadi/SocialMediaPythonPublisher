@@ -225,6 +225,12 @@ def test_benchmark_model_arguments_default_to_the_schema_defaults(monkeypatch: p
     assert args.caption_model == _field_default("caption_model")
 
 
+def test_benchmark_builds_its_caption_spec_from_the_platform_styles(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PUB-058: the script read a style field that no longer exists and stopped before the first call."""
+    spec = _benchmark_module(monkeypatch)._caption_spec_for_platform("telegram", "#x")
+    assert (spec.platform, spec.max_length) == ("telegram", 4096)
+
+
 def test_benchmark_model_environment_variables_override_the_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_benchmark_env(monkeypatch)
     mod = _benchmark_module(monkeypatch)

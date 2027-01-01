@@ -252,11 +252,8 @@ class TestGetFileMetadata:
         assert result.modified_at == "2025-01-01T00:00:00Z"
 
 
-# AC12: supports_content_hashing + list_images_with_hashes
+# AC12: list_images_with_hashes
 class TestContentHashing:
-    def test_supports_content_hashing(self, storage) -> None:
-        assert storage.supports_content_hashing() is True
-
     async def test_list_images_with_hashes_returns_etags(self, storage, mock_s3_client) -> None:
         paginator = MagicMock()
         paginator.paginate.return_value = [

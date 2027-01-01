@@ -532,8 +532,7 @@ def build_service(
 
     The snapshot has to measure what production publishes, not the draft before
     the machinery runs: ``create_multi_caption_pair_from_analysis`` is where the
-    #82 similarity gate, the PUB-051 content-angle rotation and the one bounded
-    regeneration live. Calling the generator directly would skip all of it and
+    PUB-051 content-angle rotation and the PUB-105 best-of-n choice live. Calling the generator directly would skip all of it and
     systematically under-report exactly the mechanism the prompt PRs added —
     ``scripts/caption_sample.py`` makes the same argument in its own docstring.
 
@@ -580,9 +579,7 @@ async def _generate_snapshot(service: Any, fixtures: Path) -> dict[str, Any]:
     """Caption every fixture analysis once, returning the snapshot payload.
 
     Goes through the production entry point, so the captions that land in the
-    snapshot are post-gate: the ones a publish would actually emit. A tripped
-    gate costs a second caption call for that image, which is the nightly's
-    budget to bear — an under-reported metric would be worse.
+    snapshot are the ones a publish would actually emit.
 
     PUB-051: each fixture is captioned as if the previous fixtures had just been
     published. The angles each one gets are prepended per platform to a running

@@ -44,8 +44,8 @@ and the vision half dominates.
 
 The baseline is checked out into a temporary git worktree and the baseline half
 runs in a subprocess against **that commit's own** ``publisher_v2`` — prompts
-and code together. #82 is code (the similarity gate, the history constraints,
-the structure-directive rotation), so swapping only the YAML would run both
+and code together. #82 is code (the history constraints and, at older
+baselines, a similarity gate and a structure-directive rotation), so swapping only the YAML would run both
 halves through today's machinery and the table would answer a different
 question: "did the prompt text change the wording", not "did #82 reduce
 repetition".
@@ -211,9 +211,8 @@ async def _caption_once(
     rewritten.
 
     ``history`` is that side's own previous captions, per platform. Without it
-    the #82 machinery this artefact is meant to measure — the similarity gate,
-    the openings/closings constraints, the structure-directive rotation — never
-    runs, and the table measures prompt drift only.
+    the #82 machinery this artefact is meant to measure, such as the
+    openings/endings constraints, never runs, and the table measures prompt drift only.
     """
     from publisher_v2.config.loader import load_application_config
     from publisher_v2.config.static_loader import get_static_config
@@ -279,7 +278,7 @@ def _caption_once_at_baseline(
     """Run one image through the BASELINE commit's code, not the working tree's.
 
     The point of the artefact is "did #82 reduce repetition", and #82 is code:
-    the similarity gate, the history constraints, the structure directives. Only
+    the history constraints and, at older baselines, a similarity gate. Only
     swapping the YAML runs both halves through today's machinery, so the table
     would answer "did the prompt text change the wording" instead. The baseline
     worktree is already checked out, so its ``publisher_v2/src`` goes on
@@ -531,9 +530,7 @@ def _render(rows: list[Row], baseline: str, platforms: list[str]) -> str:
         "## Observed cost per image",
         "",
         "A floor, not a bill: `AIService` drops usage-less caption responses before",
-        "they reach the counter, and a silent fallback from the single-call SD path to",
-        "`generate_multi` is a second paid call that is not counted. The vision call is",
-        "counted either way.",
+        "they reach the counter. The vision call is counted either way.",
         "",
         "| Image | Variant | Calls | Prompt tokens | Completion tokens |",
         "|---|---|---|---|---|",

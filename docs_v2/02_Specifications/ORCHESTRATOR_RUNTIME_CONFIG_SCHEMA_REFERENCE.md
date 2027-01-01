@@ -354,10 +354,10 @@ Therefore:
 | `system_prompt` | string \| null | ❌ | Caption system prompt |
 | `role_prompt` | string \| null | ❌ | Caption role/user prompt prefix |
 | `sd_caption_enabled` | bool \| null | ❌ | Stable-Diffusion caption sidecar enable |
-| `sd_caption_single_call_enabled` | bool \| null | ❌ | Prefer one-call `{caption, sd_caption}` |
-| `sd_caption_model` | string \| null | ❌ | Optional override model (Publisher does not validate prefixes for this field today) |
-| `sd_caption_system_prompt` | string \| null | ❌ | Optional override |
-| `sd_caption_role_prompt` | string \| null | ❌ | Optional override |
+| `sd_caption_single_call_enabled` | bool \| null | ❌ | Accepted, no effect since PUB-058 |
+| `sd_caption_model` | string \| null | ❌ | Accepted, never called since PUB-058 |
+| `sd_caption_system_prompt` | string \| null | ❌ | Accepted, no effect since PUB-058 |
+| `sd_caption_role_prompt` | string \| null | ❌ | Accepted, no effect since PUB-058 |
 
 **AI feature flags** (PUB-039; these live under `config.features`, not `config.ai` — listed
 here because they directly gate the caption/analysis behavior described above):

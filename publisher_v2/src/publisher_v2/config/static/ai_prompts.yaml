@@ -115,20 +115,8 @@ caption:
     give the actual day or place instead of "in today's world";
     say what changed instead of "game changer".
   role: "One caption per platform, in your own voice."
-  # Used when only one platform is being written (the single-caption fallbacks).
+  # Used when only one platform is being written (the single-caption fallback).
   role_single: "Write one caption for the platform below about this photograph, in your own voice."
-
-# PUB-051: the multi-platform caption call no longer produces sd_caption (the vision
-# call does). This block still drives the single-platform generate_with_sd fallback.
-sd_caption:
-  system: >
-    You are a fine-art prompt engineer. Produce Stable-Diffusion-ready prompts in PG-13 fine-art language,
-    including pose, styling/material, lighting, and mood.
-  role: >
-    Write two outputs for the provided analysis and platform spec:
-    1) 'caption' for social media, respecting max_length and hashtags if provided;
-    2) 'sd_caption' optimized for Stable Diffusion prompts (PG-13 fine-art phrasing; include pose, styling/material, lighting, mood).
-    Respond strictly as JSON with keys caption, sd_caption.
 
 # Platform-specific caption styles for multi-platform generation (PUB-025)
 # PUB-051: each style names who is speaking to whom (a stance, not adjectives). No scene

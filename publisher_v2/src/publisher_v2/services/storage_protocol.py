@@ -76,7 +76,6 @@ class StorageProtocol(Protocol):
         Same filtering as ``list_images``. The hash is backend-defined (the
         ETag for managed storage) and is only meaningful as an
         equality token for change detection — never compare across backends.
-        Callers must gate on ``supports_content_hashing()`` first.
         """
         ...
 
@@ -177,14 +176,6 @@ class StorageProtocol(Protocol):
         object is written, moved or deleted. ``version`` is the photo's expected
         fingerprint (ETag) when the caller knows it (PUB-092); backends without a
         fingerprinted store ignore it. Raises ``StorageError`` on failure.
-        """
-        ...
-
-    def supports_content_hashing(self) -> bool:
-        """Return True when this backend can supply per-file content hashes.
-
-        Gates use of ``list_images_with_hashes`` — callers must fall back to
-        name-based logic when this is False. Synchronous and side-effect free.
         """
         ...
 

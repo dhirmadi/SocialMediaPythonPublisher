@@ -786,10 +786,6 @@ class ManagedStorage:
         """
         await self._move_keys([(src_key, dst_key)], f"Failed to move {src_key} -> {dst_key}")
 
-    def supports_content_hashing(self) -> bool:
-        """ETag-based content hashing is supported."""
-        return True
-
     async def get_thumbnail(
         self,
         folder: str,

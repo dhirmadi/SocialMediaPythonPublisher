@@ -48,7 +48,6 @@ from publisher_v2.core.workflow import WorkflowOrchestrator
 from publisher_v2.db.caption_draft_store import CaptionDraftStore
 from publisher_v2.db.models import Base, CaptionDraft
 from publisher_v2.services.ai import (
-    CAPTION_SIMILARITY_THRESHOLD,
     AIService,
     CaptionGeneratorOpenAI,
     VisionAnalyzerOpenAI,
@@ -72,7 +71,7 @@ REASON_MARKER = "Reasonmarker qzvex"
 PERSONA_MARKER = "Personamarker qzoryx"
 
 # History for AC4: each candidate's per-platform similarity is computed with the real
-# trigram_jaccard in the tests and asserted below the #82 threshold, so no regeneration fires.
+# trigram_jaccard in the tests.
 HISTORY = {
     "telegram": ["one two three four five six seven eight nine ten"],
     "email": ["red green blue cyan magenta yellow black white grey pink"],
@@ -170,24 +169,14 @@ def _mean_similarity(captions: dict[str, str]) -> float:
     return sum(sims) / len(sims)
 
 
-def _assert_below_gate(*candidates: dict[str, str]) -> None:
-    """Precondition: no candidate triggers the #82 regeneration, so the script order stays fixed."""
-    for caps in candidates:
-        for platform, text in caps.items():
-            sim = max(trigram_jaccard(text, past) for past in HISTORY[platform])
-            assert sim <= CAPTION_SIMILARITY_THRESHOLD, (platform, text, sim)
-
-
 # --- AC1 ------------------------------------------------------------------------------
 
 
 async def test_single_candidate_is_unchanged_and_never_judges(monkeypatch: pytest.MonkeyPatch) -> None:
-    """AC1: with caption_candidates == 1 there is one generation, the #82 gate, no judge call, same return."""
+    """AC1: with caption_candidates == 1 there is one generation, no judge call, same return."""
     _set_candidates(monkeypatch, 1)
-    history = {"telegram": ["the same caption for the gate to catch here"], "email": []}
-    too_close = _reply("the same caption for the gate to catch here", "Singlepath qzfirst email.")
-    retry = _reply("Singlepath qzretry telegram line.", "Singlepath qzretry email.")
-    fake = FakeOpenAI(script=[too_close, retry])
+    history = {"telegram": ["the same caption as an earlier one here"], "email": []}
+    fake = FakeOpenAI(script=[_reply("the same caption as an earlier one here", "Singlepath qzfirst email.")])
     judge = FakeJudge()
     service = _service(monkeypatch, fake, judge=judge)
     acquired = _count_acquisitions(monkeypatch, service)
@@ -198,14 +187,14 @@ async def test_single_candidate_is_unchanged_and_never_judges(monkeypatch: pytes
 
     assert len(result) == 4
     captions, sd, usages, angles = result
-    # One generation, then the #82 gate's one bounded regeneration: exactly as before.
-    assert len(fake.calls) == 2
-    assert captions == {"telegram": "Singlepath qzretry telegram line.", "email": "Singlepath qzretry email."}
+    # PUB-058: a caption equal to an earlier one is not generated again.
+    assert len(fake.calls) == 1
+    assert captions == {"telegram": "the same caption as an earlier one here", "email": "Singlepath qzfirst email."}
     assert sd is None
-    assert len(usages) == 2
+    assert len(usages) == 1
     assert set(angles) == {"telegram", "email"}
     assert judge.calls == [], "caption_candidates == 1 must never judge"
-    assert len(acquired) == 2
+    assert len(acquired) == 1
 
     # Without an injected judge nothing builds one either: every client call is a caption call.
     plain = FakeOpenAI(script=[_reply("Singlepath qzplain telegram.", "Singlepath qzplain email.")])
@@ -412,7 +401,6 @@ async def test_least_similar_passing_candidate_is_chosen(monkeypatch: pytest.Mon
         "telegram": "one two three four five six quartz fjord",
         "email": "red green blue cyan magenta yellow quartz fjord",
     }
-    _assert_below_gate(c0, c1, c2)
     assert _mean_similarity(c1) < _mean_similarity(c0) < _mean_similarity(c2)
     fake = FakeOpenAI(script=[_reply(**c) for c in (c0, c1, c2)])
     service = _service(monkeypatch, fake, judge=FakeJudge(default=3))
@@ -446,7 +434,6 @@ async def test_judge_score_never_orders_passing_candidates(monkeypatch: pytest.M
         "telegram": "one two three four Scorefour fjord vixen plumb",
         "email": "red green blue cyan Scorefour fjord vixen plumb",
     }
-    _assert_below_gate(high_similar, low_unique, mid)
     assert _mean_similarity(low_unique) < _mean_similarity(mid) < _mean_similarity(high_similar)
     fake = FakeOpenAI(script=[_reply(**c) for c in (high_similar, low_unique, mid)])
     judge = FakeJudge({"Scorefive": 5, "Scoretwo": 2, "Scorefour": 4})
@@ -476,7 +463,6 @@ async def test_no_passing_candidate_keeps_fewest_rejections(monkeypatch: pytest.
         "telegram": "one two three four Judgeone fjord vixen plumb",
         "email": "red green blue cyan quartz fjord vixen plumb",
     }
-    _assert_below_gate(both_bad, one_bad_similar, one_bad_unique)
     assert VIEWER_FANTASY_RE.search(both_bad["telegram"]) and VIEWER_FANTASY_RE.search(both_bad["email"])
     assert _mean_similarity(both_bad) < _mean_similarity(one_bad_unique) < _mean_similarity(one_bad_similar)
     fake = FakeOpenAI(script=[_reply(**c) for c in (both_bad, one_bad_similar, one_bad_unique)])

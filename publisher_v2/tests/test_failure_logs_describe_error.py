@@ -227,7 +227,6 @@ async def test_web_caption_error_logs_describe_error(
         ai = service.ai_service
         ai.analyzer.analyze = AsyncMock(return_value=(analysis, None))  # type: ignore[method-assign, union-attr]
         ai.create_multi_caption_pair_from_analysis = AsyncMock(side_effect=error)  # type: ignore[method-assign, union-attr]
-        ai.create_caption_pair_from_analysis = AsyncMock(side_effect=error)  # type: ignore[method-assign, union-attr]
         ai.create_caption_from_analysis = AsyncMock(return_value=("fallback caption", []))  # type: ignore[method-assign, union-attr]
         caplog.set_level(logging.DEBUG)
 

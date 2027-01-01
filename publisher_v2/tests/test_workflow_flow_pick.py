@@ -34,7 +34,6 @@ import pytest
 from caption_pipeline_fakes import (
     MANAGED_STORAGE_ENV,
     BaseDummyPublisher,
-    BaseDummyStorage,
     make_app_config,
     stub_ai_service,
 )
@@ -253,7 +252,6 @@ async def test_history_write_failure_does_not_fail_publish(caplog: pytest.LogCap
 FALLBACK_REASONS = [
     "disabled",
     "no_database",
-    "storage_not_managed",
     "catalog_read_error",
     "catalog_empty",
     "no_catalogued_candidates",
@@ -267,36 +265,21 @@ async def test_fallback_reasons_use_random_order_and_log_reason(reason: str, cap
     async with memory_db() as factory:
         settings = RuntimeSettings()
         store: Any = _Store(factory, s3)
-        orchestrator: WorkflowOrchestrator
-        if reason == "storage_not_managed":
-            legacy = BaseDummyStorage(images=sorted(BODIES), content=BODIES["a.jpg"])
-            orchestrator = WorkflowOrchestrator(
-                make_app_config(content={"archive": False}),
-                legacy,  # type: ignore[arg-type]
-                stub_ai_service(),
-                [BaseDummyPublisher()],
-                tenant=TENANT,
-                image_catalog_store=store,
-                settings=settings,
-            )
-            orchestrator._flow_rng = random.Random(1)  # type: ignore[attr-defined]
+        if reason == "disabled":
+            settings = RuntimeSettings(flow_pick_disabled=True)
             await _seed_cold_start(factory)
-        else:
-            if reason == "disabled":
-                settings = RuntimeSettings(flow_pick_disabled=True)
-                await _seed_cold_start(factory)
-            elif reason == "no_database":
-                store = None
-                await _seed_cold_start(factory)
-            elif reason == "catalog_read_error":
-                store = _ReadFailsStore(factory)
-                await _seed_cold_start(factory)
-            elif reason == "catalog_empty":
-                pass
-            else:  # no_catalogued_candidates: rows exist, none matches a listed image
-                for name in BODIES:
-                    await seed_row(factory, folder=FOLDER, filename=name, body=BODIES[name], etag="stale-etag")
-            orchestrator = _orchestrator(s3, store, settings=settings)
+        elif reason == "no_database":
+            store = None
+            await _seed_cold_start(factory)
+        elif reason == "catalog_read_error":
+            store = _ReadFailsStore(factory)
+            await _seed_cold_start(factory)
+        elif reason == "catalog_empty":
+            pass
+        else:  # no_catalogued_candidates: rows exist, none matches a listed image
+            for name in BODIES:
+                await seed_row(factory, folder=FOLDER, filename=name, body=BODIES[name], etag="stale-etag")
+        orchestrator = _orchestrator(s3, store, settings=settings)
 
         result = await orchestrator.execute()
 

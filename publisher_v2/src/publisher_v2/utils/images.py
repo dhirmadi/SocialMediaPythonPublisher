@@ -6,7 +6,6 @@ decoded.
 """
 
 import os
-import shutil
 from dataclasses import dataclass
 from datetime import datetime
 from io import BytesIO
@@ -105,36 +104,6 @@ def image_features(data: bytes) -> ImageFeatures:
             dhash = (dhash << 1) | int(pixels[row * 9 + col] > pixels[row * 9 + col + 1])
     orientation = "landscape" if width > height else "portrait" if height > width else "square"
     return ImageFeatures(width=width, height=height, orientation=orientation, dhash=dhash, captured_at=captured_at)
-
-
-def ensure_max_width(image_path: str, max_width: int = 1280, out_path: str | None = None, quality: int = 90) -> str:
-    """Ensure the image is at most ``max_width`` pixels wide (#83).
-
-    When ``out_path`` is given, the result is written there and the source file
-    is NEVER modified (a straight copy when no resize is needed, so a variant
-    path always exists). Without ``out_path`` the legacy in-place behavior is
-    kept. EXIF orientation is applied before resizing so rotated phone photos
-    don't come out sideways.
-    """
-    with Image.open(image_path) as img:
-        oriented = ImageOps.exif_transpose(img) or img
-        width, height = oriented.size
-        if width <= max_width:
-            if out_path and out_path != image_path:
-                shutil.copyfile(image_path, out_path)
-                return out_path
-            return image_path
-        new_height = int((max_width / width) * height)
-        resized = oriented.resize((max_width, new_height), Image.Resampling.LANCZOS)
-        target = out_path or image_path
-        # PUB-130: keep the colour profile, or non-sRGB images shift colour. EXIF is
-        # still dropped on purpose (orientation is already applied; strips GPS).
-        icc = img.info.get("icc_profile")
-        if icc:
-            resized.save(target, quality=quality, icc_profile=icc)
-        else:
-            resized.save(target, quality=quality)
-        return target
 
 
 # Modes a JPEG file can hold; anything else is converted to RGB before encoding.

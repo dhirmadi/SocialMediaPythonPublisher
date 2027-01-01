@@ -95,11 +95,6 @@ def get_session_factory() -> async_sessionmaker[AsyncSession] | None:
     return _session_factory
 
 
-def get_engine() -> AsyncEngine | None:
-    """Return the engine, or None if DB was never initialised."""
-    return _engine
-
-
 async def dispose_engine() -> None:
     """Dispose the engine on shutdown. Safe to call even if engine is None."""
     global _engine, _session_factory  # noqa: PLW0603

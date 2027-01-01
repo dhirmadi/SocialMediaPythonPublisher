@@ -5,9 +5,9 @@ import logging
 
 import pytest
 from caption_pipeline_fakes import (
+    BaseDummyGenerator,
     BaseDummyPublisher,
     BaseDummyStorage,
-    MultiCaptionDummyGenerator,
     make_app_config,
     stub_ai_service,
 )
@@ -19,7 +19,7 @@ from publisher_v2.core.workflow import WorkflowOrchestrator
 async def test_orchestrator_debug_mode_skips_publish_and_no_archive(tmp_path):
     cfg = make_app_config(content={"hashtag_string": "#tags", "archive": True, "debug": True})
     storage = BaseDummyStorage()
-    ai = stub_ai_service(generator=MultiCaptionDummyGenerator(caption="hello world #tags"))
+    ai = stub_ai_service(generator=BaseDummyGenerator(caption="hello world #tags"))
     publishers = [BaseDummyPublisher()]
     orchestrator = WorkflowOrchestrator(cfg, storage, ai, publishers)
     result = await orchestrator.execute()
@@ -36,7 +36,7 @@ async def test_orchestrator_debug_mode_skips_publish_and_no_archive(tmp_path):
 async def test_orchestrator_emits_timing_log(tmp_path, caplog: pytest.LogCaptureFixture) -> None:
     cfg = make_app_config(content={"hashtag_string": "#tags", "archive": True, "debug": True})
     storage = BaseDummyStorage()
-    ai = stub_ai_service(generator=MultiCaptionDummyGenerator(caption="hello world #tags"))
+    ai = stub_ai_service(generator=BaseDummyGenerator(caption="hello world #tags"))
     publishers = [BaseDummyPublisher()]
     orchestrator = WorkflowOrchestrator(cfg, storage, ai, publishers)  # type: ignore[arg-type]
 

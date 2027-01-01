@@ -9,7 +9,6 @@ platform (email, 240) throttle the whole multi-platform call.
 from __future__ import annotations
 
 import json
-import logging
 
 import pytest
 from caption_pipeline_fakes import FakeOpenAI, install_fake_openai
@@ -110,35 +109,6 @@ class TestMultiCallBudgets:
         call = completions.calls[0]
         assert call["temperature"] == SHORT_LIMIT_TEMPERATURE
         assert call["max_tokens"] <= 512
-
-
-class TestSdFallbackLogging:
-    # PUB-051 AC4/AC5: the multi-platform caption path no longer has an sd_caption
-    # completion to fail over from (sd_caption comes from the vision stage), so the old
-    # test_sd_failure_logged_and_single_fallback_call — which asserted the multi path
-    # tries generate_multi_with_sd first and then pays for generate_multi — is removed.
-    # The single-platform fallback (generate_with_sd) keeps its SD pass and its test.
-    async def test_single_platform_sd_failure_logged(
-        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        class _StubGenerator:
-            sd_caption_enabled = True
-            sd_caption_single_call_enabled = True
-
-            async def generate_with_sd(self, analysis, spec):
-                raise RuntimeError("boom")
-
-            async def generate(self, analysis, spec):
-                return "caption", None
-
-        service = AIService(analyzer=None, generator=_StubGenerator())  # type: ignore[arg-type]
-        spec = CaptionSpec(platform="telegram", style="s", hashtags="", max_length=4096)
-        with caplog.at_level(logging.WARNING, logger="publisher_v2.services.ai"):
-            caption, sd, _usages = await service.create_caption_pair_from_analysis(_make_analysis(), spec)
-
-        assert caption == "caption"
-        assert sd is None
-        assert any("sd_caption_path_failed" in r.getMessage() for r in caplog.records)
 
 
 async def test_service_path_sends_caption_persona_system_message(monkeypatch: pytest.MonkeyPatch) -> None:

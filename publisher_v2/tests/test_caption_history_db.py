@@ -325,9 +325,8 @@ class TestWorkflowCaptionHistory:
         config.storage_paths.archive_folder = "/archive"
 
         storage = AsyncMock()
-        storage.list_images.return_value = ["test.jpg"]
+        storage.list_images_with_hashes.return_value = [("test.jpg", "")]
         storage.download_image.return_value = FAKE_IMAGE_BYTES
-        storage.supports_content_hashing.return_value = False
         storage.get_temp_link.return_value = "http://example.com/test.jpg"
 
         ai_service = MagicMock()
@@ -350,7 +349,6 @@ class TestWorkflowCaptionHistory:
 
         config = MagicMock()
         storage = AsyncMock()
-        storage.supports_content_hashing.return_value = False
         ai_service = MagicMock()
 
         orchestrator = WorkflowOrchestrator(config, storage, ai_service, [], caption_store=None)

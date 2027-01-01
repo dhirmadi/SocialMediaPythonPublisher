@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 from caption_pipeline_fakes import (
+    BaseDummyGenerator,
     BaseDummyPublisher,
     BaseDummyStorage,
-    MultiCaptionDummyGenerator,
     make_app_config,
     stub_ai_service,
 )
@@ -27,7 +27,7 @@ class SelectableStorage(BaseDummyStorage):
 async def test_select_and_dry_publish_skip_real_publish(monkeypatch):
     cfg = make_app_config(content={"hashtag_string": "#h", "archive": True})
     storage = SelectableStorage()
-    ai = stub_ai_service(generator=MultiCaptionDummyGenerator(caption="hello world #tags"))
+    ai = stub_ai_service(generator=BaseDummyGenerator(caption="hello world #tags"))
     orch = WorkflowOrchestrator(cfg, storage, ai, [BaseDummyPublisher()])
     result = await orch.execute(select_filename="y.jpg", dry_publish=True)
     assert result.success is True

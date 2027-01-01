@@ -9,26 +9,21 @@ from caption_pipeline_fakes import (
     make_app_config,
 )
 
-from publisher_v2.config.schema import (
-    OpenAIConfig,
-)
-from publisher_v2.core.models import CaptionSpec, ImageAnalysis
+from publisher_v2.core.models import ImageAnalysis
 from publisher_v2.core.workflow import WorkflowOrchestrator
 from publisher_v2.services.ai import AIService
 
 
-class SDCaptionGenerator(BaseDummyGenerator):
-    """Generator that supports SD caption generation."""
-
-    def __init__(self, cfg: OpenAIConfig) -> None:
-        super().__init__(caption="normal caption", sd_caption="fine-art portrait, soft light, calm mood")
-        self.model = cfg.caption_model
-
-    async def generate_with_sd(self, analysis: ImageAnalysis, spec: CaptionSpec) -> tuple[dict[str, str], None]:
-        return {"caption": self._caption, "sd_caption": self._sd_caption}, None
-
-    async def generate(self, analysis: ImageAnalysis, spec: CaptionSpec) -> tuple[str, None]:
-        return "legacy caption", None
+def _analyzer() -> BaseDummyAnalyzer:
+    """An analyzer whose vision reply carries the SD prompt, as in production."""
+    return BaseDummyAnalyzer(
+        ImageAnalysis(
+            description="Fine-art portrait, soft light.",
+            mood="calm",
+            tags=["portrait"],
+            sd_caption="fine-art portrait, soft light, calm mood",
+        )
+    )
 
 
 class TrackingStorage(BaseDummyStorage):
@@ -55,7 +50,7 @@ async def test_e2e_preview_then_live_sd_caption(monkeypatch: pytest.MonkeyPatch)
         content={"archive": True},
     )
     storage_prev = TrackingStorage()
-    ai_prev = AIService(BaseDummyAnalyzer(), SDCaptionGenerator(cfg_prev.openai))  # type: ignore[arg-type]
+    ai_prev = AIService(_analyzer(), BaseDummyGenerator())  # type: ignore[arg-type]
     orch_prev = WorkflowOrchestrator(
         config=cfg_prev,
         storage=storage_prev,  # type: ignore[arg-type]
@@ -73,7 +68,7 @@ async def test_e2e_preview_then_live_sd_caption(monkeypatch: pytest.MonkeyPatch)
         content={"archive": True},
     )
     storage_live = TrackingStorage()
-    ai_live = AIService(BaseDummyAnalyzer(), SDCaptionGenerator(cfg_live.openai))  # type: ignore[arg-type]
+    ai_live = AIService(_analyzer(), BaseDummyGenerator())  # type: ignore[arg-type]
     orch_live = WorkflowOrchestrator(
         config=cfg_live,
         storage=storage_live,  # type: ignore[arg-type]

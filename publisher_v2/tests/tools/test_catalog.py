@@ -1100,8 +1100,9 @@ async def test_host_resolves_tenant_config_and_openai_key_via_shared_resolver(
 
 async def test_catalog_uses_small_db_pool(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Implementation note: the catalog opens at most 2 database connections; ``init_db``'s defaults are unchanged."""
+    from publisher_v2 import db
     from publisher_v2.config.runtime_settings import RuntimeSettings
-    from publisher_v2.db import dispose_engine, get_engine, init_db
+    from publisher_v2.db import dispose_engine, init_db
 
     s3 = CatalogS3()
     s3.add("Photos/a.jpg", image("red"))
@@ -1123,12 +1124,12 @@ async def test_catalog_uses_small_db_pool(monkeypatch: pytest.MonkeyPatch, tmp_p
     monkeypatch.setenv("DATABASE_URL", "postgresql://user:pw@127.0.0.1:5/none")  # pragma: allowlist secret
     try:
         assert init_db(RuntimeSettings(), pool_size=1, max_overflow=1) is not None
-        engine = get_engine()
+        engine = db._engine
         assert engine is not None
         assert (engine.pool.size(), engine.pool._max_overflow) == (1, 1)  # type: ignore[attr-defined]
         await dispose_engine()
         assert init_db(RuntimeSettings()) is not None
-        engine = get_engine()
+        engine = db._engine
         assert engine is not None
         assert (engine.pool.size(), engine.pool._max_overflow) == (3, 5)  # type: ignore[attr-defined]
     finally:

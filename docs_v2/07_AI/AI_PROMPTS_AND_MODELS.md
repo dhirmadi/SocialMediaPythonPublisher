@@ -80,9 +80,9 @@ longer produces it: the workflow logs one INFO `sd_caption_from_vision` event (c
 no content) when the SD prompt comes from vision, and the old `sd_caption_start` /
 `sd_caption_complete` events around the caption call are gone. Consequently:
 
-- `sd_caption_single_call_enabled` no longer affects the multi-platform path;
-- `sd_caption_model`, `sd_caption_system_prompt` and `sd_caption_role_prompt` apply only to the
-  single-platform fallback (`generate_with_sd`);
+- `sd_caption_single_call_enabled`, `sd_caption_system_prompt` and `sd_caption_role_prompt` are still
+  accepted but have no effect (PUB-058 removed the single-platform caption+SD call);
+- `sd_caption_model` is not called either;
 - multi-platform captions use `model`.
 
 A reply that is not JSON is asked for once more at the same resolution and detail before the
@@ -253,16 +253,11 @@ Post‑Processing:
   angles** while the pool allows: platforms are taken in spec order, and each skips (in its own
   LRU order) angles an earlier platform already took; if every candidate is taken it falls back to
   its plain LRU pick rather than failing. The web Analyze path reads the same stored angles
-  (`fetch_recent_with_angles_by_platform`), so both paths feed one rotation. `excluded_directives` is kept as the hook for
-  removing angles a brief contradicts, but returns an empty set today: no angle conflicts with a
-  platform brief the way the old "under 12 words" and "no questions" directives did.
-- A **similarity gate** compares each generated caption against that platform's history using
-  word-trigram Jaccard; above 0.45 it regenerates once with a must-differ clause. Each offending
-  platform gets a new angle, never the rejected draft's, picked with that angle as the most recent
-  entry and preferring one no other platform in the call holds (a soft preference); a prompt never
-  carries two angles for the same platform. Every run logs a
-  `caption_similarity` event per platform (`platform`, `max_similarity`, `regenerated`) — preview
-  mode included.
+  (`fetch_recent_with_angles_by_platform`), so both paths feed one rotation.
+- **Similarity** is measured, not acted on (PUB-058): every run logs one `caption_similarity` event
+  per returned caption (`platform`, `max_similarity`, `history_size`), the highest word-trigram
+  Jaccard similarity to that platform's history. With several candidates the least similar one that
+  passes the rule gate is chosen (PUB-105); nothing is generated again.
 - The sidecar records the angles next to the captions: `caption_angles` maps each platform to
   the angle key its `caption_generated` caption was written under (metadata only, written by the
   workflow and by web Analyze; on read, values that are not pool keys are dropped).
