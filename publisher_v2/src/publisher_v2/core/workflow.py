@@ -31,9 +31,9 @@ if TYPE_CHECKING:
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings
 from publisher_v2.config.schema import ApplicationConfig
 from publisher_v2.config.static_loader import get_static_config
+from publisher_v2.core.ai_stage import PUBLISH_RUN, AiStage
 from publisher_v2.core.exceptions import (
     AIServiceError,
-    AIUnavailableError,
     CaptionReplyError,
     FinishOnlyError,
     PublishingError,
@@ -42,7 +42,7 @@ from publisher_v2.core.exceptions import (
     VisionReplyError,
 )
 from publisher_v2.core.graceful_stop import GracefulStop
-from publisher_v2.core.models import CaptionSpec, ImageAnalysis, PublishResult, WorkflowResult
+from publisher_v2.core.models import AIUsage, CaptionSpec, ImageAnalysis, PublishResult, WorkflowResult
 from publisher_v2.db.publish_store import SEND_STARTED as _SEND_STARTED
 from publisher_v2.services.ai import AIService
 from publisher_v2.services.flow_pick import PickOutcome, pick_order
@@ -56,7 +56,6 @@ if TYPE_CHECKING:
 
 from publisher_v2.utils.caption_links import configured_caption_text, has_unlisted_link
 from publisher_v2.utils.captions import (
-    angle_history_depth,
     format_caption,
 )
 from publisher_v2.utils.logging import correlation_id_var, current_correlation_id, elapsed_ms, log_json, now_monotonic
@@ -525,8 +524,7 @@ class WorkflowOrchestrator:
         sidecar_analysis: ImageAnalysis | None = None
         angles: dict[str, str] = {}
         temp_link = ""
-        # #84: re-anchored just before vision runs; initialized here for scope.
-        ai_stage_deadline = now_monotonic() + self._settings.ai_stage_timeout_seconds
+        stage: AiStage | None = None
         analysis = None
         spec = None
         dropbox_list_images_ms: int | None = None
@@ -731,38 +729,31 @@ class WorkflowOrchestrator:
                     correlation_id=correlation_id,
                 )
                 analysis_start = now_monotonic()
-                # #84: one shared deadline covers vision AND caption generation.
-                ai_stage_deadline = now_monotonic() + self._settings.ai_stage_timeout_seconds
-                # PUB-131 AC12: a real run with catalog hooks asks for the labels too; preview,
-                # debug and dry-publish keep calling ``analyze`` exactly as before.
-                detailed = (
-                    getattr(self.ai_service.analyzer, "analyze_detailed", None)
-                    if self._catalog_hooks is not None and live
-                    else None
+                # #84: made here, so that its time limit covers vision and captions, not the claim.
+                stage = AiStage(
+                    PUBLISH_RUN,
+                    self.config,
+                    self.ai_service,
+                    self.storage,
+                    tenant=self._tenant,
+                    logger=self.logger,
+                    correlation_id=correlation_id,
+                    time_limit_seconds=self._settings.ai_stage_timeout_seconds,
+                    usage_meter=self._usage_meter,
+                    caption_store=self._caption_store,
+                    caption_draft_store=self._caption_draft_store,
                 )
+                vision_usage: AIUsage | None = None
                 try:
-                    if detailed is not None:
-                        vision = await asyncio.wait_for(
-                            detailed(analysis_source),
-                            timeout=max(0.05, ai_stage_deadline - now_monotonic()),
+                    # PUB-131 AC12: only a live run with catalog hooks asks for the labels too.
+                    vision = await stage.analyze(analysis_source, with_labels=self._catalog_hooks is not None and live)
+                    analysis, vision_usage = vision.analysis, vision.usage
+                    if self._catalog_hooks is not None and vision.labelled is not None:
+                        await self._catalog_hooks.record_analysis(
+                            selected_image, vision.labelled, data=sel.content if vision_uses_bytes else None
                         )
-                        analysis, vision_usage = vision.analysis, vision.usage
-                        if self._catalog_hooks is not None:
-                            await self._catalog_hooks.record_analysis(
-                                selected_image, vision, data=sel.content if vision_uses_bytes else None
-                            )
-                    else:
-                        analysis, vision_usage = await asyncio.wait_for(
-                            self.ai_service.analyzer.analyze(analysis_source),
-                            timeout=max(0.05, ai_stage_deadline - now_monotonic()),
-                        )
-                except TimeoutError as exc:
-                    raise AIUnavailableError("ai stage timeout") from exc
-                except AIServiceError as exc:
-                    # PUB-132: a failed vision call still cost tokens.
-                    if self._usage_meter and exc.usage:
-                        await self._usage_meter.emit(exc.usage)
-                    if not isinstance(exc, VisionReplyError) or not self._every_target_has_operator_caption(
+                except VisionReplyError as exc:
+                    if not self._every_target_has_operator_caption(
                         publish_targets, caption_override, caption_overrides
                     ):
                         raise
@@ -774,10 +765,8 @@ class WorkflowOrchestrator:
                         category=exc.category,
                         correlation_id=correlation_id,
                     )
-                    analysis, vision_usage = None, None
                 vision_analysis_ms = elapsed_ms(analysis_start)
-                if self._usage_meter and vision_usage:
-                    await self._usage_meter.emit(vision_usage)
+                await stage.meter(vision_usage)
                 if analysis is not None:
                     log_json(
                         self.logger,
@@ -814,7 +803,7 @@ class WorkflowOrchestrator:
             specs = CaptionSpec.for_platforms(self.config)
             spec = next(iter(specs.values()))  # primary spec for backward compat
             caption = ""
-            sd_caption = None
+            sd_caption: str | None = None
             platform_captions: dict[str, str] = {}
             # Platforms the model wrote no usable caption for: nothing is sent to them.
             captionless: set[str] = set()
@@ -823,7 +812,6 @@ class WorkflowOrchestrator:
             if overrides:
                 platform_captions = dict(overrides)
                 caption = overrides.get("email") or next(iter(overrides.values()))
-                sd_caption = None
                 log_json(
                     self.logger,
                     logging.INFO,
@@ -834,7 +822,6 @@ class WorkflowOrchestrator:
                 )
             elif caption_override and caption_override.strip():
                 caption = caption_override
-                sd_caption = None
                 log_json(
                     self.logger,
                     logging.INFO,
@@ -858,110 +845,28 @@ class WorkflowOrchestrator:
                     correlation_id=correlation_id,
                 )
             elif self.config.features.analyze_caption_enabled and not skip_ai_stage:
-                if analysis is None:
+                if analysis is None or stage is None:
                     raise AIServiceError("Vision analysis is None but caption generation is enabled")
                 log_json(self.logger, logging.INFO, "caption_generation_start", correlation_id=correlation_id)
                 caption_start = now_monotonic()
-                # PUB-035: Fetch caption history for context intelligence
-                caption_history: dict[str, list[str]] | None = None
-                history_angles: dict[str, list[str | None]] | None = None
-                history_cfg = get_static_config().ai_prompts.caption_history
-                # Caption history is DB-only post-cleanup. When no caption_store
-                # is configured we pass None — the storage-scan fallback was
-                # removed because it double-listed the folder on every workflow
-                # and added 8 extra GETs per publish on the hot path.
-                if self._caption_store is not None:
-                    try:
-                        # PUB-051: the stored angle of each row feeds the content-angle rotation.
-                        # Angles are read at least as deep as the pool; caption text stays at window_size.
-                        db_rows = await self._caption_store.fetch_recent_with_angles_by_platform(
-                            self._tenant,
-                            platforms=list(specs.keys()),
-                            limit=angle_history_depth(history_cfg.window_size),
-                        )
-                        db_history = {
-                            p: [text for text, _a in rows][: history_cfg.window_size] for p, rows in db_rows.items()
-                        }
-                        history_angles = {p: [a for _t, a in rows] for p, rows in db_rows.items()}
-                        caption_history = db_history
-                        history_count = sum(len(v) for v in db_history.values()) if db_history else 0
-                        log_json(
-                            self.logger,
-                            logging.INFO,
-                            "caption_history_fetched",
-                            source="db",
-                            platforms=list(db_history.keys()) if db_history else [],
-                            total_captions=history_count,
-                            correlation_id=correlation_id,
-                        )
-                    except Exception:
-                        log_json(
-                            self.logger,
-                            logging.WARNING,
-                            "caption_history_fetch_failed",
-                            correlation_id=correlation_id,
-                            exc_info=True,
-                        )
-
-                # PUB-029/PUB-050: sample this image's voice examples when the feature is
-                # enabled. Seeded per image so the same image always gets the same lines.
-                voice_examples = None
-                if self.config.features.voice_matching_enabled and self.config.content.voice_profile:
-                    from publisher_v2.services.ai import sample_voice_examples
-
-                    voice_examples = sample_voice_examples(
-                        self.config.content.voice_profile,
-                        seed_source=(selected_content_hash or selected_hash),
-                        platform_tags=self.config.content.voice_profile_tags,
-                        platforms=list(specs.keys()),
-                    )
-                    # PUB-101: blend in the owner's rewritten captions, never one from the history above.
-                    if self._caption_draft_store is not None:
-                        from publisher_v2.services.ai import add_learned_voice_examples
-
-                        voice_examples = await add_learned_voice_examples(
-                            self._caption_draft_store,
-                            self._tenant,
-                            list(specs.keys()),
-                            voice_examples,
-                            seed_source=(selected_content_hash or selected_hash),
-                            history=caption_history,
-                            correlation_id=correlation_id,
-                        )
-
+                caption_context = await stage.caption_context(specs, voice_seed=selected_content_hash or selected_hash)
                 try:
-                    (
-                        platform_captions,
-                        sd_caption,
-                        caption_usages,
-                        angles,
-                    ) = await asyncio.wait_for(
-                        self.ai_service.create_multi_caption_pair_from_analysis(
-                            analysis,
-                            specs,
-                            history=caption_history,
-                            voice_examples=voice_examples,
-                            history_angles=history_angles,
-                            # Nobody reviews these captions before they are sent.
-                            configured_text=configured_caption_text(self.config),
-                        ),
-                        timeout=max(0.05, ai_stage_deadline - now_monotonic()),
+                    platform_captions, angles = await stage.write_captions(
+                        analysis,
+                        specs,
+                        caption_context,
+                        # Nobody reviews these captions before they are sent.
+                        configured_text=configured_caption_text(self.config),
                     )
-                except TimeoutError as exc:
-                    raise AIUnavailableError("ai stage timeout") from exc
                 except CaptionReplyError as exc:
                     # Every platform is reported failed below instead of aborting the run.
-                    platform_captions, sd_caption, angles = {}, None, {}
-                    caption_usages = [exc.usage] if exc.usage else []
+                    await stage.meter(exc.usage)
                 except AIServiceError as exc:
-                    if self._usage_meter and exc.usage:
-                        await self._usage_meter.emit(exc.usage)
+                    await stage.meter(exc.usage)
                     raise
                 captionless = set(specs) - set(platform_captions)
                 # Set primary caption from first platform
                 caption = next(iter(platform_captions.values()), "")
-                if self._usage_meter and caption_usages:
-                    await self._usage_meter.emit_all(caption_usages)
                 caption_generation_ms = elapsed_ms(caption_start)
                 log_json(
                     self.logger,
@@ -971,69 +876,19 @@ class WorkflowOrchestrator:
                     platform_count=len(platform_captions),
                     correlation_id=correlation_id,
                 )
-                # PUB-051: the SD prompt now comes from the neutral vision call.
-                sd_from_vision = not sd_caption and self.config.openai.sd_caption_enabled and bool(analysis.sd_caption)
-                if sd_from_vision:
-                    sd_caption = analysis.sd_caption
-                    log_json(self.logger, logging.INFO, "sd_caption_from_vision", correlation_id=correlation_id)
-                if analysis and sd_caption:
-                    analysis = dataclasses.replace(analysis, sd_caption=sd_caption)
-                # PUB-100: every model-written caption is kept as a draft.
-                if self._caption_draft_store is not None and platform_captions and live:
-                    caption_model = getattr(getattr(self.ai_service, "generator", None), "model", None)
-                    await self._caption_draft_store.save_drafts(
-                        self._tenant,
-                        selected_image,
-                        platform_captions,
-                        source="workflow",
-                        image_sha256=selected_hash or None,
-                        model_version=str(caption_model) if caption_model else None,
-                        angles=angles,
-                    )
-                # PUB-051: the sidecar is written whenever captions were generated, even
-                # with no SD prompt (empty first line), so a partial retry can reuse them.
-                # With every caption rejected, the captions an earlier run stored are kept.
-                has_generated = bool(caption or platform_captions or (sd_caption and not captionless))
-                if has_generated and live:
-                    from publisher_v2.services.sidecar import generate_and_upload_sidecar, read_existing_sd_line
-
-                    # PUB-051: no new SD prompt this run keeps the one the sidecar already has.
-                    kept_sd = (
-                        None
-                        if sd_caption
-                        else await read_existing_sd_line(
-                            self.storage, self.config.storage_paths.image_folder, selected_image, correlation_id
-                        )
-                    )
-                    if sd_from_vision:
-                        model_version = getattr(self.ai_service.analyzer, "model", None) or ""
-                    elif sd_caption:
-                        model_version = getattr(self.ai_service.generator, "sd_caption_model", None) or getattr(
-                            self.ai_service.generator, "model", ""
-                        )
-                    else:
-                        model_version = getattr(getattr(self.ai_service, "generator", None), "model", None) or ""
-                    if kept_sd is not None:
-                        model_version = kept_sd.model_version or model_version
-                    # Error already logged inside helper; suppress to continue workflow.
-                    # sidecar_write_ms will remain None in workflow_timing on failure.
-                    with contextlib.suppress(Exception):
-                        sidecar_write_ms = int(
-                            await generate_and_upload_sidecar(
-                                storage=self.storage,
-                                config=self.config,
-                                filename=selected_image,
-                                analysis=analysis,  # analysis is guaranteed non-None by the guard above
-                                sd_caption=sd_caption or (kept_sd.sd_caption if kept_sd else ""),
-                                model_version=str(model_version),
-                                sha256=selected_hash,
-                                correlation_id=correlation_id,
-                                log_prefix="sidecar_upload",
-                                platform_captions=platform_captions,
-                                caption_angles=angles or None,
-                                sd_caption_version=(kept_sd.sd_caption_version or None) if kept_sd else None,
-                            )
-                        )
+                # PUB-051: a partial retry reuses the captions in the sidecar. With every caption
+                # rejected, the ones an earlier run stored are kept.
+                stored = await stage.store(
+                    selected_image,
+                    analysis,
+                    platform_captions,
+                    angles,
+                    live=live,
+                    draft_source="workflow",
+                    write_sidecar=bool(platform_captions),
+                    image_sha256=selected_hash,
+                )
+                sd_caption, sidecar_write_ms = stored.sd_caption, stored.sidecar_write_ms
             else:
                 log_json(
                     self.logger,

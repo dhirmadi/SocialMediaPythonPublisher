@@ -1,7 +1,7 @@
 """PUB-058 part B: what a publish run does today, as the ordered log events and client calls.
 
-These tests do not say that the behaviour is right, only what it is. They are there so that part C can
-move code without changing what a run does. A difference is either a mistake or belongs in the PR text.
+These tests do not say that the behaviour is right, only what it is. They are there so that code can
+move without changing what a run does. A difference is either a mistake or belongs in the PR text.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import hashlib
+import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -36,7 +37,7 @@ from sqlalchemy import update as sa_update
 
 from publisher_v2.config.runtime_settings import RuntimeSettings
 from publisher_v2.core.exceptions import AIServiceError, AIUnavailableError
-from publisher_v2.core.models import WorkflowResult
+from publisher_v2.core.models import AIUsage, WorkflowResult
 from publisher_v2.core.workflow import WorkflowOrchestrator
 from publisher_v2.db.caption_store import CaptionStore
 from publisher_v2.db.models import PublishRecord
@@ -331,13 +332,31 @@ async def test_no_usable_caption_sends_nothing(rig: Rig) -> None:
         *CAPTION_CALL,
         "log WARNING caption_rejected reason=empty platform=telegram",
         "log WARNING caption_rejected reason=empty platform=email",
-        *CAPTION_DONE,
+        "usage.emit 100",
+        *CAPTION_DONE[1:],
         "publish_store.mark telegram=failed",
         "publish_store.mark email=failed",
         *END,
     ]
     assert _summary(result) == (False, False, False, None, None)
     assert {r.error for r in result.publish_results.values()} == {"no valid caption"}
+
+
+async def test_failed_caption_call_is_metered(rig: Rig) -> None:
+    """A call can fail after it used tokens, for instance when one of several candidates was unusable."""
+    orchestrator = rig.orchestrator()
+    error = AIServiceError("down")
+    error.usage = AIUsage(response_id="r", total_tokens=70, prompt_tokens=70, completion_tokens=0)
+
+    async def fails(*_args: Any, **_kwargs: Any) -> None:
+        raise error
+
+    orchestrator.ai_service.create_multi_caption_pair_from_analysis = fails  # type: ignore[method-assign, assignment]
+
+    with pytest.raises(AIServiceError):
+        await orchestrator.execute()
+
+    assert "usage.emit 70" in rig.trace.take()
 
 
 async def test_history_steers_the_caption_request(rig: Rig) -> None:
@@ -727,11 +746,23 @@ async def test_sd_captions_off_keeps_the_stored_sd_line(rig: Rig) -> None:
     )
 
 
+async def test_new_sd_line_names_the_vision_model(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
+    """Vision writes the SD line, so its model goes in the sidecar; the time of the write is logged."""
+    config = run_config().openai.model_copy(update={"vision_model": "gpt-eyes", "caption_model": "gpt-pen"})
+
+    with caplog.at_level("INFO"):
+        await rig.orchestrator(openai=config).execute()
+
+    assert "# model_version: gpt-eyes\n" in rig.clients.written_sidecar()
+    timing = [r.getMessage() for r in caplog.records if "workflow_timing" in r.getMessage()]
+    assert len(timing) == 1
+    assert isinstance(json.loads(timing[0])["sidecar_write_ms"], int)
+
+
 async def test_ai_time_limit_starts_at_vision_and_is_shared(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """150 s from the start of vision, after the download; the caption call gets what vision left."""
     clock = Clock()
-    monkeypatch.setattr("publisher_v2.core.workflow.now_monotonic", clock)
-    monkeypatch.setattr("publisher_v2.core.workflow.asyncio", clock.asyncio())
+    clock.install(monkeypatch)
     rig.clients.storage.downloading = clock.passes(10)
 
     async def takes_40_seconds(_kind: str) -> None:
@@ -741,8 +772,7 @@ async def test_ai_time_limit_starts_at_vision_and_is_shared(rig: Rig, monkeypatc
 
     await rig.orchestrator().execute(preview_mode=True)
 
-    # The first is the read of the publish records.
-    assert clock.limits == [10, 150, 110]
+    assert clock.limits == [150, 110]
 
 
 async def _cancel_at(started: asyncio.Event, orchestrator: WorkflowOrchestrator) -> None:

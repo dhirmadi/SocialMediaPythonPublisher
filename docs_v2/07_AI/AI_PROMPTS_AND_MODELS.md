@@ -306,7 +306,8 @@ either method would silently re-roll every image's sample, with no error and no 
 per-image stability ever has to be guaranteed across interpreter upgrades, the fix is to replace
 those two calls with arithmetic over `getrandbits`, not to pin the interpreter.
 
-**Seed sources** — same image, same examples; different images, different examples:
+**Seed sources** — same image, same examples; different images, different examples. Both callers hand the
+seed to `AiStage.caption_context` in `core/ai_stage.py`:
 
 | Call site | `seed_source` |
 |-----------|---------------|
