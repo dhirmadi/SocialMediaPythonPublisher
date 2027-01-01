@@ -6,7 +6,7 @@
 | **Category** | Foundation |
 | **Priority** | P2 |
 | **Effort** | M |
-| **Status** | In Progress (part A) |
+| **Status** | In Progress (part A shipped 2027-01-01, part B in progress) |
 | **Dependencies** | PUB-054, PUB-105 |
 
 ## User Story
@@ -32,7 +32,9 @@ Checked against `main` `90872e4` on 2027-01-01:
 - Delete `db.get_engine`, `WorkflowResult.dropbox_url` and `ensure_max_width`
 
 **Part B: tests only**
-- Record what a run does today (ordered log events and client calls): happy path, preview, partial publish, retry after partial, expired lease, archive failure, cancel, sidecar reuse, operator captions
+- Record what a run does today (ordered log events and client calls): happy path, preview, partial publish, retry after partial, expired lease, archive failure, cancel, sidecar reuse, operator captions, failures and time limits of the AI calls
+- Record the same for web analyze, the second copy that part C merges
+- Tests: `test_workflow_characterization.py`, `web/test_web_analyze_characterization.py`, recorder in `run_trace.py`
 
 **Part C: one shared analyze, caption and sidecar step**
 - Web and the workflow run the same step; the always-empty second value of `create_multi_caption_pair_from_analysis` goes, with the branches that read it
@@ -62,6 +64,21 @@ Part C
 
 ## Implementation Notes
 
+Differences between the two copies that the part B tests record, for part C to keep or to settle:
+
+| | Workflow run | Web analyze |
+|---|---|---|
+| No usable caption, or the caption call fails or runs out of time | No second request | Asks once for one plain caption |
+| Every caption rejected | Sidecar not written, stored captions stay | Sidecar written again without captions, so Regenerate loses the stored ones |
+| Caption with an unlisted link or @mention | Rejected, nobody sees it first | Kept, the operator reviews it |
+| Time limit of the AI stage starts | At vision | Before the image download |
+| Primary caption | First platform | Email first |
+| Voice examples picked by | Content hash, else SHA-256 | SHA-256 of the image bytes, or the filename when vision gets a link |
+| Catalog hook | Straight after vision | Last, with `sidecar_written` |
+| Image SHA-256 in the sidecar and on drafts | Yes | No |
+| Caption history cannot be read | Warning in the log | Debug line only |
+| Log events | `vision_analysis_start`, `caption_generated`, ... | Own names with `web_`, and fewer |
+
 - #193 asked for a TF-IDF selector and at most two calls; PUB-102 and PUB-105 replaced those criteria. Part A only removes what PUB-105 made unnecessary.
 - `CaptionGeneratorOpenAI.generate` and its prompt helpers stay: the web fallback uses them.
 - Log event names stay as they are, except `caption_similarity_regen_failed` and `sd_caption_path_failed`, which go with the code that wrote them, and the `regenerated` field of `caption_similarity`.
@@ -72,4 +89,5 @@ Part C
 
 ## Change Log
 
+- 2027-01-01: Part A shipped (#455). Part B also covers web analyze.
 - 2027-01-01: Checked against the code and rewritten as three small parts; stage split, layering and prompt merge dropped. The earlier text is in the git history.
