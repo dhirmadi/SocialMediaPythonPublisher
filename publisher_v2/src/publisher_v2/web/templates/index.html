@@ -801,19 +801,6 @@
       <div id="details"></div>
     </div>
 
-    <!-- PUB-029: Brand voice profile editor (admin-only) -->
-    <div class="panel admin-only hidden" id="panel-voice-profile">
-      <h2>Voice Profile</h2>
-      <p style="font-size:0.85rem;color:#9ca3af;margin:0 0 0.5rem;">
-        Paste up to 20 example captions, one per line. Used as style references when caption generation runs with voice matching enabled.
-      </p>
-      <textarea id="voice-profile-textarea" rows="6" style="width:100%;padding:0.5rem;border-radius:0.25rem;background:#1f2937;color:#e5e7eb;border:1px solid #374151;font-family:inherit;font-size:0.85rem;"></textarea>
-      <div style="margin-top:0.5rem;display:flex;gap:0.5rem;align-items:center;">
-        <button id="btn-voice-profile-save" class="primary" type="button">Save voice profile</button>
-        <span id="voice-profile-status" style="font-size:0.85rem;color:#9ca3af;"></span>
-      </div>
-    </div>
-
     <!-- Unified image browser grid (PUB-033) -->
     <div class="panel hidden" id="panel-grid">
       <div class="grid-toolbar">
@@ -1014,7 +1001,7 @@
     //   "curate"  — publish_enabled=false: both arrows, sequential through reviewList.
     let currentMode = "publish";
     let reviewList = [];
-    let reviewIndex = -1;
+    let reviewIndex = -1; // may be halfway (1.5): between images 1 and 2, the one that stood there has left
 
     let isAdmin = false;
     // Used until /api/config/features answers, when it fails, and for any flag it leaves out.
@@ -1079,7 +1066,7 @@
     }
 
     function updatePositionIndicator() {
-      if (currentMode === "curate" && reviewList.length > 0 && reviewIndex >= 0) {
+      if (currentMode === "curate" && reviewList.length > 0 && reviewIndex >= 0 && Number.isInteger(reviewIndex)) {
         positionIndicator.textContent = `${reviewIndex + 1} / ${reviewList.length}`;
         positionIndicator.classList.remove("hidden");
       } else {
@@ -1121,11 +1108,14 @@
       }
     }
 
+    // Returns false only when the image is gone (404), so that review mode can drop it from its list.
     async function loadImageDetail(filename) {
       setActivity(`Loading ${filename}...`);
       disableButtons(true);
+      let gone = false;
       try {
         const res = await fetch(`/api/images/${encodeURIComponent(filename)}`);
+        gone = res.status === 404;
         if (!res.ok) throw new Error("Failed to load image");
         const data = await res.json();
         applyImageData(data);
@@ -1135,6 +1125,23 @@
       } finally {
         disableButtons(false);
       }
+      return !gone;
+    }
+
+    // Review mode: show the nearest image in direction ``step`` (1 or -1), dropping images that are gone.
+    // ``reviewIndex`` moves only when an image has loaded (applyImageData), so a failed load can be
+    // repeated. Returns false when there is no image left in that direction.
+    async function moveInReview(step) {
+      // A server problem can answer 404 for everything: stop before it empties the whole list.
+      for (let missing = 0; missing < 5; missing++) {
+        const target = step > 0 ? Math.floor(reviewIndex) + 1 : Math.ceil(reviewIndex) - 1;
+        if (target < 0 || target >= reviewList.length) return false;
+        if (await loadImageDetail(reviewList[target])) return true;
+        reviewList.splice(target, 1);
+        if (step < 0) reviewIndex--;
+        updatePositionIndicator();
+      }
+      return true;
     }
 
     async function apiGetRandom() {
@@ -1174,12 +1181,7 @@
           setActivity("No images to review.");
           return;
         }
-        if (reviewIndex + 1 < reviewList.length) {
-          reviewIndex++;
-          await loadImageDetail(reviewList[reviewIndex]);
-        } else {
-          setActivity("End of list.");
-        }
+        if (!(await moveInReview(1))) setActivity("End of list.");
         return;
       }
       // Publish mode: always random.
@@ -1190,30 +1192,28 @@
       if (currentMode !== "curate") return;  // prev button is hidden in publish mode
       await ensureReviewList();
       if (reviewList.length === 0) return;
-      if (reviewIndex > 0) {
-        reviewIndex--;
-        await loadImageDetail(reviewList[reviewIndex]);
-      } else {
-        setActivity("Start of list.");
-      }
+      if (!(await moveInReview(-1))) setActivity("Start of list.");
     }
 
     // After a curation action (keep/remove/delete/publish) the current image
     // leaves the inbox. Splice it from the review list and load the next one.
     async function advanceAfterCurate() {
       invalidateGridCache();
+      forgetQueuedDelete(currentFilename);
       if (currentMode === "curate" && reviewList.length > 0) {
         const idx = reviewList.indexOf(currentFilename);
         if (idx !== -1) {
           reviewList.splice(idx, 1);
-          if (reviewIndex >= reviewList.length) reviewIndex = reviewList.length - 1;
+          reviewIndex = idx;
         }
-        if (reviewList.length === 0) {
-          showImagePlaceholder("No images left.");
-          updatePositionIndicator();
-          return;
-        }
-        await loadImageDetail(reviewList[reviewIndex]);
+        // Stand between the two neighbours: if the next one fails to load, Next and Previous skip nothing.
+        reviewIndex = Math.max(Math.ceil(reviewIndex) - 0.5, -0.5);
+        updatePositionIndicator();
+        if (await moveInReview(1)) return;
+        if (await moveInReview(-1)) return;
+        currentFilename = null;
+        showImagePlaceholder("No images left.");
+        updatePositionIndicator();
         return;
       }
       await apiGetRandom();
@@ -1727,17 +1727,23 @@
       return `/api/library/objects?${params.toString()}`;
     }
 
+    let gridRequest = 0; // number of the newest grid request; an older one's answer is ignored
+
+    // Returns whether the listing was loaded and shown.
     async function fetchGrid(anchorKey) {
+      const request = ++gridRequest;
       try {
         const res = await fetch(buildLibraryUrl(anchorKey));
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
+          if (request !== gridRequest) return false;
           showToast(err.detail || "Failed to load images", "error");
           gridImages = [];
           renderGrid();
-          return;
+          return false;
         }
         const data = await res.json();
+        if (request !== gridRequest) return false;
         gridImages = (data.objects || []).map((o) => o.key);
         gridEtags = {};
         for (const o of data.objects || []) {
@@ -1749,9 +1755,12 @@
           gridOffset = data.anchor_offset;
         }
         renderGrid();
+        return true;
       } catch (e) {
+        if (request !== gridRequest) return false;
         console.error("fetchGrid failed", e);
         showToast("Error loading images: " + e.message, "error");
+        return false;
       }
     }
 
@@ -1900,10 +1909,10 @@
 
       // GH-59: Open grid on the page containing the currently displayed image
       // (the server locates it).
-      await fetchGrid(currentFilename);
+      const shown = await fetchGrid(currentFilename);
 
       // If offset is past the end (images removed since last visit), fall back
-      if (gridImages.length === 0 && gridOffset > 0) {
+      if (shown && gridImages.length === 0 && gridOffset > 0) {
         gridOffset = 0;
         await fetchGrid();
       }
@@ -1921,7 +1930,7 @@
     const RATE_LIMIT_BUFFER_MS = 500;
 
     let uploadQueue = [];          // [{file, name, status, progress, retries, error, noRetry}]
-    let uploadTimestamps = [];     // timestamps of completed uploads for rate limiting
+    const uploadTimestamps = [];   // timestamps of completed uploads for rate limiting
     let uploadQueueProcessing = false;
     const UPLOAD_EXISTS_MESSAGE =
       "A photo with this name already exists. Rename your file, or delete the existing photo first.";
@@ -2129,22 +2138,19 @@
       if (!uploadQueueProcessing) processUploadQueue();
     }
 
-    async function waitForRateLimit(entry) {
-      const now = Date.now();
-      uploadTimestamps = uploadTimestamps.filter(t => now - t < CLIENT_RATE_LIMIT_WINDOW);
-      if (uploadTimestamps.length >= CLIENT_RATE_LIMIT_MAX) {
-        // Show waiting state so user knows why we paused
-        if (entry) {
-          entry.status = "waiting";
-          renderUploadQueue();
-        }
-        const oldest = uploadTimestamps[0];
-        const waitMs = CLIENT_RATE_LIMIT_WINDOW - (now - oldest) + RATE_LIMIT_BUFFER_MS;
-        if (waitMs > 0) {
-          await new Promise(r => setTimeout(r, waitMs));
-          uploadTimestamps = uploadTimestamps.filter(t => Date.now() - t < CLIENT_RATE_LIMIT_WINDOW);
-        }
-      }
+    // Wait until one more request fits into ``max`` per window. ``timestamps`` (oldest first) is pruned
+    // in place; ``onWait`` runs when there is a wait, so the user can see why nothing happens.
+    async function waitForRateLimit(timestamps, max, onWait) {
+      const prune = () => {
+        while (timestamps.length && Date.now() - timestamps[0] >= CLIENT_RATE_LIMIT_WINDOW) timestamps.shift();
+      };
+      prune();
+      if (timestamps.length < max) return;
+      onWait();
+      const oldest = timestamps[timestamps.length - max];
+      const waitMs = CLIENT_RATE_LIMIT_WINDOW - (Date.now() - oldest) + RATE_LIMIT_BUFFER_MS;
+      await new Promise(r => setTimeout(r, waitMs));
+      prune();
     }
 
     // The server's `detail` when it is usable text, else null (validation errors send a list).
@@ -2154,6 +2160,8 @@
     }
 
     async function uploadSingleFile(entry) {
+      // Before sending: the file may be stored although its answer is late or never arrives.
+      if (forgetQueuedDelete(entry.name)) tellForgottenDelete(entry.name);
       entry.status = "uploading";
       entry.progress = 0;
       renderUploadQueue();
@@ -2204,7 +2212,10 @@
     async function uploadWithRetry(entry) {
       while (entry.retries <= MAX_RETRIES) {
         try {
-          await waitForRateLimit(entry);
+          await waitForRateLimit(uploadTimestamps, CLIENT_RATE_LIMIT_MAX, () => {
+            entry.status = "waiting";
+            renderUploadQueue();
+          });
           await uploadSingleFile(entry);
           entry.status = "done";
           entry.progress = 100;
@@ -2249,9 +2260,6 @@
         setUploadLockState(false);
       }
 
-      // Clean up timestamps
-      uploadTimestamps = uploadTimestamps.filter(t => Date.now() - t < CLIENT_RATE_LIMIT_WINDOW);
-
       // Grid refresh on completion (AC-4)
       gridOffset = 0;
       await fetchGrid();
@@ -2272,13 +2280,19 @@
       }
     }
 
-    // DELETE one library object. Never throws: {ok: true} or {ok: false, error: <message>}.
+    const DELETE_RATE_LIMIT_MAX = 18;       // deletes per window (headroom below server's 20)
+    const DELETE_MAX_RETRIES = 4;           // tries after a 429; their waits add up to more than a window
+    const deleteTimestamps = [];            // timestamps of answered deletes for rate limiting
+
+    // DELETE one library object. Never throws: {ok: true} or {ok: false, is429, error: <message>}.
     async function deleteLibraryObject(name) {
       try {
         const res = await fetch(`/api/library/objects/${encodeURIComponent(name)}`, { method: "DELETE" });
+        // The server counts every delete it lets through, also one that fails later.
+        if (res.status !== 429) deleteTimestamps.push(Date.now());
         if (res.ok) return { ok: true, error: null };
         const body = await res.json().catch(() => null);
-        return { ok: false, error: textDetail(body) || `Delete failed (${res.status})` };
+        return { ok: false, is429: res.status === 429, error: textDetail(body) || `Delete failed (${res.status})` };
       } catch (err) {
         return { ok: false, error: err.message || "Network error" };
       }
@@ -2304,6 +2318,7 @@
         return;
       }
       showToast(`Deleted: ${filename}`, "success");
+      forgetQueuedDelete(filename);
       removeFromGrid(filename);
       updateSelectionUI();
       updateResultCount();
@@ -2422,26 +2437,32 @@
     }
 
     async function handleBulkDelete() {
+      // A large delete pauses for the rate limit, so a second one can be asked for meanwhile.
+      const busy = () => {
+        if (deleteQueueProcessing) showToast("Still deleting the previous selection.", "info");
+        return deleteQueueProcessing;
+      };
       const filenames = [...selectedFiles];
-      if (filenames.length === 0) return;
+      if (filenames.length === 0 || busy()) return;
       const confirmed = await showBulkDeleteConfirm(filenames.length);
-      if (!confirmed) return;
+      if (!confirmed || busy()) return;
 
       // Build delete queue
-      deleteQueue = filenames.map(name => ({
+      const queue = filenames.map(name => ({
         name,
-        status: "queued",  // queued | deleting | done | failed
+        status: "queued",  // queued | waiting | deleting | done | failed
         error: null,
       }));
+      deleteQueue = queue;
       deleteQueueEl.classList.remove("hidden");
       await processDeleteQueue();
 
-      const failedEntries = deleteQueue.filter(e => e.status === "failed");
-      if (failedEntries.length > 0) {
-        showToast(`${failedEntries.length} delete(s) failed`, "error");
+      const failed = queue.filter(e => e.status === "failed").length;
+      if (failed > 0) {
+        showToast(`${failed} delete(s) failed`, "error");
       } else {
-        const doneCount = deleteQueue.filter(e => e.status === "done").length;
-        showToast(`Deleted ${doneCount} image${doneCount > 1 ? "s" : ""}`, "success");
+        const doneCount = queue.filter(e => e.status === "done").length;
+        showToast(`Deleted ${doneCount} image${doneCount === 1 ? "" : "s"}`, "success");
       }
 
       updateSelectionUI();
@@ -2452,8 +2473,9 @@
       await fetchGrid();
 
       // Auto-hide queue if no failures
-      if (failedEntries.length === 0) {
+      if (failed === 0) {
         setTimeout(() => {
+          if (deleteQueue !== queue) return; // a new bulk delete has started
           deleteQueue = [];
           deleteQueueEl.classList.add("hidden");
         }, AUTO_HIDE_DELAY_MS);
@@ -2472,6 +2494,7 @@
         statusMap: DELETE_STATUS_MAP,
         onRetry: retryDelete,
       });
+      if (deleteQueue.length === 0 && !deleteQueueProcessing) deleteQueueEl.classList.add("hidden");
     }
 
     function retryDelete(index) {
@@ -2483,15 +2506,66 @@
       if (!deleteQueueProcessing) processDeleteQueue();
     }
 
-    // Delete every queued entry in order; used by the bulk delete and by Retry.
-    async function processDeleteQueue() {
-      deleteQueueProcessing = true;
-      deleteQueueDismiss.classList.add("hidden");
-      for (const entry of deleteQueue) {
-        if (entry.status !== "queued") continue;
+    // Deletes go by name. Once the confirmed file has left the library, a new one can take its name, so
+    // whatever moves, deletes or uploads a file in this page takes that name out of the queue.
+    // Returns whether an entry was taken out.
+    function forgetQueuedDelete(name) {
+      // An upload still has the name the computer gave it; the server cleans names up like this.
+      const clean = n => n.normalize("NFC").replace(/[\p{Cc}\p{Cf}\\]/gu, "");
+      const entry = deleteQueue.find(e => clean(e.name) === clean(name) && e.status !== "done");
+      if (!entry) return false;
+      if (entry.status === "deleting") {
+        entry.forgotten = true; // already sent; just do not send it again
+        return false;
+      }
+      deleteQueue.splice(deleteQueue.indexOf(entry), 1);
+      renderDeleteQueue();
+      return true;
+    }
+
+    function tellForgottenDelete(name) {
+      showToast(`${name} was taken out of the bulk delete: a file with that name was uploaded or moved.`, "info");
+    }
+
+    // Delete one entry, staying below the server's rate limit and waiting when it refuses anyway
+    // (another tab may be deleting, too). Returns the last answer, or null when the entry was forgotten.
+    async function deleteWithRetry(entry) {
+      const showWaiting = () => {
+        entry.status = "waiting";
+        renderDeleteQueue();
+      };
+      for (let retries = 0; ; retries++) {
+        await waitForRateLimit(deleteTimestamps, DELETE_RATE_LIMIT_MAX, showWaiting);
+        if (!deleteQueue.includes(entry)) return null;
         entry.status = "deleting";
         renderDeleteQueue();
         const result = await deleteLibraryObject(entry.name);
+        if (entry.forgotten && !result.ok) {
+          deleteQueue.splice(deleteQueue.indexOf(entry), 1);
+          tellForgottenDelete(entry.name);
+          return null;
+        }
+        if (!result.is429 || retries >= DELETE_MAX_RETRIES) return result;
+        showWaiting();
+        await new Promise(r => setTimeout(r, RETRY_BACKOFF_MS * Math.pow(2, retries)));
+      }
+    }
+
+    function askBeforeLeavingDelete(e) {
+      e.preventDefault();
+      e.returnValue = ""; // older browsers
+    }
+
+    // Delete every queued entry in order; used by the bulk delete and by Retry.
+    async function processDeleteQueue() {
+      deleteQueueProcessing = true;
+      window.addEventListener("beforeunload", askBeforeLeavingDelete);
+      deleteQueueDismiss.classList.add("hidden");
+      // Look again after each file, so that one put back by Retry meanwhile is not left behind.
+      let entry;
+      while ((entry = deleteQueue.find(e => e.status === "queued"))) {
+        const result = await deleteWithRetry(entry);
+        if (!result) continue;
         if (result.ok) {
           entry.status = "done";
           removeFromGrid(entry.name);
@@ -2502,6 +2576,7 @@
         renderDeleteQueue();
       }
       deleteQueueProcessing = false;
+      window.removeEventListener("beforeunload", askBeforeLeavingDelete);
       updateResultCount();
       updateSelectionUI();
       renderDeleteQueue();
@@ -2840,62 +2915,6 @@
       }, 5000);
     }
 
-    // PUB-029: voice profile admin editor.
-    function initVoiceProfileEditor() {
-      const ta = document.getElementById("voice-profile-textarea");
-      const btn = document.getElementById("btn-voice-profile-save");
-      const status = document.getElementById("voice-profile-status");
-      if (!ta || !btn) return;
-
-      async function load() {
-        try {
-          const res = await fetch("/api/config/voice-profile");
-          if (!res.ok) return;
-          const body = await res.json();
-          const lines = (body.voice_profile || []).join("\n");
-          ta.value = lines;
-          if (status) status.textContent = body.enabled ? "Voice matching: enabled" : "Voice matching: disabled";
-        } catch (_) {
-          /* admin not logged in or endpoint unavailable */
-        }
-      }
-
-      btn.addEventListener("click", async () => {
-        const lines = ta.value.split("\n").map(s => s.trim()).filter(s => s);
-        try {
-          const res = await fetch("/api/config/voice-profile", {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({voice_profile: lines}),
-          });
-          if (!res.ok) {
-            const detail = await res.json().catch(() => ({}));
-            if (status) status.textContent = "Save failed: " + (detail.detail || res.status);
-            return;
-          }
-          // PUB-050 AC5: today the setter is process-local and the cron publisher is a
-          // different process, so say so and name the durable orchestrator field. Branch
-          // on the server's `persisted` rather than hard-coding that: it exists so this
-          // copy stops lying if the setter ever gains an orchestrator write-back path.
-          // A response without the field degrades to the process-local wording.
-          const saved = await res.json().catch(() => ({}));
-          const field = saved.orchestrator_field || "content.voice_profile";
-          if (status) {
-            status.textContent = saved.persisted
-              ? `Saved ${lines.length} example(s) to ${field} on the orchestrator ` +
-                `(persisted — this survives a restart and reaches the publisher).`
-              : `Saved ${lines.length} example(s) for this process only ` +
-                `(not persisted to the orchestrator — set ${field} there to survive a restart).`;
-          }
-        } catch (err) {
-          if (status) status.textContent = "Save error: " + err.message;
-        }
-      });
-
-      // Lazy-load on first reveal of the panel
-      load();
-    }
-
     function initGestures() {
       let touchStartX = 0;
       let touchStartY = 0;
@@ -3047,7 +3066,6 @@
       initAdminControls();
       initGridControls();
       initGestures();
-      initVoiceProfileEditor();
 
       // Exclusive from before the first request: an early swipe must not replace the start-up load.
       window.addEventListener("load", () => runExclusive(async () => {

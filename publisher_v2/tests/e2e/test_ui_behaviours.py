@@ -553,9 +553,8 @@ def test_auto_hide_never_drops_a_batch_after_two_overlapping_clean_ones(live_app
     409 for an existing file: since PUB-136 a 409 row has no Retry button, and this flow clicks it.
 
     A's held listing is answered with the real app's response captured when the request was made
-    (``route.fetch``), before echo.jpg existed: the late response shows no echo.jpg tile, so the
-    tile disappearing marks A's refresh done. The page clock is paused throughout and jumped past the
-    delay at the end.
+    (``route.fetch``), before echo.jpg existed. The page ignores that older answer (PUB-120 B1), so the
+    echo.jpg tile stays. The page clock is paused throughout and jumped past the delay at the end.
     """
     page.clock.install()
     page = open_admin_page(live_app, page)
@@ -599,9 +598,11 @@ def test_auto_hide_never_drops_a_batch_after_two_overlapping_clean_ones(live_app
     expect(dismiss).to_be_visible()
 
     # Batch A's refresh now completes (with the listing from before echo.jpg) and A arms its auto-hide.
-    held.pop().fulfill(response=held_responses.pop())
-    expect(echo_tile).to_have_count(0)
-    expect(page.locator('#grid-container [data-filename="delta.jpg"]')).to_be_visible()
+    with page.expect_event("requestfinished", lambda r: LIBRARY_LIST.search(r.url.split("?", 1)[0]) is not None):
+        held.pop().fulfill(response=held_responses.pop())
+    # A request of its own, answered after that one: by then the page has handled A's answer.
+    page.evaluate("() => fetch('/health/live').then((r) => r.text())")
+    expect(echo_tile).to_be_visible()
     assert len(uploads) == 2
 
     # Batch C, picked within both delays, finishes with a failure.
