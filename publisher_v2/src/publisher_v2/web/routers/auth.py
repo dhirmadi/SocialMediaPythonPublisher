@@ -8,7 +8,7 @@ No password login may be added back here.
 import logging
 
 from authlib.integrations.starlette_client import OAuth
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 
 from publisher_v2.utils.logging import describe_error, log_json, mask_email, mask_emails
@@ -111,6 +111,15 @@ async def login(request: Request, service: WebImageService = Depends(get_request
         )
     log_json(logger, logging.INFO, "auth_login_redirect", redirect_uri=redirect_uri)
     return await oauth.auth0.authorize_redirect(request, redirect_uri)
+
+
+@router.head("/callback", include_in_schema=False)
+async def callback_head() -> None:
+    """Refuse HEAD, which FastAPI would otherwise answer with the GET handler.
+
+    Authlib reads the login answer from the query only for GET, and from the body for any other method.
+    """
+    raise HTTPException(status_code=status.HTTP_405_METHOD_NOT_ALLOWED, headers={"Allow": "GET"})
 
 
 @router.get("/callback")

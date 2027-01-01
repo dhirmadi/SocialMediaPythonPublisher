@@ -72,6 +72,28 @@ def test_routed_paths_resolve_tenant(client: TestClient, source: AsyncMock, path
     source.get_config.assert_awaited_once_with(HOST)
 
 
+@pytest.mark.parametrize("path", ["/", "/api/images/list", "/auth/login"])
+def test_head_on_a_get_route_resolves_tenant(client: TestClient, source: AsyncMock, path: str) -> None:
+    """FastAPI runs the GET handler for HEAD (0.170.0), so it needs the tenant exactly as GET does.
+
+    Without the lookup the handler would fall back to the standalone service and login policy.
+    """
+    res = client.head(path, headers={"Host": HOST})
+
+    assert res.status_code == 404
+    source.get_config.assert_awaited_once_with(HOST)
+
+
+@pytest.mark.parametrize(("path", "status"), [("/.env", 404), ("/api/library/upload", 405), ("/health/live", 200)])
+def test_head_without_a_get_route_skips_orchestrator_lookup(
+    client: TestClient, source: AsyncMock, path: str, status: int
+) -> None:
+    res = client.head(path, headers={"Host": HOST})
+
+    assert res.status_code == status
+    source.get_config.assert_not_called()
+
+
 def test_routed_unknown_host_returns_tenant_404(client: TestClient, source: AsyncMock) -> None:
     res = client.get("/api/images/list", headers={"Host": "unknown.example.test"})
 

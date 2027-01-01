@@ -587,3 +587,42 @@ def test_admin_route_auth_matrix(
     assert res.status_code == status, f"{route.id} under '{scenario.name}': {res.status_code} {res.text[:300]}"
     if detail is not None:
         assert res.json()["detail"] == detail, f"{route.id} under '{scenario.name}'"
+
+
+@pytest.mark.parametrize("route", [r for r in ADMIN_ROUTES if r.method == "GET"], ids=lambda r: f"HEAD {r.path}")
+@pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda s: s.name)
+def test_head_on_admin_read_route_is_guarded_like_get(
+    matrix_client: Callable[[Scenario], TestClient], scenario: Scenario, route: AdminRoute
+) -> None:
+    """FastAPI answers HEAD on every GET route (0.170.0): the same guards must decide it."""
+    status, _detail = scenario.expect[route.guard]
+
+    res = matrix_client(scenario).head(route.url, headers=scenario.headers)
+
+    assert res.status_code == status, f"HEAD {route.path} under '{scenario.name}'"
+
+
+def test_head_never_reaches_a_mutating_route(matrix_client: Callable[[Scenario], TestClient]) -> None:
+    """HEAD is exempt from the CSRF check, so a route without GET must refuse it even for an admin."""
+    from publisher_v2.web.app import app
+
+    mutating, _uninspectable = running_app_mutating_routes()
+    readable = {route.path for route in _api_routes(app.routes) if "GET" in (route.methods or ())}
+    paths = sorted({path for _method, path in mutating} - readable)
+    assert {"/api/auth/logout", "/api/images/{filename}/publish", "/api/library/upload"} <= set(paths)
+    admin = next(s for s in SCENARIOS if s.name == "strict mode, header and cookie")
+    client = matrix_client(admin)
+
+    statuses = {path: client.head(path.replace("{filename}", "img.jpg"), headers=admin.headers) for path in paths}
+
+    assert {path: res.status_code for path, res in statuses.items()} == dict.fromkeys(paths, 405)
+
+
+def test_head_on_the_login_callback_is_refused(matrix_client: Callable[[Scenario], TestClient]) -> None:
+    """Authlib reads a non-GET callback from the request body, so HEAD must not run the login handler."""
+    anonymous = next(s for s in SCENARIOS if s.name == "anonymous, Auth0 only")
+
+    res = matrix_client(anonymous).head("/auth/callback?code=c&state=s", follow_redirects=False)
+
+    assert (res.status_code, res.headers["allow"]) == (405, "GET")
+    assert "set-cookie" not in res.headers
