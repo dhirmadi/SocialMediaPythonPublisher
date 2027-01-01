@@ -55,17 +55,29 @@ restraints and says little about what she is doing, her expression or where she 
 Stock or repeated phrasing costs one point. A generic label for a prop or tie ("a complex
 harness", "decorative rope") where the photograph shows something specific costs one point.
 
-Reply with a JSON object only: {"score": <integer 1-5>, "reason": "<one short sentence>"}."""
+Reply with a JSON object only: {"score": <integer 1-5>, "reason": "<one short sentence>", "rule": "<name>"}.
+"rule" names why the score is 1, and is "none" for any other score. Use the first that applies, in this
+order: "invites_viewer", "invented_sound", "invented_detail" (any other invention), "photographer_acts",
+"frame_word", or "unusable" when no persona rule is broken."""
+
+# The names a reply may use for the broken rule (PUB-139). They go in the log and to the web page; no other
+# text from a reply does.
+RULES = ("invites_viewer", "invented_sound", "invented_detail", "photographer_acts", "frame_word", "unusable")
+UNKNOWN_RULE = "unknown"
 
 EMPTY_CAPTION_REASON = "empty caption"
 
 
 @dataclass(frozen=True)
 class JudgeVerdict:
-    """One judged caption: a 1-5 ``score`` and a short ``reason`` (at most 300 characters)."""
+    """One judged caption: a 1-5 ``score`` and a short ``reason`` (at most 300 characters).
+
+    ``rule`` (PUB-139) is set for a score of 1 only: a name from ``RULES``, or ``UNKNOWN_RULE``.
+    """
 
     score: int
     reason: str
+    rule: str | None = None
 
 
 def _system_message(persona: str, voice_examples: Sequence[str]) -> str:
@@ -115,7 +127,12 @@ def _parse_verdict(content: str | None) -> JudgeVerdict:
     if not 1 <= score <= 5:
         raise AIServiceError("caption judge score is outside 1-5")
     reason = payload.get("reason")
-    return JudgeVerdict(score=score, reason=(reason if isinstance(reason, str) else "")[:MAX_REASON_CHARS])
+    rule = payload.get("rule")
+    return JudgeVerdict(
+        score=score,
+        reason=(reason if isinstance(reason, str) else "")[:MAX_REASON_CHARS],
+        rule=(rule if rule in RULES else UNKNOWN_RULE) if score == 1 else None,
+    )
 
 
 class CaptionJudge:
@@ -160,7 +177,7 @@ class CaptionJudge:
         Usage is None when no call was made (empty caption) or the response has none.
         """
         if not caption.strip():
-            return JudgeVerdict(score=1, reason=EMPTY_CAPTION_REASON), None
+            return JudgeVerdict(score=1, reason=EMPTY_CAPTION_REASON, rule="unusable"), None
         try:
             # Reasoning models reject ``temperature``: the production adapter (PUB-095) runs
             # them at effort "low" and drops it, as it does for vision. Others keep 0.
@@ -191,5 +208,5 @@ class CaptionJudge:
         except AIServiceError as exc:
             exc.usage = usage
             raise
-        log_json(logger, logging.INFO, "caption_judge_scored", score=verdict.score, model=self.model)
+        log_json(logger, logging.INFO, "caption_judge_scored", score=verdict.score, rule=verdict.rule, model=self.model)
         return verdict, usage

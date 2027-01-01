@@ -79,6 +79,9 @@ class AnalysisResponse(BaseModel):
     # #80: True when the caption was served from the sidecar cache rather than
     # a fresh AI run. Default False keeps the response backward compatible.
     cached: bool = False
+    # PUB-139: platform -> rule name (services/caption_judge.py) when its caption broke a rule
+    # because no draft passed them all. Never set on a cached answer.
+    broken_rules: dict[str, str] | None = None
 
 
 _PlatformName = Annotated[str, StringConstraints(max_length=32)]

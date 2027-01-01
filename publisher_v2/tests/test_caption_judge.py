@@ -60,7 +60,7 @@ async def test_judge_sends_rubric_persona_analysis_and_caption() -> None:
     verdict = await _judge(fake).score(_analysis(), CAPTION, PERSONA, voice_examples=VOICE)
 
     assert dataclasses.is_dataclass(JudgeVerdict), "JudgeVerdict must be a dataclass"
-    assert [f.name for f in dataclasses.fields(JudgeVerdict)] == ["score", "reason"]
+    assert [f.name for f in dataclasses.fields(JudgeVerdict)] == ["score", "reason", "rule"]
     assert verdict == JudgeVerdict(score=4, reason=REASON)
     with pytest.raises(dataclasses.FrozenInstanceError):
         verdict.score = 5  # type: ignore[misc]
@@ -216,7 +216,7 @@ async def test_judge_empty_caption_scores_one_without_call() -> None:
     fake = FakeOpenAI(script=[AssertionError("an empty caption must not reach OpenAI")])
     verdict = await _judge(fake).score(_analysis(), "", PERSONA, voice_examples=VOICE)
     assert isinstance(verdict, JudgeVerdict)
-    assert verdict.score == 1
+    assert (verdict.score, verdict.rule) == (1, "unusable")
     assert isinstance(verdict.reason, str)
     assert not fake.calls, "an empty caption must be scored without a call"
 
@@ -243,9 +243,43 @@ async def test_judge_logs_score_only(caplog: pytest.LogCaptureFixture) -> None:
             scored.append(entry)
     assert len(scored) == 1, f"expected one caption_judge_scored line, got {len(scored)}"
     fields = set(scored[0]) - {"message", "timestamp"}
-    assert fields == {"score", "model"}, f"caption_judge_scored must carry score and model only, got {fields}"
+    assert fields == {"score", "rule", "model"}, f"caption_judge_scored must carry no text, got {fields}"
     assert scored[0]["score"] == 4
     assert scored[0]["model"] == JUDGE_MODEL
+
+
+@pytest.mark.parametrize(
+    ("reply", "rule"),
+    [
+        ({"score": 1, "rule": "invented_sound"}, "invented_sound"),
+        ({"score": 1, "rule": "QJRULEMARK she waits"}, "unknown"),
+        ({"score": 1, "rule": ["invented_sound"]}, "unknown"),
+        ({"score": 1, "rule": "none"}, "unknown"),
+        ({"score": 1}, "unknown"),
+        ({"score": 2, "rule": "frame_word"}, None),
+        ({"score": 4, "rule": "none"}, None),
+    ],
+)
+async def test_verdict_names_the_broken_rule(
+    reply: dict[str, object], rule: str | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """PUB-139 AC1/AC2: a name from the list, never other text from the reply."""
+    fake = FakeOpenAI(script=[{"reason": REASON, **reply}])
+    with caplog.at_level(logging.DEBUG):
+        verdict = await _judge(fake).score(_analysis(), CAPTION, PERSONA)
+
+    assert verdict.rule == rule
+    assert "QJRULEMARK" not in caplog.text
+    assert f'"rule": {json.dumps(rule)}' in caplog.text
+
+
+def test_rubric_lists_every_rule_name() -> None:
+    from publisher_v2.services.caption_judge import RUBRIC, RULES
+
+    assert set(RULES) == {
+        "invites_viewer", "invented_sound", "invented_detail", "photographer_acts", "frame_word", "unusable",
+    }  # fmt: skip
+    assert all(f'"{name}"' in RUBRIC for name in RULES)
 
 
 # --- PUB-105 AC9: score_with_usage ---------------------------------------------

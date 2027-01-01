@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from publisher_v2.config.schema import ApplicationConfig
@@ -217,11 +217,13 @@ class AiStage:
         context: CaptionContext,
         *,
         configured_text: str | None,
+        on_broken_rules: Callable[[dict[str, str]], None] | None = None,
     ) -> tuple[dict[str, str], dict[str, str]]:
         """Write a caption per platform; returns ``(captions, angles)`` without the platforms that got none.
 
         ``configured_text`` is the tenant's own text when nobody reviews the captions: one with a link or
-        @mention that is not in it is rejected. None skips that check.
+        @mention that is not in it is rejected. None skips that check. ``on_broken_rules`` gets the rule
+        per platform when a returned caption broke one (PUB-139).
 
         Raises:
             CaptionReplyError: No platform got a usable caption. The caller meters ``usage``.
@@ -235,6 +237,7 @@ class AiStage:
                 voice_examples=context.voice_examples,
                 history_angles=context.history_angles,
                 configured_text=configured_text,
+                on_broken_rules=on_broken_rules,
             )
         )
         if self._usage_meter and usages:
