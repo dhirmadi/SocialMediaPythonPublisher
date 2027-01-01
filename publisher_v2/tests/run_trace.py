@@ -13,12 +13,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import pytest
 from caption_pipeline_fakes import (
     FakeCompletion,
     FakeOpenAI,
@@ -407,18 +407,15 @@ class Clock:
 
         return move
 
-    def asyncio(self) -> Any:
-        """``asyncio`` whose ``wait_for`` notes each limit; for the module under test only."""
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Time the AI stage with this clock, and note each limit it gives to ``asyncio.wait_for``."""
 
         def wait_for(awaitable: Any, timeout: float) -> Any:  # noqa: ASYNC109 - the signature of asyncio.wait_for
             self.limits.append(timeout)
             return asyncio.wait_for(awaitable, timeout)
 
-        return _Module(asyncio, wait_for=wait_for)
-
-    def time(self) -> Any:
-        """``time`` whose ``monotonic`` is this clock; for the module under test only."""
-        return _Module(time, monotonic=self)
+        monkeypatch.setattr("publisher_v2.core.ai_stage.now_monotonic", self)
+        monkeypatch.setattr("publisher_v2.core.ai_stage.asyncio", _Module(asyncio, wait_for=wait_for))
 
 
 class _Module:

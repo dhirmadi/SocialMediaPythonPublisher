@@ -12,7 +12,6 @@ credentials behind them are resolved on first use.
 
 import asyncio
 import contextlib
-import dataclasses
 import hashlib
 import json
 import logging
@@ -38,9 +37,9 @@ from publisher_v2.config.credentials import SMTPCredentials, TelegramCredentials
 from publisher_v2.config.loader import load_application_config  # noqa: E402
 from publisher_v2.config.openai_resolver import resolve_openai_config  # noqa: E402
 from publisher_v2.config.runtime_settings import RuntimeSettings, load_runtime_settings  # noqa: E402
-from publisher_v2.config.schema import ApplicationConfig  # noqa: E402
 from publisher_v2.config.source import ConfigSource, RuntimeConfig  # noqa: E402
 from publisher_v2.config.static_loader import get_static_config  # noqa: E402
+from publisher_v2.core.ai_stage import WEB_ANALYZE, AiStage, voice_matching_active  # noqa: E402
 from publisher_v2.core.exceptions import (  # noqa: E402
     AIServiceError,
     AIUnavailableError,
@@ -72,9 +71,6 @@ from publisher_v2.services.ai import (  # noqa: E402
     CaptionGeneratorOpenAI,
     NullAIService,
     VisionAnalyzerOpenAI,
-    VisionResult,
-    add_learned_voice_examples,
-    sample_voice_examples,
 )
 from publisher_v2.services.catalog_hooks import CatalogHooks  # noqa: E402
 from publisher_v2.services.flow_pick import PickOutcome, pick_order  # noqa: E402
@@ -99,7 +95,6 @@ from publisher_v2.services.storage_protocol import (  # noqa: E402
     ThumbnailSize,
 )
 from publisher_v2.services.usage_meter import UsageMeter  # noqa: E402
-from publisher_v2.utils.captions import angle_history_depth  # noqa: E402
 from publisher_v2.utils.logging import describe_error, log_json  # noqa: E402
 from publisher_v2.web.models import (  # noqa: E402
     AnalysisResponse,
@@ -217,40 +212,6 @@ def _generated_captions(view: dict[str, Any]) -> dict[str, str] | None:
     # No AI dict to spread the edit across: the scalar is served on its own by
     # _select_cached_social_caption, and the UI fills each editor from it.
     return generated
-
-
-def _voice_matching_active(config: ApplicationConfig) -> bool:
-    """True when a caption prompt for this tenant would actually carry voice examples.
-
-    Callers check this *before* building a seed: computing one costs a sha256 over
-    the whole image, and on the default tenant (matching off) the result would be
-    thrown away. Mirrors the guard at ``core/workflow.py``'s call site.
-    """
-    if not getattr(config.features, "voice_matching_enabled", False):
-        return False
-    return bool(getattr(config.content, "voice_profile", None))
-
-
-def _select_voice_examples(
-    config: ApplicationConfig,
-    seed_source: str,
-    platform_tags: dict[str, list[str]] | None = None,
-    platforms: list[str] | None = None,
-) -> list[str] | None:
-    """Return voice examples to inject into caption prompts (PUB-029/PUB-050).
-
-    None when voice matching is disabled or the profile is empty/unset; otherwise
-    the per-image sample for ``seed_source``, token-budget truncated.
-    """
-    if not _voice_matching_active(config):
-        return None
-    profile = config.content.voice_profile
-    return sample_voice_examples(
-        profile,
-        seed_source=seed_source,
-        platform_tags=platform_tags,
-        platforms=platforms,
-    )
 
 
 # #139: without a publish store there is no DB lease, so serialize per-image
@@ -1115,6 +1076,25 @@ class WebImageService:
             out[platform] = int(entry.max_caption_length or limits.generic.max_caption_length or 0)
         return out
 
+    async def _has_stored_captions(self, filename: str, correlation_id: str | None) -> bool | None:
+        """Whether the sidecar holds captions; None when it cannot be read. Logs unless it is False."""
+        try:
+            stored, _complete = await self._stored_analysis(filename)
+        except Exception as exc:
+            log_json(
+                self.logger,
+                logging.WARNING,
+                "web_stored_captions_unknown",
+                image=filename,
+                error=describe_error(exc),
+                correlation_id=correlation_id,
+            )
+            return None
+        if stored is None:
+            return False
+        log_json(self.logger, logging.INFO, "web_stored_captions_kept", image=filename, correlation_id=correlation_id)
+        return True
+
     async def _stored_analysis(self, filename: str) -> tuple[AnalysisResponse | None, bool]:
         """The answer the sidecar can give, and whether it is complete; ``(None, False)`` without a caption.
 
@@ -1208,57 +1188,37 @@ class WebImageService:
             image=filename,
             correlation_id=correlation_id,
         )
-        # #84: same hard AI-stage deadline as the workflow — a hung upstream
-        # must fail the request, not hold the dyno past Heroku's H12 window.
-        ai_stage_deadline = time.monotonic() + self._settings.ai_stage_timeout_seconds
+        # #84: made here, so that its time limit covers the download as well.
+        stage = AiStage(
+            WEB_ANALYZE,
+            self.config,
+            ai,
+            self.storage,
+            tenant=self._tenant,
+            logger=self.logger,
+            correlation_id=correlation_id,
+            time_limit_seconds=self._settings.ai_stage_timeout_seconds,
+            usage_meter=self._usage_meter,
+            caption_store=self._caption_store,
+            caption_draft_store=self._caption_draft_store,
+        )
         # #93 (PERF-2): pass bytes so vision never re-downloads the image; the
         # legacy presigned-URL path remains for vision_max_dimension == 0.
         analysis_source: str | bytes = temp_link
         if self.config.openai.vision_max_dimension > 0:
             analysis_source = await self.storage.download_image(self.config.storage_paths.image_folder, filename)
+        live = not self.config.content.debug
         # PUB-131 AC12: with catalog hooks (and no debug) ask for the labels as well; the
         # analysis itself is the same, and the labels never reach the caption stage.
-        detailed = (
-            getattr(ai.analyzer, "analyze_detailed", None)
-            if self.catalog_hooks is not None and not self.config.content.debug
-            else None
-        )
-        vision_result: VisionResult | None = None
-        try:
-            if detailed is not None:
-                detailed_result: VisionResult = await asyncio.wait_for(
-                    detailed(analysis_source), timeout=max(0.05, ai_stage_deadline - time.monotonic())
-                )
-                vision_result = detailed_result
-                analysis, vision_usage = detailed_result.analysis, detailed_result.usage
-            else:
-                analysis, vision_usage = await asyncio.wait_for(
-                    ai.analyzer.analyze(analysis_source),
-                    timeout=max(0.05, ai_stage_deadline - time.monotonic()),
-                )
-        except TimeoutError as exc:
-            raise AIUnavailableError("ai stage timeout") from exc
-        except AIServiceError as exc:
-            # PUB-132: a failed vision call still cost tokens; meter them, then fail as before.
-            if self._usage_meter and exc.usage:
-                await self._usage_meter.emit(exc.usage)
-            raise
-        if self._usage_meter and vision_usage:
-            await self._usage_meter.emit(vision_usage)
-
-        from publisher_v2.core.models import CaptionSpec
+        vision = await stage.analyze(analysis_source, with_labels=self.catalog_hooks is not None and live)
+        analysis = vision.analysis
+        await stage.meter(vision.usage)
 
         specs = CaptionSpec.for_platforms(self.config)
         spec = next(iter(specs.values()))  # primary spec for backward compat
 
-        # Generate per-platform captions + sd_caption via centralized AIService helper.
-        sd_caption = None
-        platform_captions_dict: dict[str, str] | None = None
-        # PUB-029/PUB-050: sample voice examples per image when voice matching is enabled.
-        # Guarded like `core/workflow.py`'s call site: the seed is a sha256 over the whole
-        # image, so the default tenant (matching off) must not pay for one nobody reads.
-        voice_examples = None
-        if _voice_matching_active(self.config):
+        voice_seed = ""
+        if voice_matching_active(self.config):
             # The vision_max_dimension > 0 branch already holds the image bytes; the
             # presigned-URL path never downloads, so it seeds on the name instead.
             # Hashing multi-MB bytes is ~10ms of CPU: off the event loop it goes.
@@ -1267,58 +1227,14 @@ class WebImageService:
                 voice_seed = await asyncio.to_thread(lambda: hashlib.sha256(image_bytes).hexdigest())
             else:
                 voice_seed = filename
-            voice_examples = _select_voice_examples(
-                self.config,
-                seed_source=voice_seed,
-                platform_tags=getattr(self.config.content, "voice_profile_tags", None),
-                platforms=list(specs.keys()),
-            )
+        context = await stage.caption_context(specs, voice_seed=voice_seed)
 
-        # Fetch caption history for anti-repetition
-        caption_history: dict[str, list[str]] | None = None
-        # PUB-051: each platform's stored angles (most-recent-first) feed the angle rotation.
-        history_angles: dict[str, list[str | None]] | None = None
+        captions: dict[str, str] = {}
         angles: dict[str, str] = {}
-        if self._caption_store is not None:
-            try:
-                # Angles are read at least as deep as the pool; caption text stays at window_size.
-                window = get_static_config().ai_prompts.caption_history.window_size
-                rows = await self._caption_store.fetch_recent_with_angles_by_platform(
-                    self._tenant, platforms=list(specs.keys()), limit=angle_history_depth(window)
-                )
-                caption_history = {p: [text for text, _a in items][:window] for p, items in rows.items()}
-                history_angles = {p: [a for _t, a in items] for p, items in rows.items()}
-            except Exception:
-                log_json(self.logger, logging.DEBUG, "web_caption_history_fetch_failed", correlation_id=correlation_id)
-
-        # PUB-101: blend in the owner's rewritten captions, never one from the history above.
-        # Without a draft store the sample stays exactly as before.
-        if voice_examples is not None and self._caption_draft_store is not None:
-            voice_examples = await add_learned_voice_examples(
-                self._caption_draft_store,
-                self._tenant,
-                list(specs.keys()),
-                voice_examples,
-                seed_source=voice_seed,
-                history=caption_history,
-                correlation_id=correlation_id,
-            )
-
         try:
-            caption_budget = max(0.05, ai_stage_deadline - time.monotonic())
-            platform_captions_dict, sd_caption, caption_usages, angles = await asyncio.wait_for(
-                ai.create_multi_caption_pair_from_analysis(
-                    analysis,
-                    specs,
-                    history=caption_history,
-                    voice_examples=voice_examples,
-                    history_angles=history_angles,
-                ),
-                timeout=caption_budget,
-            )
-            caption = self._primary_caption(platform_captions_dict)
-            if self._usage_meter and caption_usages:
-                await self._usage_meter.emit_all(caption_usages)
+            # The operator reviews these captions, so a link in one is no reason to reject it.
+            captions, angles = await stage.write_captions(analysis, specs, context, configured_text=None)
+            caption = self._primary_caption(captions)
         except Exception as exc:
             log_json(
                 self.logger,
@@ -1328,93 +1244,30 @@ class WebImageService:
                 error=describe_error(exc),
                 correlation_id=correlation_id,
             )
-            if self._usage_meter and isinstance(exc, AIServiceError) and exc.usage:
-                await self._usage_meter.emit(exc.usage)
-            # Best-effort fallback to legacy caption-only behaviour, still
-            # bounded by whatever remains of the AI-stage deadline (#84).
-            try:
-                caption, fallback_usages = await asyncio.wait_for(
-                    ai.create_caption_from_analysis(analysis, spec),
-                    timeout=max(0.05, ai_stage_deadline - time.monotonic()),
-                )
-            except TimeoutError as timeout_exc:
-                raise AIUnavailableError("ai stage timeout") from timeout_exc
-            except AIServiceError as fallback_exc:
-                if self._usage_meter and fallback_exc.usage:
-                    await self._usage_meter.emit(fallback_exc.usage)
-                raise
-            if self._usage_meter and fallback_usages:
-                await self._usage_meter.emit_all(fallback_usages)
+            if isinstance(exc, AIServiceError):
+                await stage.meter(exc.usage)
+            # One plain caption is better than none: the operator can edit it.
+            caption = await stage.write_plain_caption(analysis, spec)
 
-        # PUB-100: keep every model-written caption as a draft.
-        if self._caption_draft_store is not None and platform_captions_dict and not self.config.content.debug:
-            caption_model = getattr(getattr(ai, "generator", None), "model", None)
-            await self._caption_draft_store.save_drafts(
-                self._tenant,
-                filename,
-                platform_captions_dict,
-                source="regenerate" if force_refresh else "analyze",
-                model_version=str(caption_model) if caption_model else None,
-                angles=angles,
-            )
+        # PUB-058: without captions of its own, this analysis never replaces a sidecar that has some.
+        has_stored = await self._has_stored_captions(filename, correlation_id) if live and not captions else False
+        saved = await stage.store(
+            filename,
+            analysis,
+            captions,
+            angles,
+            live=live,
+            draft_source="regenerate" if force_refresh else "analyze",
+            write_sidecar=has_stored is False,
+        )
+        sidecar_written = saved.sidecar_write_ms is not None
 
-        # PUB-051: the SD prompt comes from the vision call.
-        sd_enabled = getattr(self.config.openai, "sd_caption_enabled", True)
-        sd_from_vision = not sd_caption and sd_enabled and bool(analysis.sd_caption)
-        if sd_from_vision:
-            sd_caption = analysis.sd_caption
-
-        # Attach sd_caption for downstream sidecar metadata builder
-        if sd_caption:
-            analysis = dataclasses.replace(analysis, sd_caption=sd_caption)
-
-        # Write sidecar (mimic workflow sidecar behaviour)
-        sidecar_written = False
-        # PUB-051: captions are persisted even without an SD prompt (empty first line).
-        if (sd_caption or caption or platform_captions_dict) and not self.config.content.debug:
-            from publisher_v2.services.sidecar import generate_and_upload_sidecar, read_existing_sd_line
-
-            # PUB-051: no new SD prompt this run keeps the one the sidecar already has.
-            kept_sd = (
-                None
-                if sd_caption
-                else await read_existing_sd_line(
-                    self.storage, self.config.storage_paths.image_folder, filename, correlation_id
-                )
-            )
-            if sd_from_vision:
-                model_version = getattr(ai.analyzer, "model", None) or ""
-            elif sd_caption:
-                model_version = getattr(ai.generator, "sd_caption_model", None) or getattr(ai.generator, "model", "")
-            else:
-                model_version = getattr(getattr(ai, "generator", None), "model", None) or ""
-            if kept_sd is not None:
-                model_version = kept_sd.model_version or model_version
-            try:
-                await generate_and_upload_sidecar(
-                    storage=self.storage,
-                    config=self.config,
-                    filename=filename,
-                    analysis=analysis,
-                    sd_caption=sd_caption or (kept_sd.sd_caption if kept_sd else ""),
-                    model_version=str(model_version),
-                    sha256="",  # Optional here
-                    correlation_id=correlation_id,
-                    log_prefix="web_sidecar_upload",
-                    platform_captions=platform_captions_dict,
-                    caption_angles=angles or None,
-                    sd_caption_version=(kept_sd.sd_caption_version or None) if kept_sd else None,
-                )
-                sidecar_written = True
-            except Exception:  # noqa: S110 — error already logged in helper  # nosec B110
-                pass
-
-        if vision_result is not None and self.catalog_hooks is not None:
+        if vision.labelled is not None and self.catalog_hooks is not None:
             await self.catalog_hooks.record_analysis(
                 filename,
-                vision_result,
+                vision.labelled,
                 data=analysis_source if isinstance(analysis_source, bytes) else None,
-                sidecar_written=sidecar_written,
+                sidecar_written=sidecar_written or has_stored is True,
             )
 
         return AnalysisResponse(
@@ -1424,10 +1277,10 @@ class WebImageService:
             tags=analysis.tags,
             nsfw=analysis.nsfw,
             caption=caption,
-            sd_caption=sd_caption,
+            sd_caption=saved.sd_caption,
             alt_text=analysis.alt_text if self.config.features.alt_text_enabled else None,
             sidecar_written=sidecar_written,
-            platform_captions=platform_captions_dict,
+            platform_captions=captions or None,
             platform_limits=self._platform_limits(),
         )
 

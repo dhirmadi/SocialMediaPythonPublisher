@@ -124,8 +124,8 @@ async def test_web_analyze_and_caption_returns_alt_text_when_enabled(monkeypatch
 
     svc.config = SimpleNamespace(
         storage_paths=SimpleNamespace(image_folder="/images"),
-        features=SimpleNamespace(analyze_caption_enabled=True, alt_text_enabled=True),
-        openai=SimpleNamespace(vision_max_dimension=1024),
+        features=SimpleNamespace(analyze_caption_enabled=True, alt_text_enabled=True, voice_matching_enabled=False),
+        openai=SimpleNamespace(vision_max_dimension=1024, sd_caption_enabled=True),
         content=SimpleNamespace(debug=False),
     )
 
@@ -157,6 +157,7 @@ async def test_web_analyze_and_caption_returns_alt_text_when_enabled(monkeypatch
 
     class _AI:
         analyzer = _Analyzer()
+        generator = SimpleNamespace(model="gpt-test")
 
         async def create_multi_caption_pair_from_analysis(self, analysis: ImageAnalysis, specs, history=None):
             return {"telegram": "cap"}, None, [], {}  # PUB-051: angles are the fourth element

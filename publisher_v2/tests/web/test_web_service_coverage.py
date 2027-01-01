@@ -214,11 +214,12 @@ class TestAnalyzeAndCaptionSidecarWriteException:
             tags=["test"],
             nsfw=False,
             safety_labels=[],
+            sd_caption="sd_caption",  # PUB-051: vision writes it, never the caption call
         )
         service.ai_service.analyzer.analyze = AsyncMock(return_value=(analysis, None))  # type: ignore[method-assign, union-attr]
         ai = service.ai_service
         ai.create_multi_caption_pair_from_analysis = AsyncMock(  # type: ignore[method-assign, union-attr]
-            return_value=({"generic": "caption"}, "sd_caption", [], {})  # PUB-051: + angles
+            return_value=({"generic": "caption"}, None, [], {})  # PUB-051: + angles
         )
         # Keep a multi-path failure from reaching the real OpenAI client via the fallback.
         ai.create_caption_from_analysis = AsyncMock(  # type: ignore[method-assign, union-attr]

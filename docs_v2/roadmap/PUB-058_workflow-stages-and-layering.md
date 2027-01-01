@@ -6,7 +6,7 @@
 | **Category** | Foundation |
 | **Priority** | P2 |
 | **Effort** | M |
-| **Status** | In Progress (part A shipped 2027-01-01, part B in progress) |
+| **Status** | In Progress (parts A and B merged 2027-01-01, part C in progress) |
 | **Dependencies** | PUB-054, PUB-105 |
 
 ## User Story
@@ -37,8 +37,10 @@ Checked against `main` `90872e4` on 2027-01-01:
 - Tests: `test_workflow_characterization.py`, `web/test_web_analyze_characterization.py`, recorder in `run_trace.py`
 
 **Part C: one shared analyze, caption and sidecar step**
-- Web and the workflow run the same step; the always-empty second value of `create_multi_caption_pair_from_analysis` goes, with the branches that read it
-- Decision for the owner before part C starts: whether web keeps its second, simpler caption request when no usable caption comes back
+- Web and the workflow run the same step, `AiStage` in `core/ai_stage.py`; the branches that read the always-empty second value of `create_multi_caption_pair_from_analysis` go
+- The value itself stays: removing it changes some 40 test lines and `caption_sample.py`, which also runs older versions of the code
+- Owner decision 2027-01-01: web keeps its second, simpler caption request when no usable caption comes back
+- Owner decision 2027-01-01: web analyze keeps the stored captions when it gets no usable new one (all rejected, or the call failed or timed out); the sidecar then stays as it is
 
 **Dropped on 2027-01-01** (was in the earlier plan)
 - Splitting the lease, send, archive and cleanup code into stages: it protects against double posts and works; split it only when a change there needs it
@@ -64,12 +66,12 @@ Part C
 
 ## Implementation Notes
 
-Differences between the two copies that the part B tests record, for part C to keep or to settle:
+Differences between the two callers that the tests record. Part C settled the second row (before, Regenerate lost the stored captions) and kept the others:
 
 | | Workflow run | Web analyze |
 |---|---|---|
 | No usable caption, or the caption call fails or runs out of time | No second request | Asks once for one plain caption |
-| Every caption rejected | Sidecar not written, stored captions stay | Sidecar written again without captions, so Regenerate loses the stored ones |
+| No usable caption: the sidecar | Not written, stored captions stay | Stored captions stay; without any, or with a sidecar that has none, it is written without captions |
 | Caption with an unlisted link or @mention | Rejected, nobody sees it first | Kept, the operator reviews it |
 | Time limit of the AI stage starts | At vision | Before the image download |
 | Primary caption | First platform | Email first |
@@ -89,5 +91,6 @@ Differences between the two copies that the part B tests record, for part C to k
 
 ## Change Log
 
+- 2027-01-01: Part B merged (#456). Part C: one shared step, Regenerate keeps stored captions.
 - 2027-01-01: Part A shipped (#455). Part B also covers web analyze.
 - 2027-01-01: Checked against the code and rewritten as three small parts; stage split, layering and prompt merge dropped. The earlier text is in the git history.

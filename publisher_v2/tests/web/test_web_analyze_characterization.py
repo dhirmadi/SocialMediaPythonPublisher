@@ -1,7 +1,7 @@
 """PUB-058 part B: what web analyze does today, as the ordered log events and client calls.
 
-The counterpart of ``test_workflow_characterization.py`` for the second copy of analyze, caption and
-sidecar. Where the two differ, part C has to choose; the docstrings below say where that is.
+The counterpart of ``test_workflow_characterization.py`` for the other caller of ``core/ai_stage.py``.
+The docstrings below say where the two differ.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from caption_pipeline_fakes import install_fake_openai, real_ai_service, system_text, user_text
+from caption_pipeline_fakes import default_caption_text, install_fake_openai, real_ai_service, system_text, user_text
 from run_trace import (
     EMAIL_TEXT,
     IMAGE,
@@ -27,7 +27,7 @@ from run_trace import (
     sidecar,
 )
 
-from publisher_v2.core.exceptions import AIServiceError, AIUnavailableError
+from publisher_v2.core.exceptions import AIServiceError, AIUnavailableError, StorageError
 from publisher_v2.db.caption_store import CaptionStore
 
 LOOK_UP = ["storage.list_images", "storage.download_sidecar_if_exists a.jpg"]
@@ -43,6 +43,15 @@ CAPTION_CALL = ["log caption_closing_nudge platforms=", "openai caption json"]
 CAPTION_DONE = [
     "log caption_similarity platform=telegram",
     "log caption_similarity platform=email",
+    "usage.emit_all [100]",
+]
+NO_USABLE_CAPTION = [
+    *CAPTION_CALL,
+    "log WARNING caption_rejected reason=empty platform=telegram",
+    "log WARNING caption_rejected reason=empty platform=email",
+    "log ERROR web_sd_caption_error",
+    "usage.emit 100",
+    "openai caption",
     "usage.emit_all [100]",
 ]
 # The catalog hook runs last here; the workflow calls it straight after vision.
@@ -159,13 +168,9 @@ async def test_no_usable_caption_asks_for_one_plain_caption(rig: Rig) -> None:
         *LOOK_UP,
         *VISION,
         *HISTORY,
-        *CAPTION_CALL,
-        "log WARNING caption_rejected reason=empty platform=telegram",
-        "log WARNING caption_rejected reason=empty platform=email",
-        "log ERROR web_sd_caption_error",
-        "usage.emit 100",
-        "openai caption",
-        "usage.emit_all [100]",
+        *NO_USABLE_CAPTION,
+        # Are there captions to keep? No: the sidecar is written.
+        "storage.download_sidecar_if_exists a.jpg",
         *SIDECAR,
         *END,
     ]
@@ -178,6 +183,15 @@ async def test_debug_writes_nothing(rig: Rig) -> None:
 
     assert rig.trace.take() == [*LOOK_UP, *VISION, *HISTORY, *CAPTION_CALL, *CAPTION_DONE, *END]
     assert (response.sidecar_written, response.caption) == (False, EMAIL_TEXT)
+
+
+async def test_debug_without_a_usable_caption_reads_no_sidecar(rig: Rig) -> None:
+    rig.openai.writes(lambda _n, _platform: "")
+
+    response = await rig.service(content={"debug": True}).analyze_and_caption(IMAGE, force_refresh=True)
+
+    assert rig.trace.take() == ["storage.list_images", *VISION, *HISTORY, *NO_USABLE_CAPTION, *END]
+    assert (response.sidecar_written, response.caption) == (False, PLAIN_CAPTION)
 
 
 async def test_vision_failure_writes_nothing(rig: Rig) -> None:
@@ -335,16 +349,51 @@ async def test_caption_with_an_unlisted_link_is_kept(rig: Rig) -> None:
     assert f'"email": "{linked}"' in rig.clients.written_sidecar()
 
 
-async def test_regenerate_without_a_usable_caption_drops_the_stored_captions(rig: Rig) -> None:
-    """The workflow writes no sidecar in this case, so there the stored captions stay."""
+async def test_regenerate_without_a_usable_caption_keeps_the_stored_captions(rig: Rig) -> None:
+    """PUB-058 part C: the sidecar stays as it is, as in a workflow run. Before, its captions were lost."""
     service = rig.service()
     await service.analyze_and_caption(IMAGE)
-    assert "# caption_generated:" in rig.clients.written_sidecar()
+    before = rig.clients.storage.sidecar_text
+    rig.trace.take()
     rig.openai.writes(lambda _n, _platform: "")
 
-    await service.analyze_and_caption(IMAGE, force_refresh=True)
+    response = await service.analyze_and_caption(IMAGE, force_refresh=True)
 
-    assert "# caption_generated:" not in rig.clients.written_sidecar()
+    assert rig.trace.take() == [
+        *VISION,
+        *HISTORY,
+        *NO_USABLE_CAPTION,
+        "storage.download_sidecar_if_exists a.jpg",
+        "log web_stored_captions_kept",
+        "catalog_hooks.record_analysis a.jpg sidecar_written=True",
+        *END,
+    ]
+    assert rig.clients.storage.sidecar_text == before
+    assert (response.caption, response.platform_captions, response.sidecar_written) == (PLAIN_CAPTION, None, False)
+
+    rig.openai.writes(default_caption_text)
+    cached = await service.analyze_and_caption(IMAGE)
+    assert (cached.cached, cached.caption) == (True, EMAIL_TEXT)
+
+
+async def test_unreadable_sidecar_is_not_overwritten_without_captions(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody can tell whether it holds captions, so it stays."""
+    service = rig.service()
+    await service.analyze_and_caption(IMAGE)
+    before = rig.clients.storage.sidecar_text
+
+    async def down(*_args: Any) -> None:
+        raise StorageError("down")
+
+    monkeypatch.setattr(rig.clients.storage, "download_sidecar_if_exists", down)
+    rig.openai.writes(lambda _n, _platform: "")
+
+    response = await service.analyze_and_caption(IMAGE, force_refresh=True)
+
+    assert rig.clients.storage.sidecar_text == before
+    assert response.caption == PLAIN_CAPTION
 
 
 async def test_failing_plain_caption_is_metered(rig: Rig) -> None:
@@ -373,8 +422,7 @@ async def test_ai_time_limit_includes_the_download_and_is_shared(rig: Rig, monke
     """150 s for the download, vision, the captions and the plain caption together."""
     clock = Clock()
     service = rig.service()
-    monkeypatch.setattr("publisher_v2.web.service.time", clock.time())
-    monkeypatch.setattr("publisher_v2.web.service.asyncio", clock.asyncio())
+    clock.install(monkeypatch)
     rig.clients.storage.downloading = clock.passes(10)
     rig.openai.writes(lambda _n, _platform: "")
 
