@@ -419,9 +419,9 @@ Notes:
 
 - `voice_profile` (PUB-029): operator example captions for few-shot tone matching. Max 20
   entries, each a non-empty string. Only used when `features.voice_matching_enabled=true`.
-  Publisher exposes its own read/write UI for this field
-  (`GET`/`POST /api/config/voice-profile`) — the orchestrator GUI does not need to surface it
-  directly, but it is part of the `config.content` block returned by `/v1/runtime/by-host`.
+  Set it in the orchestrator: it is part of the `config.content` block returned by
+  `/v1/runtime/by-host`. Publisher's `GET`/`POST /api/config/voice-profile` reads it and changes it
+  for the running process only; there is no page for it in Publisher's admin UI.
 - `voice_profile_tags` (PUB-050): an object mapping a **platform name** to the subset of
   `voice_profile` strings preferred for that platform when Publisher samples 4–6 examples per
   image. Keys must be platform names matching Publisher's caption registry — `telegram`,
