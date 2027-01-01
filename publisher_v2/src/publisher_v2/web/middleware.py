@@ -66,8 +66,14 @@ def _matches_a_route(request: Request) -> bool:
     The app's own route table is the single source of truth, so a new route or
     mount is covered without a hand-kept allowlist. A partial match (path known,
     method not) answers 405 without needing the tenant, so it counts as unrouted.
+
+    HEAD is looked up as GET: FastAPI runs a GET route's handler for it but reports
+    only a partial match, and that handler needs the tenant as much as GET does.
     """
-    return any(route.matches(request.scope)[0] is Match.FULL for route in request.app.router.routes)
+    scope = request.scope
+    if scope["method"] == "HEAD":
+        scope = {**scope, "method": "GET"}
+    return any(route.matches(scope)[0] is Match.FULL for route in request.app.router.routes)
 
 
 async def tenant_middleware(request: Request, call_next):

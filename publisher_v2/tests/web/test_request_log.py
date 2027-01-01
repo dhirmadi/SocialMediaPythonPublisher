@@ -405,12 +405,18 @@ async def test_unknown_method_is_logged_as_other(
     managed_real_app()
     client = admin_asgi_client()
 
-    for method, logged in (("OPTIONS", "OPTIONS"), ("HEAD", "HEAD"), ("PATCH", "PATCH"), (MARKER, "OTHER")):
+    # FastAPI answers HEAD on a GET route since 0.170.0; the others have no handler here.
+    for method, logged, status in (
+        ("OPTIONS", "OPTIONS", 405),
+        ("HEAD", "HEAD", 200),
+        ("PATCH", "PATCH", 405),
+        (MARKER, "OTHER", 405),
+    ):
         _handler, stream = configured_root()
         res = await client.request(method, "/api/config/features")
-        assert res.status_code == 405, method
+        assert res.status_code == status, method
         line = _request_line(stream.getvalue())
-        assert (line["method"], line["status"]) == (logged, 405)
+        assert (line["method"], line["status"]) == (logged, status)
         assert line["route"] == "/api/config/features"
         assert MARKER not in json.dumps(line)
 
