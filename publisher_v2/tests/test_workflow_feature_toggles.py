@@ -38,8 +38,8 @@ class _StubStorage:
         self.archives += 1
         return filename
 
-    def supports_content_hashing(self) -> bool:
-        return False
+    async def list_images_with_hashes(self, folder: str) -> list[tuple[str, str]]:
+        return [(name, "") for name in await self.list_images(folder)]
 
 
 class _StubAnalyzer:
@@ -54,12 +54,10 @@ class _StubAnalyzer:
 class _StubGenerator:
     def __init__(self) -> None:
         self.calls = 0
-        self.sd_caption_enabled = True
-        self.sd_caption_single_call_enabled = True
 
-    async def generate_with_sd(self, analysis: ImageAnalysis, spec) -> tuple[dict[str, str], None]:
+    async def generate_multi(self, analysis: ImageAnalysis, specs, **_kwargs) -> tuple[dict[str, str], None]:
         self.calls += 1
-        return {"caption": "generated", "sd_caption": "sd style"}, None
+        return dict.fromkeys(specs, "generated"), None
 
     async def generate(self, analysis: ImageAnalysis, spec) -> tuple[str, None]:
         self.calls += 1

@@ -90,7 +90,7 @@ async def test_dispose_engine_disposes_and_clears_module_globals(monkeypatch: py
     await db.dispose_engine()
 
     engine.dispose.assert_awaited_once_with()
-    assert db.get_engine() is None
+    assert db._engine is None
     assert db.get_session_factory() is None
 
 
@@ -101,7 +101,7 @@ async def test_dispose_engine_is_a_noop_when_db_was_never_initialised(monkeypatc
     await db.dispose_engine()  # must not raise
     await db.dispose_engine()  # idempotent
 
-    assert db.get_engine() is None
+    assert db._engine is None
     assert db.get_session_factory() is None
 
 

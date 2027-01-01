@@ -64,12 +64,12 @@ class _CaptionSpy(BaseDummyGenerator):
     """Records every analysis the caption stage is handed."""
 
     def __init__(self) -> None:
-        super().__init__(caption="a caption", sd_caption=None)
+        super().__init__(caption="a caption")
         self.analyses: list[ImageAnalysis] = []
 
-    async def generate(self, analysis: ImageAnalysis, spec: Any) -> tuple[str, None]:
+    async def generate_multi(self, analysis: ImageAnalysis, specs: Any, **kwargs: Any) -> tuple[dict[str, str], None]:
         self.analyses.append(analysis)
-        return await super().generate(analysis, spec)
+        return await super().generate_multi(analysis, specs, **kwargs)
 
 
 def _cfg(**content: Any) -> Any:

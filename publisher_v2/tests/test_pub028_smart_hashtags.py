@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from caption_pipeline_fakes import BaseDummyAnalyzer, FakeOpenAI, install_fake_openai, make_app_config
+from caption_pipeline_fakes import FakeOpenAI, install_fake_openai, make_app_config
 
 from publisher_v2.config.schema import (
     ApplicationConfig,
@@ -19,7 +19,6 @@ from publisher_v2.config.schema import (
 from publisher_v2.config.static_loader import get_static_config
 from publisher_v2.core.models import CaptionSpec, ImageAnalysis
 from publisher_v2.services.ai import (
-    AIService,
     CaptionGeneratorOpenAI,
     build_platform_block,
 )
@@ -153,7 +152,7 @@ class TestBuildPlatformBlockHashtagBranches:
 
 
 # ---------------------------------------------------------------------------
-# AC-05 + AC-08 + AC-12: generate() and generate_with_sd() branching
+# AC-05 + AC-08 + AC-12: generate() branching
 # ---------------------------------------------------------------------------
 
 
@@ -209,44 +208,6 @@ class TestGenerateHashtagBranching:
         prompt = completions.calls[0]["messages"][-1]["content"]
         # Pre-PUB-028 verbatim clause must appear unchanged
         assert "End with these hashtags verbatim: #shibari #ropeart." in prompt
-
-    @pytest.mark.asyncio
-    async def test_generate_with_sd_smart_with_seeds(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """AC-05: generate_with_sd() applies same smart branching."""
-        completions = install_fake_openai(
-            monkeypatch, FakeOpenAI(script=[json.dumps({"caption": "c", "sd_caption": "s"})])
-        )
-        gen = CaptionGeneratorOpenAI(_default_openai_config())
-        spec = CaptionSpec(
-            platform="generic",
-            style="x",
-            hashtags="#tag1",
-            max_length=2000,
-            smart_hashtags=True,
-        )
-        await gen.generate_with_sd(_make_analysis(), spec)
-        prompt = completions.calls[0]["messages"][-1]["content"].lower()
-        assert "generate" in prompt
-        assert "seed" in prompt
-        assert "#tag1" in prompt
-
-    @pytest.mark.asyncio
-    async def test_generate_with_sd_verbatim_when_smart_disabled(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """AC-08/AC-12: generate_with_sd() smart=False uses pre-PUB-028 verbatim clause."""
-        completions = install_fake_openai(
-            monkeypatch, FakeOpenAI(script=[json.dumps({"caption": "c", "sd_caption": "s"})])
-        )
-        gen = CaptionGeneratorOpenAI(_default_openai_config())
-        spec = CaptionSpec(
-            platform="generic",
-            style="x",
-            hashtags="#tag1",
-            max_length=2000,
-            smart_hashtags=False,
-        )
-        await gen.generate_with_sd(_make_analysis(), spec)
-        prompt = completions.calls[0]["messages"][-1]["content"]
-        assert "End with these hashtags verbatim: #tag1." in prompt
 
 
 # ---------------------------------------------------------------------------
@@ -416,37 +377,6 @@ class TestByteIdenticalPrePub028:
         # And there must be no smart-hashtag instructions
         assert "relevant hashtags" not in prompt
         assert "seed" not in prompt.lower()
-
-
-# ---------------------------------------------------------------------------
-# AC-13: Existing tests still pass — covered implicitly by the rest of the suite.
-# ---------------------------------------------------------------------------
-
-
-class TestAIServiceSmokeStillWorks:
-    @pytest.mark.asyncio
-    async def test_ai_service_create_caption_pair_still_works(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """AC-13: AIService.create_caption_pair still works end-to-end with new field."""
-        cfg = _default_openai_config()
-        gen = CaptionGeneratorOpenAI(cfg)
-
-        async def fake_generate_with_sd(analysis: ImageAnalysis, spec: CaptionSpec):
-            return {"caption": "c", "sd_caption": "s"}, None
-
-        monkeypatch.setattr(gen, "generate_with_sd", fake_generate_with_sd)
-
-        ai = AIService(analyzer=BaseDummyAnalyzer(), generator=gen)  # type: ignore[arg-type]
-        spec = CaptionSpec(
-            platform="generic",
-            style="minimal",
-            hashtags="#tag",
-            max_length=100,
-            smart_hashtags=True,
-        )
-        analysis, _usage = await ai.analyzer.analyze("http://tmp")
-        caption, sd, _usages = await ai.create_caption_pair_from_analysis(analysis, spec)
-        assert caption == "c"
-        assert sd == "s"
 
 
 # ---------------------------------------------------------------------------

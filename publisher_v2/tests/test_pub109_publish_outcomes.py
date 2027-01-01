@@ -119,7 +119,7 @@ async def store(tmp_path: Path) -> AsyncIterator[_SpyStore]:
 
 
 class _Library(SidecarStorage):
-    """Images with distinct bytes; ``hashing=False`` gives the listing without content hashes."""
+    """Images with distinct bytes; ``hashing=False`` lists every image with an empty content hash."""
 
     def __init__(self, *images: str, hashing: bool = True) -> None:
         super().__init__(images=list(images) or ["a.jpg"])
@@ -127,11 +127,8 @@ class _Library(SidecarStorage):
         self.downloads: list[str] = []
         self.sidecar_gate: _Gate | None = None
 
-    def supports_content_hashing(self) -> bool:
-        return self._hashing
-
     async def list_images_with_hashes(self, folder: str) -> list[tuple[str, str]]:
-        return [(name, content_hash_of(name)) for name in self._images]
+        return [(name, content_hash_of(name) if self._hashing else "") for name in self._images]
 
     async def download_image(self, folder: str, filename: str) -> bytes:
         self.downloads.append(filename)
@@ -570,7 +567,7 @@ async def test_pub109_ambiguous_only_run_updates_sidecar_but_not_history(store: 
 _BRANCHES = pytest.mark.parametrize(
     ("hashing", "key_of"),
     [(True, content_hash_of), (True, sha_of), (False, sha_of)],
-    ids=["hashing-by-content-hash", "hashing-by-sha256", "legacy-by-sha256"],
+    ids=["hashing-by-content-hash", "hashing-by-sha256", "no-content-hash-by-sha256"],
 )
 
 
@@ -601,7 +598,7 @@ async def test_pub109_selection_skips_unknown_blocked_image(
     assert "c.jpg" not in text
 
 
-@pytest.mark.parametrize("hashing", [True, False], ids=["hashing", "legacy"])
+@pytest.mark.parametrize("hashing", [True, False], ids=["hashing", "no-content-hash"])
 async def test_pub109_blocked_image_selected_by_name_reports_the_platforms(store: _SpyStore, hashing: bool) -> None:
     """AC11: choosing a held-back image by name still says which platforms block it.
 

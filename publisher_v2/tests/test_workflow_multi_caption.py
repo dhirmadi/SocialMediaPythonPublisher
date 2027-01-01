@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 from caption_pipeline_fakes import (
+    BaseDummyGenerator,
     BaseDummyPublisher,
     BaseDummyStorage,
-    MultiCaptionDummyGenerator,
     make_app_config,
     stub_ai_service,
 )
@@ -37,7 +37,7 @@ def _make_config(
     )
 
 
-class _PlatformCaptionGenerator(MultiCaptionDummyGenerator):
+class _PlatformCaptionGenerator(BaseDummyGenerator):
     """Multi-platform generator: the given caption per platform, else ``<platform>-generated-caption``."""
 
     def __init__(self, platform_captions: dict[str, str] | None = None) -> None:

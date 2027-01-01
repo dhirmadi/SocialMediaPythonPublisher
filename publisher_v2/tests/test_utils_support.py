@@ -6,12 +6,11 @@ import os
 from pathlib import Path
 
 import pytest
-from PIL import Image
 
 from publisher_v2.core.models import CaptionSpec, ImageAnalysis
 from publisher_v2.services.publishers.base import Publisher
-from publisher_v2.utils import images, preview, state
 from publisher_v2.utils import logging as utils_logging
+from publisher_v2.utils import preview, state
 
 
 class _StubPublisher(Publisher):
@@ -28,18 +27,6 @@ class _StubPublisher(Publisher):
 
     async def publish(self, image_path: str, caption: str, context: dict | None = None):
         raise NotImplementedError
-
-
-@pytest.mark.asyncio
-async def test_image_resize_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    image_path = tmp_path / "sample.jpg"
-    with Image.new("RGB", (2000, 1000), color="red") as img:
-        img.save(image_path)
-
-    resized_path = images.ensure_max_width(str(image_path), max_width=1000)
-    assert resized_path == str(image_path)
-    with Image.open(resized_path) as updated:
-        assert updated.size[0] == 1000
 
 
 def test_logging_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -183,34 +170,3 @@ def test_preview_helpers_cover_branches(capfd: pytest.CaptureFixture[str]) -> No
     assert "PREVIEW MODE" in out
     assert "CURATION ACTION" in out
     assert "EMAIL CONFIRMATION" in out
-
-
-@pytest.mark.asyncio
-async def test_ensure_max_width_out_path_leaves_source_untouched(tmp_path: Path) -> None:
-    """#83: with out_path given, the source file is never overwritten."""
-    image_path = tmp_path / "source.jpg"
-    with Image.new("RGB", (2000, 1000), color="blue") as img:
-        img.save(image_path)
-    original_bytes = image_path.read_bytes()
-
-    out_path = tmp_path / "variant.jpg"
-    result = images.ensure_max_width(str(image_path), max_width=1000, out_path=str(out_path))
-
-    assert result == str(out_path)
-    assert image_path.read_bytes() == original_bytes
-    with Image.open(out_path) as resized:
-        assert resized.size[0] == 1000
-
-
-def test_ensure_max_width_out_path_copies_when_no_resize_needed(tmp_path: Path) -> None:
-    """#83: a variant path is always produced, even when no resize is needed."""
-    image_path = tmp_path / "small.jpg"
-    with Image.new("RGB", (500, 300), color="green") as img:
-        img.save(image_path)
-
-    out_path = tmp_path / "variant.jpg"
-    result = images.ensure_max_width(str(image_path), max_width=1000, out_path=str(out_path))
-
-    assert result == str(out_path)
-    assert out_path.exists()
-    assert image_path.read_bytes() == out_path.read_bytes()

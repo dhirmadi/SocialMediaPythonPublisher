@@ -79,7 +79,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-107 | Storage | [Managed Storage Never Silently Overwrites or Half-Moves an Image](archive/PUB-107_managed-storage-no-silent-overwrite.md) | P0 | M | PUB-056, PUB-063 | Done |
 | PUB-138 | Storage | [One Storage Protocol and a Library Router That Uses It](PUB-138_one-storage-protocol-and-library-router.md) | P1 | M | PUB-056 (Done), PUB-107 (Done) | Proposal |
 | PUB-057 | Config | [Configuration Consolidation](PUB-057_configuration-consolidation.md) | P1 | L | PUB-138 | Proposal |
-| PUB-058 | Foundation | [Workflow Stages and Layering](PUB-058_workflow-stages-and-layering.md) | P1 | L | PUB-047, PUB-054 | Proposal |
+| PUB-058 | Foundation | [One Caption Path and Less Dead Code in the Workflow](PUB-058_workflow-stages-and-layering.md) | P2 | M | PUB-054, PUB-105 | In Progress |
 | PUB-059 | Web UI | [Web App Factory, Routers and Typed Platform Captions](PUB-059_web-factory-and-typed-captions.md) | P2 | M | PUB-057, PUB-058 | Proposal |
 | PUB-060 | Foundation | [Test and Docs Hygiene](PUB-060_test-and-docs-hygiene.md) | P2 | M | PUB-059 | Proposal |
 | PUB-061 | Foundation | [Storage-Ops Drain Deadline — Stop Under-Billing a Slow-but-Alive Orchestrator](archive/PUB-061_storage-ops-drain-deadline.md) | P2 | XS | PUB-047 | Done |
@@ -197,7 +197,7 @@ deferred — pick it up after stabilization or when convenient.
 | 3 | [PUB-064](PUB-064_harness-voice-path-coverage.md) | Make the caption harness exercise the voice path | P1 | S | Cheap, isolated fix for a harness that is currently structurally blind to the PUB-050 feature it's supposed to be measuring — every caption-quality decision downstream (including PUB-052) is flying without instruments until this lands. |
 | 4 | [PUB-138](PUB-138_one-storage-protocol-and-library-router.md) | One storage protocol (split from PUB-056, whose parts A and B shipped) | P1 | M | Removes the `type: ignore` and `isinstance` checks around the web layer; blocks PUB-057. |
 | 5 | [PUB-057](PUB-057_configuration-consolidation.md) | Configuration consolidation | P1 | L | One config model, one bool parser, a written precedence table. Needs PUB-138 first; blocks PUB-059. |
-| 6 | [PUB-058](PUB-058_workflow-stages-and-layering.md) | Workflow stages and layering | P1 | L | Turns a 766-line `execute()` into named stages the CLI and web path share. Needs PUB-054 first; blocks PUB-059. |
+| 6 | [PUB-058](PUB-058_workflow-stages-and-layering.md) | One caption path, less dead code in the workflow | P2 | M | Rewritten 2027-01-01 as three small parts: dead code, tests, one shared analyze and caption step. |
 | 7 | [PUB-059](PUB-059_web-factory-and-typed-captions.md) | Web app factory, routers, typed platform captions | P2 | M | Needs PUB-057 + PUB-058. Directly re-scopes PUB-027/PUB-030 to cheap, so it gates the features track below. |
 | 8 | [PUB-060](PUB-060_test-and-docs-hygiene.md) | Test and docs hygiene | P2 | M | Needs PUB-059 (removes several `conftest.py` resets it would otherwise fight). Last because it's cleanup of the state the items above leave behind, not a risk fix. |
 

@@ -126,7 +126,7 @@ def default_vision_payload(call_number: int, kwargs: dict[str, Any]) -> str:
 
 
 def default_caption_text(call_number: int, platform: str) -> str:
-    """Short, history-disjoint captions so neither the condense pass nor the similarity gate fires."""
+    """Short, history-disjoint captions so the condense pass does not fire."""
     words = ["amber", "cobalt", "saffron", "umber", "viridian", "ochre", "cerulean", "carmine", "sepia"]
     return f"{words[call_number % len(words)]} {platform} morning, kettle ticking, draft number {call_number}."
 
@@ -254,7 +254,7 @@ def openai_config(**overrides: Any) -> OpenAIConfig:
 
 
 def real_ai_service(cfg: OpenAIConfig | None = None) -> AIService:
-    """The real AIService; a generous rate budget so a regeneration does not wait 3s for a slot."""
+    """The real AIService; a generous rate budget so a second call does not wait 3s for a slot."""
     cfg = cfg or openai_config()
     return AIService(
         VisionAnalyzerOpenAI(cfg), CaptionGeneratorOpenAI(cfg), settings=RuntimeSettings(ai_rate_per_minute=6000)
@@ -447,9 +447,6 @@ class BaseDummyStorage:
     ) -> bytes:
         return b"\xff\xd8\xff\xe0"  # minimal JPEG header
 
-    def supports_content_hashing(self) -> bool:
-        return False
-
 
 class BaseDummyAnalyzer:
     """
@@ -506,26 +503,15 @@ class BaseDummyGenerator:
     def __init__(
         self,
         caption: str = "test caption #tags",
-        sd_caption: str | None = "fine-art portrait, soft light, calm mood",
         config: OpenAIConfig | None = None,
     ) -> None:
         self._caption = caption
-        self._sd_caption = sd_caption
         self.sd_caption_model = "gpt-4o-mini"
-        # sd_caption=None: AIService skips generate_with_sd and uses generate() alone.
-        self.sd_caption_enabled = sd_caption is not None
         if config:
             self.model = config.caption_model
 
     async def generate(self, analysis: ImageAnalysis, spec: CaptionSpec) -> tuple[str, None]:
         return self._caption, None
-
-    async def generate_with_sd(self, analysis: ImageAnalysis, spec: CaptionSpec) -> tuple[dict[str, str], None]:
-        return {"caption": self._caption, "sd_caption": self._sd_caption}, None
-
-
-class MultiCaptionDummyGenerator(BaseDummyGenerator):
-    """A ``BaseDummyGenerator`` that also answers the multi-platform path: one caption per spec."""
 
     async def generate_multi(
         self, analysis: ImageAnalysis, specs: dict[str, CaptionSpec], **kwargs: object
@@ -541,12 +527,12 @@ def stub_ai_service(analyzer: Any = None, generator: Any = None) -> AIService:
     """The real ``AIService`` over stub stages, with no rate pacing.
 
     Defaults: ``BaseDummyAnalyzer()`` and a ``BaseDummyGenerator`` that answers ``generate()`` with
-    ``"hello world"`` (no SD caption, no multi-platform path). Never subclass ``AIService`` to skip
+    ``"hello world"`` for one platform or for every platform. Never subclass ``AIService`` to skip
     its constructor; pass the stage fakes in here.
     """
     return AIService(
         analyzer if analyzer is not None else BaseDummyAnalyzer(),
-        generator if generator is not None else BaseDummyGenerator(caption="hello world", sd_caption=None),
+        generator if generator is not None else BaseDummyGenerator(caption="hello world"),
         settings=UNTHROTTLED,
     )
 

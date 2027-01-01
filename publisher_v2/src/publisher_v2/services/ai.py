@@ -112,8 +112,6 @@ logger = logging.getLogger("publisher_v2.services.ai")
 # lowered temperature, and an AI condense pass on overshoot.
 SHORT_LIMIT_THRESHOLD = 300
 SHORT_LIMIT_MAX_TOKENS_SINGLE = 80
-# JSON response with both caption + sd_caption needs more headroom than a bare caption.
-SHORT_LIMIT_MAX_TOKENS_SINGLE_SD = 256
 SHORT_LIMIT_MAX_TOKENS_MULTI = 512
 SHORT_LIMIT_TEMPERATURE = 0.5
 # PUB-051: the multi-platform caption call samples at 0.9 with a frequency
@@ -121,7 +119,6 @@ SHORT_LIMIT_TEMPERATURE = 0.5
 DEFAULT_CAPTION_TEMPERATURE = 0.9
 # The single-platform fallback (``generate``) keeps its pre-PUB-051 temperature.
 SINGLE_PLATFORM_CAPTION_TEMPERATURE = 0.7
-SD_LONG_TEMPERATURE = 0.6  # generate_with_sd long-limit default (single-platform path)
 # #79: nudge caption variety on caption calls only — never vision, never condense.
 CAPTION_PRESENCE_PENALTY = 0.6
 CAPTION_FREQUENCY_PENALTY = 0.3
@@ -137,9 +134,6 @@ REASONING_MODEL_PREFIXES = ("gpt-5", "gpt-6", "o1", "o3", "o4")
 EFFORT_NONE_MODEL_PREFIXES = ("gpt-6-luna", "gpt-6-sol", "gpt-6.1-terra")
 # Reasoning tokens share the completion cap; measured 210-450 on gpt-6-luna at effort "low".
 REASONING_TOKEN_HEADROOM = 2048
-# #82: similarity gate — regenerate once when a caption's word-trigram Jaccard
-# similarity against that platform's history exceeds this threshold.
-CAPTION_SIMILARITY_THRESHOLD = 0.45
 _CHARS_PER_WORD = 6  # rough heuristic for char→word conversion
 
 # Hardened, fixed system prompt for the condense pass: instructs the model to
@@ -271,7 +265,7 @@ def _word_max(max_length: int) -> int:
 
 
 def _build_inline_hashtags_clause(spec: CaptionSpec) -> str:
-    """Hashtag instruction used by the single-platform caption prompts.
+    """Hashtag instruction used by the single-platform caption prompt.
 
     ``build_platform_block`` uses different wording for the multi-platform
     block — keep that one separate to avoid disturbing existing prompt
@@ -1028,17 +1022,6 @@ def _as_detail_list(value: object) -> list[str]:
     return [str(d).strip() for d in items if d is not None and str(d).strip()][:3]
 
 
-def excluded_directives(spec: CaptionSpec) -> frozenset[str]:
-    """#138/PUB-051: ``CONTENT_ANGLES`` keys that would contradict this platform's brief.
-
-    Empty today: the old exclusions guarded structure directives ("under 12 words",
-    "no questions") that clashed with a brief, and no content angle does. The hook
-    stays so a future angle that contradicts a brief can be excluded here.
-    """
-    del spec  # no angle contradicts any brief yet
-    return frozenset()
-
-
 def recent_openings(history: list[str] | None) -> list[str]:
     """PUB-051 AC2: openings of the two most recent captions, emoji and hashtags stripped first.
 
@@ -1215,8 +1198,7 @@ def build_platform_block(
 
     #138: hard length limits are not repeated here; ``_build_multi_prompt`` puts
     them in one trailing Constraints line. ``directive`` (when given) is the one
-    content-angle directive for this platform in this call (PUB-051), so a
-    regeneration never carries two. ``topics`` (PUB-051) are plain-word hashtag
+    content-angle directive for this platform in this call (PUB-051). ``topics`` (PUB-051) are plain-word hashtag
     topics, rendered only for a smart-hashtags platform; when given, the hashtag
     instruction points the model at that Topics line.
     """
@@ -1490,7 +1472,7 @@ def _log_caption_rejected(platform: str, reason: str) -> None:
 
 
 class CaptionGeneratorOpenAI:
-    """Caption generation against the OpenAI chat API, including the SD-caption variants.
+    """Caption generation against the OpenAI chat API.
 
     Prompts come from the tenant config first; the static ``ai_prompts`` file only
     fills in what the orchestrator omitted, so a tenant-specific prompt is never
@@ -1505,8 +1487,7 @@ class CaptionGeneratorOpenAI:
 
         Retries are disabled on the SDK client because ``_ai_retry`` (tenacity) is
         the only retry layer (#84). ``config`` supplies the API key, the caption
-        model, the timeout and the system/role prompts; the SD-caption prompts fall
-        back to the plain ones when unset.
+        model, the timeout and the system/role prompts.
         """
         self.client = AsyncOpenAI(
             api_key=config.api_key,
@@ -1525,19 +1506,8 @@ class CaptionGeneratorOpenAI:
         # caller that stubs the static config) build this object without reaching
         # that block, and an attribute that only sometimes exists is a landmine.
         self.role_prompt_single = config.role_prompt
-        # SD caption settings
-        self.sd_caption_enabled = config.sd_caption_enabled
-        self.sd_caption_single_call_enabled = config.sd_caption_single_call_enabled
+        # Names the model in the sidecar when a caption call wrote the SD prompt.
         self.sd_caption_model = config.sd_caption_model or self.model
-        cfg_sd_system = config.sd_caption_system_prompt
-        cfg_sd_role = config.sd_caption_role_prompt
-        self.sd_caption_system_prompt = cfg_sd_system or self.system_prompt
-        self.sd_caption_role_prompt = cfg_sd_role or (
-            "Write two outputs for the provided analysis and platform spec: "
-            "1) 'caption' for social media, respecting max_length and hashtags if provided; "
-            "2) 'sd_caption' optimized for Stable Diffusion prompts (PG-13 fine-art phrasing; include pose, styling/material, lighting, mood). "
-            "Respond strictly as JSON with keys caption, sd_caption."
-        )
 
         # Static prompt overrides (non-secret, optional). These are defaults for the app,
         # but must NOT override tenant-specific prompts delivered by the orchestrator.
@@ -1555,42 +1525,12 @@ class CaptionGeneratorOpenAI:
         rules = (static_prompts.caption.rules or "").strip()
         if rules and rules not in (self.system_prompt or ""):
             self.system_prompt = f"{(self.system_prompt or '').strip()}\n\n{rules}".strip()
-        # The single-platform fallbacks brief one platform, so the multi-platform
-        # role ("one caption per platform below") contradicted the body they sent.
+        # The single-platform fallback briefs one platform, so the multi-platform
+        # role ("one caption per platform below") contradicted the body it sent.
         # A tenant that wrote its own role keeps it: its wording is its choice.
         self.role_prompt_single = (
             self.role_prompt if tenant_custom_role else (static_prompts.caption.role_single or self.role_prompt)
         )
-
-        # SD caption prompts:
-        # - If tenant explicitly provided sd prompts, use them.
-        # - If tenant provided custom caption prompts but no sd prompts, inherit the tenant caption prompts.
-        # - Otherwise, use static YAML sd prompts as fallback.
-        if cfg_sd_system:
-            self.sd_caption_system_prompt = cfg_sd_system
-        elif tenant_custom_system:
-            self.sd_caption_system_prompt = self.system_prompt
-        elif static_prompts.sd_caption.system:
-            self.sd_caption_system_prompt = static_prompts.sd_caption.system
-        else:
-            # Keep current (which may reference self.system_prompt).
-            self.sd_caption_system_prompt = self.sd_caption_system_prompt or self.system_prompt
-
-        if cfg_sd_role:
-            self.sd_caption_role_prompt = cfg_sd_role
-        elif tenant_custom_role:
-            # Preserve the required JSON/output-shape instruction by appending the SD role template.
-            sd_role_template = static_prompts.sd_caption.role or self.sd_caption_role_prompt
-            # Single-platform path, so brief one platform (#138).
-            if sd_role_template and self.role_prompt_single and self.role_prompt_single not in sd_role_template:
-                self.sd_caption_role_prompt = f"{self.role_prompt_single}\n\n{sd_role_template}"
-            else:
-                self.sd_caption_role_prompt = self.role_prompt_single or sd_role_template
-        elif static_prompts.sd_caption.role:
-            self.sd_caption_role_prompt = static_prompts.sd_caption.role
-        else:
-            # Keep current default.
-            self.sd_caption_role_prompt = self.sd_caption_role_prompt
 
     async def _create_caption_completion(self, request: dict[str, Any]) -> Any:
         """One caption ``chat.completions.create`` call, pacing on the shared limiter when one is wired in.
@@ -1670,76 +1610,6 @@ class CaptionGeneratorOpenAI:
             return content, usage
         except Exception as exc:
             err = AIServiceError(f"OpenAI caption failed: {exc}")
-            err.usage = usage
-            raise err from exc
-
-    @_ai_retry
-    async def generate_with_sd(
-        self, analysis: ImageAnalysis, spec: CaptionSpec
-    ) -> tuple[dict[str, str], AIUsage | None]:
-        """Generate caption and SD caption in one call.
-
-        Prefer a single-call generation that returns a JSON object:
-        { "caption": str, "sd_caption": str }
-        """
-        usage: AIUsage | None = None
-        try:
-            hashtags_clause = _build_inline_hashtags_clause(spec)
-            short = _is_short_limit_value(spec.max_length)
-            if short:
-                length_instruction = f"Constraints: 'caption' at most {_word_max(spec.max_length)} words. "
-            else:
-                length_instruction = f"Constraints: 'caption' at most {spec.max_length} characters. "
-            user_prompt = (
-                f"{self.sd_caption_role_prompt} "
-                f"Analysis: {build_analysis_context(analysis)}. "
-                f"Platform={spec.platform}, style={spec.style}. "
-                f"{hashtags_clause} {length_instruction}"
-                f"For 'sd_caption', produce PG-13 fine-art phrasing including pose, styling/material, lighting, mood. "
-                f"Return strict JSON with keys caption, sd_caption."
-            )
-            create_kwargs: dict[str, Any] = {
-                "model": self.sd_caption_model,
-                "messages": [
-                    {"role": "system", "content": self.sd_caption_system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "response_format": {"type": "json_object"},
-                "temperature": SHORT_LIMIT_TEMPERATURE if short else SD_LONG_TEMPERATURE,
-                "presence_penalty": CAPTION_PRESENCE_PENALTY,
-            }
-            if short:
-                # SD variant returns a JSON object with both caption + sd_caption,
-                # so needs a larger token budget than the bare-caption path.
-                create_kwargs["max_tokens"] = SHORT_LIMIT_MAX_TOKENS_SINGLE_SD
-            resp = await self._create_caption_completion(create_kwargs)
-            usage = _extract_usage(resp)
-            content = (resp.choices[0].message.content or "{}").strip()
-            data = json.loads(content)
-            raw_caption, raw_sd = data.get("caption"), data.get("sd_caption")
-            # str() would turn an object into publishable text such as "{'caption': 'x'}".
-            caption = _clean_caption(raw_caption, spec.max_length) if isinstance(raw_caption, str) else ""
-            sd_caption = raw_sd.strip() if isinstance(raw_sd, str) else ""
-            if not caption:
-                raise AIServiceError("Empty caption in single-call response")
-            if len(caption) > spec.max_length:
-                if short:
-                    caption = await self._handle_overshoot(caption, spec)
-                else:
-                    original_len = len(caption)
-                    caption = smart_truncate(caption, spec.max_length)
-                    log_json(
-                        logger,
-                        logging.WARNING,
-                        "caption_truncated",
-                        platform=spec.platform,
-                        original_length=original_len,
-                        max_length=spec.max_length,
-                        truncated_length=len(caption),
-                    )
-            return {"caption": caption, "sd_caption": sd_caption}, usage
-        except Exception as exc:
-            err = AIServiceError(f"OpenAI caption+sd failed: {exc}")
             err.usage = usage
             raise err from exc
 
@@ -1986,7 +1856,6 @@ class CaptionGeneratorOpenAI:
         specs: dict[str, CaptionSpec],
         history: dict[str, list[str]] | None = None,
         voice_examples: list[str] | tuple[str, ...] | None = None,
-        diversity_clause: str | None = None,
         directives: dict[str, str] | None = None,
     ) -> tuple[dict[str, str], AIUsage | None]:
         """Generate one caption per platform in a single OpenAI call.
@@ -1994,18 +1863,15 @@ class CaptionGeneratorOpenAI:
         ``history`` is the per-platform caption history (most-recent-first).
         ``voice_examples`` is rendered as a hardened delimited block at the top
         of the prompt (PUB-029). When None/empty, no voice block is added.
-        ``diversity_clause`` (#82) is appended by the similarity gate on the
-        one bounded regeneration attempt. ``directives`` (PUB-051) maps each
-        platform to its content-angle directive. The requested and parsed keys
-        are the platforms only; ``sd_caption`` comes from the vision stage.
+        ``directives`` (PUB-051) maps each platform to its content-angle
+        directive. The requested and parsed keys are the platforms only;
+        ``sd_caption`` comes from the vision stage.
         """
         usage: AIUsage | None = None
         try:
             prompt, _ = self._build_multi_prompt(
                 self.role_prompt, analysis, specs, history, voice_examples=voice_examples, directives=directives
             )
-            if diversity_clause:
-                prompt += f"\n\n{diversity_clause}"
             # #79: one short platform must not throttle the whole call — the
             # per-platform word budgets and the condense pass handle shorts.
             all_short = all(_is_short_limit_value(s.max_length) for s in specs.values())
@@ -2043,18 +1909,33 @@ def _assign_angles(specs: dict[str, CaptionSpec], history_angles: dict[str, list
     taken by an earlier platform in this call (a soft rule, never a failure).
     """
     angles: dict[str, str] = {}
-    for platform, spec in specs.items():
-        angles[platform] = pick_content_angle(
-            list(history_angles.get(platform, [])),
-            excluded_directives(spec),
-            avoid=frozenset(angles.values()),
-        )
+    for platform in specs:
+        angles[platform] = pick_content_angle(list(history_angles.get(platform, [])), avoid=frozenset(angles.values()))
     return angles
 
 
 def _angle_directives(angles: dict[str, str]) -> dict[str, str]:
     """Platform -> the directive text of its angle, as rendered in the prompt."""
     return {platform: CONTENT_ANGLES[key] for platform, key in angles.items()}
+
+
+def _history_similarity(text: str, past: list[str]) -> float:
+    """Highest word-trigram Jaccard similarity of ``text`` to one platform's past captions; 0.0 without any."""
+    return max((trigram_jaccard(text, caption) for caption in past), default=0.0)
+
+
+def _log_caption_similarity(captions: dict[str, str], history: dict[str, list[str]]) -> None:
+    """One ``caption_similarity`` line per returned caption, with an empty history too (#82, #144)."""
+    for platform, text in captions.items():
+        past = history.get(platform, [])
+        log_json(
+            logger,
+            logging.INFO,
+            "caption_similarity",
+            platform=platform,
+            max_similarity=round(_history_similarity(text, past), 3),
+            history_size=len(past),
+        )
 
 
 class AIService:
@@ -2115,46 +1996,6 @@ class AIService:
             usages.append(usage)
         return caption, usages
 
-    async def create_caption_pair_from_analysis(
-        self, analysis: ImageAnalysis, spec: CaptionSpec
-    ) -> tuple[str, str | None, list[AIUsage]]:
-        """Create (caption, sd_caption, usages) when an ImageAnalysis is already available.
-
-        If SD caption generation is disabled or the single-call path fails,
-        falls back to the legacy caption-only path and returns (caption, None, usages).
-        """
-        usages: list[AIUsage] = []
-        # Attempt single-call generation if enabled
-        if getattr(self.generator, "sd_caption_enabled", True) and getattr(
-            self.generator, "sd_caption_single_call_enabled", True
-        ):
-            try:
-                pair, usage = await self.generator.generate_with_sd(analysis, spec)
-                if usage is not None:
-                    usages.append(usage)
-                return pair.get("caption", ""), pair.get("sd_caption") or None, usages
-            except Exception as exc:
-                # Intentional fallback to the legacy caption-only path below —
-                # but the failure is a paid, silent second call, so log it (#79).
-                if isinstance(exc, AIServiceError) and exc.usage is not None:
-                    usages.append(exc.usage)
-                log_json(
-                    logger,
-                    logging.WARNING,
-                    "sd_caption_path_failed",
-                    path="single",
-                    error_type=type(exc).__name__,
-                )
-        # Legacy fallback
-        try:
-            caption_only, usage = await self.generator.generate(analysis, spec)
-        except AIServiceError as exc:
-            exc.usage = functools.reduce(_combine_usages, usages, exc.usage)
-            raise
-        if usage is not None:
-            usages.append(usage)
-        return caption_only, None, usages
-
     async def create_multi_caption_pair_from_analysis(
         self,
         analysis: ImageAnalysis,
@@ -2171,8 +2012,7 @@ class AIService:
         writes it, see ``ImageAnalysis.sd_caption``); ``angles`` maps every platform
         to the ``CONTENT_ANGLES`` key its kept caption was written under.
         ``history_angles`` holds each platform's stored angles, most-recent-first,
-        for the least-recently-used rotation. If the generator doesn't support
-        multi-caption, falls back to the single-caption path (no angles).
+        for the least-recently-used rotation.
 
         ``voice_examples`` (PUB-029): when provided, the generator wraps these
         in a hardened delimited block at the top of the prompt.
@@ -2188,16 +2028,8 @@ class AIService:
             CaptionReplyError: No platform got a valid caption.
             AIServiceError: Every candidate failed. ``usage`` holds all tokens spent.
         """
-        # Fallback for generators that don't support multi-caption (backward compat)
-        if not hasattr(self.generator, "generate_multi"):
-            spec = next(iter(specs.values()))
-            caption, sd, fallback_usages = await self.create_caption_pair_from_analysis(analysis, spec)
-            return dict.fromkeys(specs, caption), sd, fallback_usages, {}
-
-        stored_angles = history_angles or {}
-        angles = _assign_angles(specs, stored_angles)
-        # PUB-094: same specs and history the prompt uses; logged once, not on the retry
-        # and not per candidate.
+        angles = _assign_angles(specs, history_angles or {})
+        # PUB-094: same specs and history the prompt uses; logged once, not per candidate.
         log_json(
             logger,
             logging.INFO,
@@ -2210,17 +2042,16 @@ class AIService:
         n = get_static_config().service_limits.ai.caption_candidates
         if n <= 1:
             captions, usages, kept_angles = await self._generate_candidate(
-                analysis, specs, history, voice_examples, angles, stored_angles, configured_text
+                analysis, specs, history, voice_examples, angles, configured_text
             )
+            _log_caption_similarity(captions, history or {})
             return captions, None, usages, kept_angles
 
         # PUB-105: n candidates concurrently, each today's single path; the shared
         # limiter still wraps every OpenAI call.
         results = await asyncio.gather(
             *(
-                self._generate_candidate(
-                    analysis, specs, history, voice_examples, dict(angles), stored_angles, configured_text
-                )
+                self._generate_candidate(analysis, specs, history, voice_examples, angles, configured_text)
                 for _ in range(n)
             ),
             return_exceptions=True,
@@ -2254,6 +2085,7 @@ class AIService:
         chosen_captions, chosen_angles, judge_usages = await self._select_candidate(
             analysis, survivors, history or {}, voice_examples, candidates=n, platforms=list(specs)
         )
+        _log_caption_similarity(chosen_captions, history or {})
         return chosen_captions, None, all_usages + judge_usages, chosen_angles
 
     async def _generate_candidate(
@@ -2263,60 +2095,29 @@ class AIService:
         history: dict[str, list[str]] | None,
         voice_examples: list[str] | tuple[str, ...] | None,
         angles: dict[str, str],
-        stored_angles: dict[str, list[str | None]],
         configured_text: str | None = None,
     ) -> tuple[dict[str, str], list[AIUsage], dict[str, str]]:
-        """One caption candidate: one generation, then the #82 similarity gate.
+        """One caption candidate: one generation, every platform under its content-angle directive.
 
         Returns ``(captions, usages, angles)``, both dicts holding only the platforms
-        with a valid caption; ``angles`` is updated in place when the gate's
-        regeneration is kept. With ``configured_text``, a caption holding a link or
+        with a valid caption. With ``configured_text``, a caption holding a link or
         @mention that is not in it is not valid.
         """
-        usages: list[AIUsage] = []
-
-        async def _generate_once(
-            diversity_clause: str | None, directives: dict[str, str] | None = None
-        ) -> tuple[dict[str, str], str | None]:
-            """One caption completion, every platform under its content-angle directive."""
-            extra: dict[str, Any] = {"directives": directives}
-            if diversity_clause:
-                extra["diversity_clause"] = diversity_clause
-            try:
-                result, usage = await self.generator.generate_multi(
-                    analysis, specs, history=history, voice_examples=voice_examples, **extra
-                )
-            except AIServiceError as exc:
-                # The similarity gate survives a failed regeneration; its tokens still count.
-                if exc.usage is not None:
-                    usages.append(exc.usage)
-                raise
-            if usage is not None:
-                usages.append(usage)
-            if configured_text is not None:
-                linked = [
-                    p
-                    for p, text in result.items()
-                    if has_unlisted_link(p, text, configured_text, smart_hashtags=specs[p].smart_hashtags)
-                ]
-                for platform in linked:
-                    _log_caption_rejected(platform, "unlisted_link")
-                    del result[platform]
-                if not result:
-                    raise CaptionReplyError("Every caption held an unlisted link", usage=usage)
-            return result, None
-
-        captions, _ = await _generate_once(None, _angle_directives(angles))
-
-        # #82: similarity gate — one bounded regeneration when a caption is too
-        # close to that platform's recent history, plus telemetry either way.
-        # #144: run it unconditionally — with an empty history there is
-        # nothing to regenerate against, but the telemetry must still report a
-        # value so dashboards do not silently lose the metric.
-        captions, _ = await self._apply_similarity_gate(
-            captions, None, history or {}, _generate_once, specs, angles=angles, history_angles=stored_angles
+        captions, usage = await self.generator.generate_multi(
+            analysis, specs, history=history, voice_examples=voice_examples, directives=_angle_directives(angles)
         )
-        return captions, usages, {p: a for p, a in angles.items() if p in captions}
+        if configured_text is not None:
+            linked = [
+                p
+                for p, text in captions.items()
+                if has_unlisted_link(p, text, configured_text, smart_hashtags=specs[p].smart_hashtags)
+            ]
+            for platform in linked:
+                _log_caption_rejected(platform, "unlisted_link")
+                del captions[platform]
+            if not captions:
+                raise CaptionReplyError("Every caption held an unlisted link", usage=usage)
+        return captions, [usage] if usage is not None else [], {p: a for p, a in angles.items() if p in captions}
 
     def _get_judge(self) -> Any:
         """Return the injected judge, building the default one on first use (PUB-105)."""
@@ -2408,10 +2209,7 @@ class AIService:
         def _similarity(captions: dict[str, str]) -> float:
             if not captions:
                 return 0.0
-            sims = [
-                max((trigram_jaccard(text, past) for past in history.get(platform, [])), default=0.0)
-                for platform, text in captions.items()
-            ]
+            sims = [_history_similarity(text, history.get(platform, [])) for platform, text in captions.items()]
             return sum(sims) / len(sims)
 
         ranked = sorted(
@@ -2442,77 +2240,6 @@ class AIService:
             **counts,
         )
         return chosen_captions, chosen_angles, judge_usages
-
-    async def _apply_similarity_gate(
-        self,
-        captions: dict[str, str],
-        sd_caption: str | None,
-        history: dict[str, list[str]],
-        generate_once,
-        specs: dict[str, CaptionSpec] | None = None,
-        *,
-        angles: dict[str, str] | None = None,
-        history_angles: dict[str, list[str | None]] | None = None,
-    ) -> tuple[dict[str, str], str | None]:
-        """Regenerate once when any platform caption is too similar to its history (#82).
-
-        PUB-051: when ``angles`` is given, each offender is handed a new angle —
-        picked with the rejected draft's angle as the most recent entry and never
-        that angle itself — and ``angles`` is updated in place once the
-        regeneration is kept. Non-offenders keep their angle.
-        """
-
-        def _sims(caps: dict[str, str]) -> dict[str, float]:
-            return {
-                platform: max((trigram_jaccard(text, past) for past in history.get(platform, [])), default=0.0)
-                for platform, text in caps.items()
-            }
-
-        similarities = _sims(captions)
-        offenders = [p for p, s in similarities.items() if s > CAPTION_SIMILARITY_THRESHOLD]
-        regenerated = False
-        if offenders:
-            retry_angles: dict[str, str] | None = None
-            if angles is not None:
-                retry_angles = dict(angles)
-                for platform in offenders:
-                    rejected = angles.get(platform)
-                    hard = excluded_directives(specs[platform]) if specs and platform in specs else frozenset()
-                    if rejected:
-                        hard = hard | {rejected}
-                    held = frozenset(a for p, a in retry_angles.items() if p != platform)
-                    retry_angles[platform] = pick_content_angle(
-                        [rejected, *(history_angles or {}).get(platform, [])], hard, avoid=held
-                    )
-            avoid = "; ".join(f'"{caption_opening(captions[p])}"' for p in offenders)
-            # The clause names no angle: each platform's own Angle line is the only one.
-            clause = (
-                "IMPORTANT: the previous draft was too similar to recent captions. Keep to each platform's "
-                f"Angle; the caption must differ in opening and structure from: {avoid}."
-            )
-            try:
-                captions_retry, sd_retry = await generate_once(
-                    clause, _angle_directives(retry_angles) if retry_angles is not None else None
-                )
-                # A platform the regeneration has no valid caption for keeps its first draft.
-                captions, sd_caption = {**captions, **captions_retry}, sd_retry or sd_caption
-                if angles is not None and retry_angles is not None:
-                    angles.update({p: a for p, a in retry_angles.items() if p in captions_retry})
-                similarities = _sims(captions)
-                regenerated = True
-            except Exception:
-                log_json(logger, logging.WARNING, "caption_similarity_regen_failed")
-        for platform, score in similarities.items():
-            log_json(
-                logger,
-                logging.INFO,
-                "caption_similarity",
-                platform=platform,
-                max_similarity=round(score, 3),
-                history_size=len(history.get(platform, [])),
-                regenerated=regenerated,
-            )
-        return captions, sd_caption
 
     async def aclose(self) -> None:
         """Close both underlying AsyncOpenAI clients (#84).
@@ -2558,9 +2285,6 @@ class _NullGenerator:
         raise AIUnavailableError(self._DISABLED)
 
     async def generate_multi(self, analysis: ImageAnalysis, specs: Any, **kwargs: Any) -> Any:
-        raise AIUnavailableError(self._DISABLED)
-
-    async def generate_with_sd(self, analysis: ImageAnalysis, spec: Any, **kwargs: Any) -> Any:
         raise AIUnavailableError(self._DISABLED)
 
 

@@ -9,16 +9,15 @@ from caption_pipeline_fakes import (
     make_app_config,
 )
 
-from publisher_v2.config.schema import (
-    OpenAIConfig,
-)
-from publisher_v2.core.models import CaptionSpec, ImageAnalysis
+from publisher_v2.core.models import ImageAnalysis
 from publisher_v2.core.workflow import WorkflowOrchestrator
 from publisher_v2.services.ai import AIService
 
 
 class MetadataAnalyzer(BaseDummyAnalyzer):
     """Analyzer returning extended fields for sidecar metadata testing."""
+
+    model = "gpt-vision-test"  # wrote the SD prompt, so the sidecar names it
 
     def __init__(self) -> None:
         # Base extended_fields, but customize to match expected metadata
@@ -35,24 +34,8 @@ class MetadataAnalyzer(BaseDummyAnalyzer):
             pose="standing",
             clothing_or_accessories="rope body-form art styling",
             style="fine-art figure study",
+            sd_caption="fine-art figure study, standing, low-key lighting, studio portrait",
         ), None
-
-
-class MetadataGenerator(BaseDummyGenerator):
-    """Generator that supports SD caption with sidecar-relevant output."""
-
-    def __init__(self, cfg: OpenAIConfig) -> None:
-        super().__init__(
-            caption="normal caption", sd_caption="fine-art figure study, standing, low-key lighting, studio portrait"
-        )
-        self.model = cfg.caption_model
-        self.sd_caption_model = "gpt-4o-mini"
-
-    async def generate_with_sd(self, analysis: ImageAnalysis, spec: CaptionSpec) -> tuple[dict[str, str], None]:
-        return {"caption": self._caption, "sd_caption": self._sd_caption}, None
-
-    async def generate(self, analysis: ImageAnalysis, spec: CaptionSpec) -> tuple[str, None]:
-        return "legacy caption", None
 
 
 class SidecarTrackingStorage(BaseDummyStorage):
@@ -75,7 +58,7 @@ async def test_e2e_sidecar_metadata_content(extended: bool, monkeypatch: pytest.
     )
     # Use centralized fixtures (QC-001)
     storage = SidecarTrackingStorage()
-    ai = AIService(MetadataAnalyzer(), MetadataGenerator(cfg.openai))  # type: ignore[arg-type]
+    ai = AIService(MetadataAnalyzer(), BaseDummyGenerator())  # type: ignore[arg-type]
     orch = WorkflowOrchestrator(config=cfg, storage=storage, ai_service=ai, publishers=[BaseDummyPublisher()])  # type: ignore[arg-type, list-item]
 
     await orch.execute(preview_mode=False)
@@ -89,7 +72,7 @@ async def test_e2e_sidecar_metadata_content(extended: bool, monkeypatch: pytest.
     assert "# image_file:" in text
     assert "# sha256:" in text
     assert "# sd_caption_version:" in text
-    assert "# model_version:" in text
+    assert "# model_version: gpt-vision-test\n" in text
     # Phase 2 fields present only when extended=True
     assert ("# lighting:" in text) == extended
     assert ("# pose:" in text) == extended
@@ -108,7 +91,7 @@ async def test_e2e_sidecar_with_artist_alias(monkeypatch: pytest.MonkeyPatch) ->
     )
     # Use centralized fixtures (QC-001)
     storage = SidecarTrackingStorage()
-    ai = AIService(MetadataAnalyzer(), MetadataGenerator(cfg.openai))  # type: ignore[arg-type]
+    ai = AIService(MetadataAnalyzer(), BaseDummyGenerator())  # type: ignore[arg-type]
     orch = WorkflowOrchestrator(config=cfg, storage=storage, ai_service=ai, publishers=[BaseDummyPublisher()])  # type: ignore[arg-type, list-item]
 
     await orch.execute(preview_mode=False)
@@ -127,7 +110,7 @@ async def test_e2e_sidecar_without_artist_alias(monkeypatch: pytest.MonkeyPatch)
     cfg = make_app_config(storage_paths={"image_folder": "/ImagesToday"})
     # Use centralized fixtures (QC-001)
     storage = SidecarTrackingStorage()
-    ai = AIService(MetadataAnalyzer(), MetadataGenerator(cfg.openai))  # type: ignore[arg-type]
+    ai = AIService(MetadataAnalyzer(), BaseDummyGenerator())  # type: ignore[arg-type]
     orch = WorkflowOrchestrator(config=cfg, storage=storage, ai_service=ai, publishers=[BaseDummyPublisher()])  # type: ignore[arg-type, list-item]
 
     await orch.execute(preview_mode=False)

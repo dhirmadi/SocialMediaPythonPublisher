@@ -384,7 +384,6 @@ def angle_history_depth(window_size: int) -> int:
 
 def pick_content_angle(
     history_angles: Sequence[str | None],
-    exclude: frozenset[str] = frozenset(),
     avoid: frozenset[str] = frozenset(),
 ) -> str:
     """Pick the content-angle key least recently used in ``history_angles`` (PUB-051).
@@ -392,20 +391,17 @@ def pick_content_angle(
     ``history_angles`` holds the stored ``angle`` of each history row,
     most-recent-first. ``None`` (a row written before the column existed) and
     keys no longer in the pool count as never used. Never-used keys win, in pool
-    order; otherwise the key used furthest back wins. ``exclude`` removes keys
-    that would contradict the platform brief; excluding everything falls back to
-    the whole pool rather than failing. ``avoid`` is a soft preference (keys
+    order; otherwise the key used furthest back wins. ``avoid`` is a soft preference (keys
     already taken by other platforms in the same call): the first key in LRU
-    order that is not avoided wins, and when every candidate is avoided the plain
+    order that is not avoided wins, and when every key is avoided the plain
     LRU pick is returned.
     """
-    candidates = [k for k in CONTENT_ANGLES if k not in exclude] or list(CONTENT_ANGLES)
     last_used: dict[str, int] = {}
     for idx, key in enumerate(history_angles):
         if key in CONTENT_ANGLES and key not in last_used:
             last_used[key] = idx  # smaller idx == more recent
-    never_used = [k for k in candidates if k not in last_used]
-    used = sorted((k for k in candidates if k in last_used), key=lambda k: -last_used[k])
+    never_used = [k for k in CONTENT_ANGLES if k not in last_used]
+    used = sorted((k for k in CONTENT_ANGLES if k in last_used), key=lambda k: -last_used[k])
     ranked = never_used + used
     return next((k for k in ranked if k not in avoid), ranked[0])
 

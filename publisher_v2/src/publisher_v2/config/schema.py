@@ -88,19 +88,19 @@ class OpenAIConfig(BaseModel):
     )
     sd_caption_single_call_enabled: bool = Field(
         default=True,
-        description="Prefer single caption-model call returning {caption, sd_caption}",
+        description="No effect: the vision call writes the SD caption. Accepted until PUB-057 removes it",
     )
     sd_caption_model: str | None = Field(
         default=None,
-        description="Optional override model for SD caption single-call generation",
+        description="Model named in the sidecar when a caption call wrote the SD caption",
     )
     sd_caption_system_prompt: str | None = Field(
         default=None,
-        description="Optional system prompt override for SD caption generation",
+        description="No effect: the vision call writes the SD caption. Accepted until PUB-057 removes it",
     )
     sd_caption_role_prompt: str | None = Field(
         default=None,
-        description="Optional role/user prompt override for SD caption generation",
+        description="No effect: the vision call writes the SD caption. Accepted until PUB-057 removes it",
     )
 
     # Deprecated: kept for backward compatibility

@@ -656,7 +656,7 @@ class TestOneStorageGetPerRun:
 
         cfg = make_app_config()
         storage = _CountingStorage()
-        ai = stub_ai_service(_Analyzer(), BaseDummyGenerator(caption="caption", sd_caption=None))
+        ai = stub_ai_service(_Analyzer(), BaseDummyGenerator(caption="caption"))
         result = await WorkflowOrchestrator(cfg, storage, ai, []).execute()
 
         assert result.error is None

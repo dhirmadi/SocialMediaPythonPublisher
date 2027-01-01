@@ -439,125 +439,36 @@ def _angle_hits(prompt: str) -> Counter[str]:
     return Counter({key: prompt.count(text) for key, text in CONTENT_ANGLES.items() if prompt.count(text)})
 
 
-async def test_regeneration_prompt_carries_exactly_one_angle_per_platform(monkeypatch) -> None:
-    """PUB-051 AC1 (migrated from #138's ..._exactly_one_directive_per_platform).
-
-    The old version counted STRUCTURE_DIRECTIVES, re-derived the rejected draft's
-    structure with classify_caption_structure, and asserted the regeneration
-    clause's wording; all three are gone with the structure rotation.
-    """
+async def test_prompt_carries_exactly_one_angle_per_platform(monkeypatch) -> None:
+    """PUB-051 AC1: the prompt holds one angle line per platform, and those are the angles returned."""
     from publisher_v2.config.schema import OpenAIConfig
     from publisher_v2.core.models import ImageAnalysis
     from publisher_v2.services.ai import AIService, CaptionGeneratorOpenAI, VisionAnalyzerOpenAI
 
-    history = {
-        "telegram": ["Rope and light across her back tonight, slow and certain."],
-        "email": ["Rope and light across her back tonight."],
-    }
     completions = install_fake_openai(
-        monkeypatch,
-        FakeOpenAI(
-            script=[
-                {"telegram": history["telegram"][0], "email": history["email"][0]},
-                {"telegram": "Something else entirely.", "email": "Quiet, then the knot."},
-            ]
-        ),
+        monkeypatch, FakeOpenAI(script=[{"telegram": "Something else entirely.", "email": "Quiet, then the knot."}])
     )
     cfg = OpenAIConfig(api_key="sk-test")
     service = AIService(VisionAnalyzerOpenAI(cfg), CaptionGeneratorOpenAI(cfg))
     specs = _real_specs(telegram=True, email=True)
-    analysis = ImageAnalysis(description="d", mood="m", tags=["t"])
 
     _captions, _sd, _usages, angles = await service.create_multi_caption_pair_from_analysis(
-        analysis, specs, history=history
+        ImageAnalysis(description="d", mood="m", tags=["t"]), specs
     )
 
-    assert len(completions.calls) == 2, "similarity gate should regenerate exactly once"
-    retry_prompt = completions.calls[1]["messages"][-1]["content"]
-    assert sum(_angle_hits(retry_prompt).values()) == len(specs), retry_prompt
-    assert _angle_hits(retry_prompt) == Counter(angles.values())
+    assert len(completions.calls) == 1
+    hits = _angle_hits(completions.calls[0]["messages"][-1]["content"])
+    assert sum(hits.values()) == len(specs)
+    assert hits == Counter(angles.values())
 
 
 class TestDirectivesFitThePlatform:
-    """#138 review: a directive must never contradict the platform brief.
-
-    PUB-051: test_word_limited_platform_never_gets_short_line and
-    test_question_closing_never_gets_no_questions_directive pinned the deleted
-    STRUCTURE_DIRECTIVES keys; the same contract against the new angle pool is
-    test_caption_angle_rotation.py::test_pick_content_angle_respects_platform_exclusions.
-    """
+    """#138 review: a directive must never contradict the platform brief."""
 
     def test_style_ignores_unknown_keys_and_strips_examples(self) -> None:
         assert PlatformCaptionStyle(style="s", some_future_key=1).style == "s"  # type: ignore[call-arg]
         # An older PV2_STATIC_CONFIG_DIR must not stop the app: stripped, not raised.
         assert PlatformCaptionStyle(style="s", examples=["x"]).style == "s"  # type: ignore[call-arg]
-
-
-async def test_regeneration_gives_new_angle_only_to_offenders(monkeypatch) -> None:
-    """Non-offending platforms keep their call-1 angle.
-
-    PUB-051 AC1 changed one half of this #138 test: it asserted that a platform
-    without history gets NO directive; now every platform gets exactly one angle
-    in every call, history or not.
-    """
-    from publisher_v2.config.schema import OpenAIConfig
-    from publisher_v2.core.models import ImageAnalysis
-    from publisher_v2.services.ai import AIService, CaptionGeneratorOpenAI, VisionAnalyzerOpenAI
-
-    history = {"telegram": ["Rope and light across her back tonight, slow and certain."]}
-    completions = install_fake_openai(
-        monkeypatch,
-        FakeOpenAI(
-            script=[
-                {"telegram": history["telegram"][0], "email": "Something new."},
-                {"telegram": "Different now.", "email": "Something new."},
-            ]
-        ),
-    )
-    cfg = OpenAIConfig(api_key="sk-test")
-    service = AIService(VisionAnalyzerOpenAI(cfg), CaptionGeneratorOpenAI(cfg))
-    specs = _real_specs(telegram=True, email=True)
-    _captions, _sd, _usages, angles = await service.create_multi_caption_pair_from_analysis(
-        ImageAnalysis(description="d", mood="m", tags=["t"]), specs, history=history
-    )
-    first_prompt = completions.calls[0]["messages"][-1]["content"]
-    retry_prompt = completions.calls[1]["messages"][-1]["content"]
-    assert _angle_hits(retry_prompt) == Counter(angles.values()), "one angle per platform, email included"
-    assert angles["email"] in _angle_hits(first_prompt), "the non-offender's angle changed on the retry"
-
-
-async def test_single_platform_regeneration_prompt_carries_the_one_returned_angle(monkeypatch) -> None:
-    """A lone offender's retry prompt carries exactly one angle, and it is the angle returned.
-
-    Renamed from test_regeneration_angle_respects_platform_exclusions (PUB-051
-    critique): its final assert checked the retry angle against
-    ``excluded_directives``, which is empty for every platform now, so it could
-    not fail. The exclusion contract itself is pinned by
-    test_caption_angle_rotation.py::test_pick_content_angle_respects_platform_exclusions.
-    """
-    from publisher_v2.config.schema import OpenAIConfig
-    from publisher_v2.core.models import ImageAnalysis
-    from publisher_v2.services.ai import AIService, CaptionGeneratorOpenAI, VisionAnalyzerOpenAI
-
-    draft = "The light fell across the rope and her shoulders tonight slowly."
-    history = {
-        "email": [
-            "Warm skin. Then the knot.",
-            "You hold still while the rope settles in.",
-            "Light falls across the wall today. The rope waits in her lap quietly.",
-            draft,
-        ]
-    }
-    completions = install_fake_openai(monkeypatch, FakeOpenAI(script=[{"email": draft}, {"email": "Something else."}]))
-    cfg = OpenAIConfig(api_key="sk-test")
-    service = AIService(VisionAnalyzerOpenAI(cfg), CaptionGeneratorOpenAI(cfg))
-    specs = _real_specs(email=True)
-    _captions, _sd, _usages, angles = await service.create_multi_caption_pair_from_analysis(
-        ImageAnalysis(description="d", mood="m", tags=["t"]), specs, history=history
-    )
-    assert len(completions.calls) == 2
-    retry_hits = _angle_hits(completions.calls[1]["messages"][-1]["content"])
-    assert retry_hits == Counter({angles["email"]: 1}), retry_hits
 
 
 class TestAStaleStaticConfigDirDoesNotStopTheApp:
@@ -626,31 +537,6 @@ class TestAStaleStaticConfigDirDoesNotStopTheApp:
 # PUB-051 AC2: TestTheClosingAvoidListLeavesAnOption (#138 capped the closing-avoid list
 # to the most recent pattern) is removed — there is no closing-pattern line any more;
 # see test_ai_prompt_payload.py::test_no_closing_pattern_line_is_ever_rendered.
-
-
-def test_the_rejected_draft_counts_as_the_most_recent_caption() -> None:
-    """#138, migrated to PUB-051's stored-angle rotation: the gate picks the offender's
-    retry angle from ``[rejected_angle, *history_angles]`` — the draft first, because
-    history is most-recent-first and ``pick_content_angle`` rotates on recency.
-
-    Appending it instead makes it the *oldest* entry, and the angle just rejected
-    becomes the least-recently-used one and is handed straight back. (The end-to-end
-    version is test_caption_angle_rotation.py::test_regeneration_picks_a_different_angle_than_the_rejected_draft,
-    which replaces test_the_gate_picks_the_retry_directive_with_the_draft_first.)
-    """
-    from publisher_v2.utils.captions import CONTENT_ANGLES, pick_content_angle
-
-    pool = list(CONTENT_ANGLES)
-    # Every key used once; the oldest is pool[0], so that is what the draft was written under.
-    history = [*pool[1:], pool[0]]
-    rejected = pick_content_angle(history)
-    assert rejected == pool[0]
-
-    as_most_recent = pick_content_angle([rejected, *history])
-    as_oldest = pick_content_angle([*history, rejected])
-
-    assert as_oldest == rejected
-    assert as_most_recent != rejected
 
 
 # ---------------------------------------------------------------------------
@@ -841,8 +727,7 @@ async def test_partial_retry_falls_back_to_ai_when_sidecar_download_fails(monkey
 
         assert second.success is True
         assert len(rig.fake.vision_calls) == vision_before + 1, "no fresh vision call after the sidecar read failed"
-        # At least one: the similarity gate may regenerate against the row run 1 stored.
-        assert len(rig.fake.caption_calls) > captions_before, "no fresh caption call after the read failed"
+        assert len(rig.fake.caption_calls) == captions_before + 1, "no fresh caption call after the read failed"
         assert len(rig.email.captions) == 2
 
 
@@ -858,7 +743,7 @@ async def test_partial_retry_falls_back_to_ai_when_sidecar_lacks_a_platform(monk
 
         assert second.success is True
         assert len(rig.fake.vision_calls) == vision_before + 1, "a partial sidecar was reused instead of a fresh run"
-        assert len(rig.fake.caption_calls) > captions_before, "no fresh caption call for the missing platform"
+        assert len(rig.fake.caption_calls) == captions_before + 1, "no fresh caption call for the missing platform"
         assert len(rig.email.captions) == 2
 
 

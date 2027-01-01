@@ -104,10 +104,9 @@ def test_ac15_safety_fields_never_included() -> None:
 
 
 def test_ac16_call_sites_use_helper() -> None:
-    """AC-16: generate, generate_with_sd, and _build_multi_prompt all use build_analysis_context."""
+    """AC-16: generate and _build_multi_prompt both use build_analysis_context."""
     sources = {
         "generate": inspect.getsource(CaptionGeneratorOpenAI.generate),
-        "generate_with_sd": inspect.getsource(CaptionGeneratorOpenAI.generate_with_sd),
         "_build_multi_prompt": inspect.getsource(CaptionGeneratorOpenAI._build_multi_prompt),
     }
     for name, src in sources.items():

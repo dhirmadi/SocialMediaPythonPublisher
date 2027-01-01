@@ -97,7 +97,6 @@ def _no_retry_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     for method in (
         VisionAnalyzerOpenAI._analyze_core,
         CaptionGeneratorOpenAI.generate,
-        CaptionGeneratorOpenAI.generate_with_sd,
         CaptionGeneratorOpenAI.generate_multi,
     ):
         monkeypatch.setattr(method.retry, "sleep", _no_sleep)  # type: ignore[attr-defined]
@@ -180,14 +179,6 @@ async def test_no_valid_caption_at_all_raises_with_every_token(monkeypatch: pyte
         await _service(monkeypatch, fake).create_multi_caption_pair_from_analysis(ANALYSIS, SPECS)
     assert caught.value.usage is not None
     assert caught.value.usage.total_tokens == 100 * n
-
-
-async def test_single_platform_json_caption_must_be_text(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = StageOpenAI(captions=[_reply({"caption": {"text": "x"}, "sd_caption": "soft light"})])
-    generator = _service(monkeypatch, fake).generator
-    with pytest.raises(AIServiceError) as caught:
-        await generator.generate_with_sd(ANALYSIS, SPECS["telegram"])
-    assert caught.value.usage is not None
 
 
 # --- links --------------------------------------------------------------------------------------
@@ -437,29 +428,20 @@ async def test_link_created_by_formatting_is_not_published(rig: Callable[..., _R
     assert result.publish_results["telegram"].success is True
 
 
-@pytest.mark.parametrize("multi", [True, False], ids=["service_ignores_the_text", "single_caption_service"])
-async def test_final_check_covers_a_service_without_its_own(
-    monkeypatch: pytest.MonkeyPatch, rig: Callable[..., _Rig], multi: bool
-) -> None:
+async def test_final_check_covers_a_service_without_its_own(rig: Callable[..., _Rig]) -> None:
     r = rig([])
 
     class _Service:
         analyzer = r.orchestrator.ai_service.analyzer
         generator = r.orchestrator.ai_service.generator
 
-        async def create_caption_pair_from_analysis(self, *_a: Any, **_kw: Any) -> Any:
-            return "Go to evil.example", None, []
-
-    if multi:
-
-        async def _multi(self: Any, *_a: Any, **_kw: Any) -> Any:
+        async def create_multi_caption_pair_from_analysis(self, *_a: Any, **_kw: Any) -> Any:
             return {"telegram": GOOD_TELEGRAM, "email": "Ask @someone"}, None, [], {}
 
-        _Service.create_multi_caption_pair_from_analysis = _multi  # type: ignore[attr-defined]
     r.orchestrator.ai_service = _Service()  # type: ignore[assignment]
     result = await r.orchestrator.execute()
     assert r.publishers["email"].captions == []
-    assert result.publish_results["telegram"].success is multi
+    assert result.publish_results["telegram"].success is True
 
 
 async def test_configured_link_is_published(rig: Callable[..., _Rig]) -> None:
@@ -547,7 +529,7 @@ async def test_unparsed_vision_reply_is_metered_across_a_transient_retry(monkeyp
 # --- metering and pacing ------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("method", ["generate", "generate_with_sd", "generate_multi"])
+@pytest.mark.parametrize("method", ["generate", "generate_multi"])
 async def test_unusable_caption_reply_carries_its_tokens(monkeypatch: pytest.MonkeyPatch, method: str) -> None:
     fake = StageOpenAI(captions=[_reply("" if method == "generate" else "not json", total=42)])
     generator = _service(monkeypatch, fake).generator
@@ -556,19 +538,13 @@ async def test_unusable_caption_reply_carries_its_tokens(monkeypatch: pytest.Mon
     assert caught.value.usage is not None and caught.value.usage.total_tokens == 42
 
 
-async def test_dropped_candidate_and_fallback_calls_are_metered(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_dropped_candidate_is_metered(monkeypatch: pytest.MonkeyPatch) -> None:
     _candidates(monkeypatch, 2)
     fake = StageOpenAI(
         captions=[_reply("not json", total=11), _reply({"telegram": GOOD_TELEGRAM, "email": GOOD_EMAIL}, total=22)]
     )
     _c, _sd, usages, _a = await _service(monkeypatch, fake).create_multi_caption_pair_from_analysis(ANALYSIS, SPECS)
     assert sorted(u.total_tokens for u in usages) == [11, 22]
-
-    fake = StageOpenAI(captions=[_reply("not json", total=5), _reply("Plain words.", total=6)])
-    _caption, _none, pair_usages = await _service(monkeypatch, fake).create_caption_pair_from_analysis(
-        ANALYSIS, SPECS["telegram"]
-    )
-    assert [u.total_tokens for u in pair_usages] == [5, 6]
 
 
 async def test_unparsed_judge_reply_carries_its_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -579,11 +555,10 @@ async def test_unparsed_judge_reply_carries_its_tokens(monkeypatch: pytest.Monke
     assert caught.value.usage is not None and caught.value.usage.total_tokens == 9
 
 
-@pytest.mark.parametrize("method", ["generate", "generate_with_sd", "generate_multi"])
+@pytest.mark.parametrize("method", ["generate", "generate_multi"])
 async def test_each_caption_attempt_takes_a_limiter_slot(monkeypatch: pytest.MonkeyPatch, method: str) -> None:
     good: Any = {
         "generate": GOOD_TELEGRAM,
-        "generate_with_sd": {"caption": GOOD_TELEGRAM, "sd_caption": "soft light"},
         "generate_multi": {"telegram": GOOD_TELEGRAM, "email": GOOD_EMAIL},
     }[method]
     fake = StageOpenAI(captions=[_status_error(429), _status_error(429), _reply(good)])

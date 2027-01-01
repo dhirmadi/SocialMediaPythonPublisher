@@ -110,35 +110,6 @@ async def test_caption_generator_generate_returns_usage_tuple() -> None:
 
 
 @pytest.mark.asyncio
-async def test_caption_generator_generate_with_sd_returns_usage_tuple() -> None:
-    """AC-B3: generate_with_sd() returns (dict, AIUsage)."""
-    from publisher_v2.services.ai import CaptionGeneratorOpenAI
-
-    usage = _mock_usage(80, 50, 30)
-    resp = _mock_openai_response(
-        content=json.dumps({"caption": "art caption", "sd_caption": "sd prompt"}), usage=usage, resp_id="cmpl-sd"
-    )
-
-    gen = CaptionGeneratorOpenAI.__new__(CaptionGeneratorOpenAI)
-    gen.model = "gpt-4o-mini"
-    gen.sd_caption_model = "gpt-4o-mini"
-    gen.sd_caption_system_prompt = "system"
-    gen.sd_caption_role_prompt = "role"
-    gen.system_prompt = "system"
-    gen.role_prompt = "role"
-    gen.role_prompt_single = "role"
-
-    gen.client = FakeOpenAI(script=[resp])
-
-    result = await gen.generate_with_sd(_ANALYSIS, _SPEC)
-    assert isinstance(result, tuple)
-    data, ai_usage = result
-    assert data["caption"] == "art caption"
-    assert isinstance(ai_usage, AIUsage)
-    assert ai_usage.total_tokens == 80
-
-
-@pytest.mark.asyncio
 async def test_caption_generator_generate_multi_returns_usage_tuple() -> None:
     """AC-B3: generate_multi() returns (dict, AIUsage)."""
     from publisher_v2.services.ai import CaptionGeneratorOpenAI
@@ -208,29 +179,6 @@ async def test_vision_analyzer_none_usage() -> None:
 
 
 # --- AC-B5: AIService public methods aggregate and return list[AIUsage] ---
-
-
-@pytest.mark.asyncio
-async def test_ai_service_create_caption_pair_from_analysis_returns_usage_list() -> None:
-    """AC-B5: create_caption_pair_from_analysis returns list[AIUsage]."""
-    # Mock generator with sd enabled + single call
-    gen = MagicMock()
-    gen.sd_caption_enabled = True
-    gen.sd_caption_single_call_enabled = True
-
-    usage = AIUsage(response_id="u1", total_tokens=50, prompt_tokens=30, completion_tokens=20)
-    gen.generate_with_sd = AsyncMock(return_value=({"caption": "cap", "sd_caption": "sd"}, usage))
-
-    analyzer = MagicMock()
-    service = stub_ai_service(analyzer, gen)
-
-    result = await service.create_caption_pair_from_analysis(_ANALYSIS, _SPEC)
-    assert isinstance(result, tuple)
-    assert len(result) == 3
-    caption, sd_caption, usages = result
-    assert isinstance(usages, list)
-    assert len(usages) == 1
-    assert usages[0].response_id == "u1"
 
 
 @pytest.mark.asyncio

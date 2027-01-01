@@ -11,9 +11,9 @@ Interface this file pins (the implementer must match it):
 - ``--generate-thresholds --snapshot PATH --out PATH``
 - ``generate_thresholds(scores: dict[str, float]) -> dict`` — pure, no I/O.
 - ``build_service()`` — the single seam the nightly uses; it wraps
-  ``build_generator()`` in the real ``AIService`` so the #82 similarity gate
-  runs, since the snapshot must measure published output, not the draft
-  used by ``--nightly``. Tests replace it; nothing else in the script may
+  ``build_generator()`` in the real ``AIService`` so the
+  content-angle rotation runs, since the snapshot must measure published output.
+  Tests replace it; nothing else in the script may
   construct an OpenAI client.
 - The offline prompt-render check must call
   ``CaptionGeneratorOpenAI._build_multi_prompt`` through the class at call
@@ -89,11 +89,11 @@ def _write_permissive_thresholds(path: Path) -> None:
 
 
 def _service_around(generator: Any) -> Any:
-    """Wrap a canned generator in the REAL AIService, so the real gate runs.
+    """Wrap a canned generator in the REAL AIService, so the real angle rotation runs.
 
     The rate is pinned high on purpose: ``AIService`` otherwise builds a limiter
     from the static 20/min budget, and a 20-image snapshot would spend minutes
-    asleep in a unit test. The gate logic under test is unaffected by the rate.
+    asleep in a unit test. The logic under test is unaffected by the rate.
     """
     from publisher_v2.config.runtime_settings import RuntimeSettings
     from publisher_v2.services.ai import AIService
@@ -114,9 +114,7 @@ class _CannedGenerator:
     def __init__(self) -> None:
         self.calls = 0
 
-    async def generate_multi(
-        self, analysis, specs, history=None, voice_examples=None, diversity_clause=None, directives=None
-    ):
+    async def generate_multi(self, analysis, specs, history=None, voice_examples=None, directives=None):
         self.calls += 1
         n = self.calls
         return {
@@ -727,42 +725,21 @@ def test_nightly_fills_the_config_the_loader_demands_but_the_harness_never_uses(
     assert "OPENAI_API_KEY" in str(excinfo.value)
 
 
-def test_nightly_snapshot_goes_through_the_production_similarity_gate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The snapshot must measure what production publishes, not the pre-gate draft.
+def test_nightly_snapshot_goes_through_the_production_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The snapshot must measure what production publishes, not a bare generator call.
 
-    ``AIService.create_multi_caption_pair_from_analysis`` is where the #82
-    similarity gate, the structure-directive rotation and the one bounded
-    regeneration live. Calling ``generate_multi`` directly skips all of it, so a
-    harness built that way systematically under-reports the very machinery the
-    prompt PRs added to reduce repetition — the comparison PUB-051/PUB-052 are
-    meant to make off these numbers. ``scripts/caption_sample.py`` already makes
-    this argument in its own docstring: #82 is code, not just prompt text.
-
-    The generator here hands back a first draft copied verbatim from telegram's
-    history, which is far over the 0.45 gate threshold. If the gate runs, the
-    snapshot holds the SECOND draft; if it was bypassed, it holds the first.
+    ``AIService.create_multi_caption_pair_from_analysis`` gives every platform its
+    content angle; calling ``generate_multi`` directly sends none.
     """
     monkeypatch.setenv("OPENAI_API_KEY", "sk-testkeynotreal1234567890abcdef")
-    history = json.loads((FIXTURES / "history" / "telegram.json").read_text())["captions"]
-    duplicated = history[0]
+    seen: list[dict[str, str] | None] = []
 
-    class _GateTrippingGenerator:
-        sd_caption_enabled = False
-        sd_caption_single_call_enabled = False
+    class _RecordingGenerator(_CannedGenerator):
+        async def generate_multi(self, analysis, specs, history=None, voice_examples=None, directives=None):
+            seen.append(directives)
+            return await super().generate_multi(analysis, specs, history, voice_examples, directives)
 
-        def __init__(self) -> None:
-            self.calls = 0
-
-        async def generate_multi(self, analysis, specs, history=None, **kwargs):
-            self.calls += 1
-            # First draft per image duplicates history; the regeneration does not.
-            text = duplicated if self.calls % 2 == 1 else "A different line entirely, nothing like the last one."
-            return {platform: text for platform in specs}, None
-
-    generator = _GateTrippingGenerator()
-    service = _service_around(generator)
+    service = _service_around(_RecordingGenerator())
     out_dir = tmp_path / "out"
     mod = _module()
 
@@ -771,10 +748,8 @@ def test_nightly_snapshot_goes_through_the_production_similarity_gate(
 
     assert code == 0
     snapshot = json.loads((out_dir / "snapshot.json").read_text())
-    telegram = [entry["captions"]["telegram"] for entry in snapshot["entries"]]
-
-    assert duplicated not in telegram, "the pre-gate draft reached the snapshot; the similarity gate was bypassed"
-    assert generator.calls > len(snapshot["entries"]), "no regeneration happened, so the gate never ran"
+    assert len(seen) == len(snapshot["entries"]) > 0
+    assert all(d and d.get("telegram") for d in seen), "a caption call went out without a content angle"
 
 
 # --- PUB-051 follow-up: the nightly rotates content angles like sequential publishes ---

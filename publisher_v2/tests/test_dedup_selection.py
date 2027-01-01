@@ -5,9 +5,9 @@ import json
 
 import pytest
 from caption_pipeline_fakes import (
+    BaseDummyGenerator,
     BaseDummyPublisher,
     BaseDummyStorage,
-    MultiCaptionDummyGenerator,
     make_app_config,
     stub_ai_service,
 )
@@ -45,23 +45,8 @@ async def test_dedup_skips_already_posted(monkeypatch, tmp_path):
 
     cfg = make_app_config(content={"hashtag_string": "#h", "archive": True})
     storage = DedupTestStorage(content)
-    ai = stub_ai_service(generator=MultiCaptionDummyGenerator(caption="hello world #tags"))
+    ai = stub_ai_service(generator=BaseDummyGenerator(caption="hello world #tags"))
     orch = WorkflowOrchestrator(cfg, storage, ai, [DisabledPublisher()])
     result = await orch.execute()
     assert result.success is False
     assert result.error and "No new images" in result.error
-
-
-class TestSupportsContentHashingContract:
-    """#95: the legacy (non-hashing) selection branch stays only for test
-    doubles — the REAL backend must support content hashing, so production
-    never takes it. This contract test is the condition for keeping it."""
-
-    def test_managed_storage_supports_content_hashing(self) -> None:
-        from publisher_v2.config.schema import ManagedStorageConfig
-        from publisher_v2.services.managed_storage import ManagedStorage
-
-        storage = ManagedStorage(
-            ManagedStorageConfig(access_key_id="k", secret_access_key="s", endpoint_url="https://r2.local", bucket="b")
-        )
-        assert storage.supports_content_hashing() is True

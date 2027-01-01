@@ -29,8 +29,6 @@ from publisher_v2.services.ai import (
     CAPTION_FREQUENCY_PENALTY,
     CAPTION_PRESENCE_PENALTY,
     DEFAULT_CAPTION_TEMPERATURE,
-    SHORT_LIMIT_MAX_TOKENS_SINGLE,
-    SHORT_LIMIT_MAX_TOKENS_SINGLE_SD,
     SHORT_LIMIT_THRESHOLD,
     CaptionGeneratorOpenAI,
     build_platform_block,
@@ -147,24 +145,6 @@ class TestGenerateMaxTokens:
         completions = fake_openai(script=["A regular long telegram caption."])
         gen = CaptionGeneratorOpenAI(_default_config())
         await gen.generate(_analysis(), _telegram_spec())
-        assert "max_tokens" not in completions.calls[0]
-
-    @pytest.mark.asyncio
-    async def test_generate_with_sd_email_uses_sd_token_budget(self, fake_openai) -> None:
-        """SD variant returns both caption + sd_caption JSON, so it needs a larger token budget than the bare path."""
-        resp = json.dumps({"caption": "Short.", "sd_caption": "fine-art portrait, soft light"})
-        completions = fake_openai(script=[resp])
-        gen = CaptionGeneratorOpenAI(_default_config())
-        await gen.generate_with_sd(_analysis(), _email_spec())
-        assert completions.calls[0].get("max_tokens") == SHORT_LIMIT_MAX_TOKENS_SINGLE_SD
-        assert SHORT_LIMIT_MAX_TOKENS_SINGLE_SD > SHORT_LIMIT_MAX_TOKENS_SINGLE
-
-    @pytest.mark.asyncio
-    async def test_generate_with_sd_telegram_omits_max_tokens(self, fake_openai) -> None:
-        resp = json.dumps({"caption": "Long caption.", "sd_caption": "sd here"})
-        completions = fake_openai(script=[resp])
-        gen = CaptionGeneratorOpenAI(_default_config())
-        await gen.generate_with_sd(_analysis(), _telegram_spec())
         assert "max_tokens" not in completions.calls[0]
 
 

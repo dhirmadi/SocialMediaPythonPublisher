@@ -63,19 +63,6 @@ class AICaptionPrompts(BaseModel):
     )
 
 
-class AISDCaptionPrompts(BaseModel):
-    """Prompts for generating Stable-Diffusion-style descriptive captions."""
-
-    system: str | None = Field(
-        default=None,
-        description="System prompt for SD caption generation",
-    )
-    role: str | None = Field(
-        default=None,
-        description="Role/user prompt template for SD caption generation",
-    )
-
-
 class PlatformCaptionStyle(BaseModel):
     """Per-platform caption shaping: style directive, length cap, hashtags, closing.
 
@@ -151,7 +138,6 @@ class AIPromptsConfig(BaseModel):
 
     vision: AIVisionPrompts = AIVisionPrompts()
     caption: AICaptionPrompts = AICaptionPrompts()
-    sd_caption: AISDCaptionPrompts = AISDCaptionPrompts()
     confirmation_tags: ConfirmationTagsConfig = ConfirmationTagsConfig()
     platform_captions: dict[str, PlatformCaptionStyle] = Field(
         default_factory=lambda: {

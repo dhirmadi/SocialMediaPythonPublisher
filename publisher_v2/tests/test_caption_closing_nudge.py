@@ -118,9 +118,7 @@ def test_closing_line_uses_three_most_recent_captions() -> None:
 class _RecordingGenerator:
     """Stands in for the OpenAI caption generator (the mock boundary).
 
-    ``first`` is the caption set returned on the first call; later calls return
-    fresh, history-disjoint captions. Returning a history caption verbatim on
-    the first call forces the #82 similarity-gate retry.
+    Returns ``first`` when given, else captions that share no word with the history.
     """
 
     sd_caption_enabled = False
@@ -132,7 +130,7 @@ class _RecordingGenerator:
 
     async def generate_multi(self, analysis: ImageAnalysis, specs: dict[str, CaptionSpec], **kwargs: Any):
         self.calls += 1
-        if self.calls == 1 and self._first is not None:
+        if self._first is not None:
             return {p: self._first.get(p, f"Fresh {p} draft one.") for p in specs}, None
         return {p: f"Saffron kettle {p} draft number {self.calls}, nothing borrowed." for p in specs}, None
 
@@ -182,14 +180,14 @@ async def test_caption_log_reports_closing_nudge_platforms(caplog: pytest.LogCap
     assert len(events) == 1, caplog.text
     assert events[0]["platforms"] == []
 
-    # Both qualify, and a similarity-gate retry happens: still one event, platforms sorted.
+    # Both qualify, and the draft copies history: one event, platforms sorted, one generation.
     caplog.clear()
     history = {"telegram": list(QUESTIONS), "email": list(QUESTIONS)}
     generator = _RecordingGenerator(first={"telegram": QUESTIONS[0], "email": QUESTIONS[1]})
     service = stub_ai_service(generator=generator)
     await service.create_multi_caption_pair_from_analysis(_analysis(), specs, history=history)
 
-    assert generator.calls == 2, "the first draft copies history, so the similarity gate must retry once"
+    assert generator.calls == 1
     events = _nudge_events(caplog)
     assert len(events) == 1, caplog.text
     assert events[0]["platforms"] == ["email", "telegram"]

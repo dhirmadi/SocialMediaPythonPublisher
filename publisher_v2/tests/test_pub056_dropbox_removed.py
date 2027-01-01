@@ -27,10 +27,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_PKG = REPO_ROOT / "publisher_v2" / "src" / "publisher_v2"
 
 # Names kept on purpose, per file: sidecar fields, the posted-state key, the token redaction, the
-# timing fields and the URL field of the workflow result and the preview.
+# timing fields and the URL argument of the preview.
 _KEPT_NAMES: dict[str, set[str]] = {
     "app.py": {"dropbox_url", "dropbox_file_id", "dropbox_rev"},
-    "core/models.py": {"dropbox_url"},
     "core/workflow.py": {"dropbox_list_ms", "dropbox_list_images_ms"},
     "services/sidecar.py": {"dropbox_file_id", "dropbox_rev"},
     "utils/captions.py": {"dropbox_file_id", "dropbox_rev"},

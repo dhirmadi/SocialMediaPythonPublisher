@@ -44,9 +44,6 @@ class _MetadataStorage:
         self.archived = True
         return filename
 
-    def supports_content_hashing(self) -> bool:
-        return True
-
 
 class _StubAnalyzer:
     async def analyze(self, link: str) -> tuple[ImageAnalysis, None]:
@@ -64,8 +61,8 @@ class _StubAI:
         self.analyzer = _StubAnalyzer()
         self.generator = SimpleNamespace(sd_caption_model="gpt-4o")
 
-    async def create_caption_pair_from_analysis(self, analysis, spec):
-        return "caption", "sd caption", []
+    async def create_multi_caption_pair_from_analysis(self, analysis, specs, **_kwargs):
+        return dict.fromkeys(specs, "caption"), "sd caption", [], {}
 
 
 class _SuccessPublisher(Publisher):
@@ -121,6 +118,17 @@ async def test_metadata_selection_specific_missing(monkeypatch: pytest.MonkeyPat
     result = await orchestrator.execute(select_filename="missing.jpg")
     assert result.success is False
     assert "Selected file not found" in (result.error or "")
+
+
+async def test_selected_file_without_a_content_hash_is_used() -> None:
+    """A listing entry without a hash gives an empty content hash, never None."""
+    storage = _MetadataStorage()
+    storage.images_with_hashes = [("one.jpg", None)]  # type: ignore[list-item]
+    storage.download_map["one.jpg"] = FAKE_IMAGE_BYTES
+
+    selection, _passed = await _make_orchestrator(storage)._select_image("one.jpg")
+
+    assert (selection.error, selection.image_name, selection.content_hash) == (None, "one.jpg", "")
 
 
 @pytest.mark.asyncio

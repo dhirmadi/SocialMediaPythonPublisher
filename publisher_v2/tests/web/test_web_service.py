@@ -51,13 +51,11 @@ class _DummyAIService:
                 tags=["a", "b"],
                 nsfw=False,
                 safety_labels=[],
+                sd_caption="sd-caption",
             ), None
 
     class _DummyGenerator:
         sd_caption_model = "dummy-model"
-
-        async def generate_with_sd(self, analysis: Any, spec: Any) -> tuple[dict[str, str], Any]:
-            return {"caption": "caption", "sd_caption": "sd-caption"}, None
 
         async def generate(self, analysis: Any, spec: Any) -> tuple[str, Any]:
             return "caption", None
@@ -66,10 +64,8 @@ class _DummyAIService:
         self.analyzer = self._DummyAnalyzer()
         self.generator = self._DummyGenerator()
 
-    async def create_caption_pair_from_analysis(self, analysis: Any, spec: Any) -> tuple[str, str | None, list]:
-        # Mirror generate_with_sd behaviour used by the real AIService.
-        pair, _usage = await self.generator.generate_with_sd(analysis, spec)
-        return pair["caption"], pair.get("sd_caption"), []
+    async def create_multi_caption_pair_from_analysis(self, analysis: Any, specs: Any, **_kwargs: Any) -> Any:
+        return dict.fromkeys(specs, "caption"), None, [], {}
 
     async def create_caption(self, url_or_bytes: str | bytes, spec: Any) -> str:
         analysis, _usage = await self.analyzer.analyze(url_or_bytes)

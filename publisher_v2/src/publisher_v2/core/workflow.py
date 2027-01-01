@@ -77,6 +77,11 @@ class _ImageSelection:
     # PUB-133: one-line reason for an automatic pick ("flow: ..." or "random: <reason>").
     pick_reason: str | None = None
 
+    @classmethod
+    def fail(cls, error: str, dropbox_list_ms: int | None, selection_ms: int | None = None) -> _ImageSelection:
+        """No image, and why."""
+        return cls("", b"", "", "", dropbox_list_ms, selection_ms, error=error)
+
 
 @dataclasses.dataclass(slots=True)
 class _PassedOver:
@@ -291,7 +296,7 @@ class WorkflowOrchestrator:
             return False
         return bool((sha256 and sha256 in posted_hashes) or (content_hash and content_hash in posted_content_hashes))
 
-    async def _flow_order(self, candidates: list[tuple[str, str]], image_folder: str, *, managed: bool) -> PickOutcome:
+    async def _flow_order(self, candidates: list[tuple[str, str]], image_folder: str) -> PickOutcome:
         """PUB-133: the order to try candidates in, ranked by flow or random with the reason; logs one line."""
         rng = self._flow_rng or random.Random()  # nosec B311 - image ordering, not security
         rows = None
@@ -301,8 +306,6 @@ class WorkflowOrchestrator:
             fallback = "disabled"
         elif self._image_catalog_store is None:
             fallback = "no_database"
-        elif not managed:
-            fallback = "storage_not_managed"
         else:
             try:
                 rows = await self._image_catalog_store.flow_snapshot(self._tenant)
@@ -354,152 +357,60 @@ class WorkflowOrchestrator:
     async def _pick_image(
         self, select_filename: str | None, respect_posted_state: bool, passed: _PassedOver
     ) -> _ImageSelection:
-        """Apply the dedup logic to the listing and download the chosen image.
-
-        Uses content-hash dedup from the listing when the storage supports it,
-        otherwise falls back to the legacy SHA256-only path (test/dummy storages).
-        """
+        """Apply the content-hash dedup to the listing and download the chosen image."""
         image_folder = self.config.storage_paths.image_folder
-        use_metadata = self.storage.supports_content_hashing()
+        list_start = now_monotonic()
+        # A copy: the sort below must not reorder a list the storage owns.
+        listed = list(await self.storage.list_images_with_hashes(image_folder))
+        dropbox_list_ms = elapsed_ms(list_start)
+        if not listed:
+            return _ImageSelection.fail(NO_IMAGES_ERROR, dropbox_list_ms)
 
+        selection_start = now_monotonic()
+        posted_hashes, posted_content_hashes = self._load_posted()
         selected_image = ""
         content = b""
         selected_hash = ""
         selected_content_hash = ""
-        dropbox_list_ms: int | None = None
-        selection_ms: int | None = None
         pick_reason: str | None = None
 
-        if use_metadata:
-            list_start = now_monotonic()
-            # A copy: the shuffle below must not reorder a list the storage owns.
-            images_with_hashes = list(await self.storage.list_images_with_hashes(image_folder))
-            dropbox_list_ms = elapsed_ms(list_start)
-            if not images_with_hashes:
-                return _ImageSelection("", b"", "", "", dropbox_list_ms, None, error=NO_IMAGES_ERROR)
-
-            selection_start = now_monotonic()
-            posted_hashes, posted_content_hashes = self._load_posted()
-
-            if not select_filename:
-                # Dropped before the ranking, so its reason describes the image that is chosen.
-                images_with_hashes = [
-                    (n, ch) for n, ch in images_with_hashes if not passed.skips(n, ch or "", posted_content_hashes)
-                ]
-                if not images_with_hashes:
-                    none_left = passed.nothing_left_error()
-                    return _ImageSelection(
-                        "", b"", "", "", dropbox_list_ms, elapsed_ms(selection_start), error=none_left
-                    )
-                outcome = await self._flow_order(
-                    [(name, ch or "") for name, ch in images_with_hashes], image_folder, managed=True
+        if select_filename:
+            hashes = dict(listed)
+            if select_filename not in hashes:
+                return _ImageSelection.fail(
+                    f"{SELECTED_NOT_FOUND_ERROR}{select_filename}", dropbox_list_ms, elapsed_ms(selection_start)
                 )
-                position = {name: i for i, name in enumerate(outcome.order)}
-                images_with_hashes.sort(key=lambda item: position[item[0]])
-                pick_reason = outcome.summary
-            images = [name for name, _ in images_with_hashes]
-
-            if select_filename:
-                if select_filename not in images:
-                    return _ImageSelection(
-                        "",
-                        b"",
-                        "",
-                        "",
-                        dropbox_list_ms,
-                        elapsed_ms(selection_start),
-                        error=f"{SELECTED_NOT_FOUND_ERROR}{select_filename}",
-                    )
-                selected_image = select_filename
-                for name, ch in images_with_hashes:
-                    if name == select_filename:
-                        selected_content_hash = ch or ""
-                        break
-                content = await self.storage.download_image(image_folder, selected_image)
-                selected_hash = hashlib.sha256(content).hexdigest()
-                if respect_posted_state and self._already_posted(
-                    selected_hash, selected_content_hash, posted_hashes, posted_content_hashes
-                ):
-                    return _ImageSelection(
-                        "",
-                        b"",
-                        "",
-                        "",
-                        dropbox_list_ms,
-                        elapsed_ms(selection_start),
-                        error=f"{ALREADY_PUBLISHED_ERROR}{select_filename}",
-                    )
-            else:
-                for name, ch in images_with_hashes:
-                    blob = await self.storage.download_image(image_folder, name)
-                    digest = hashlib.sha256(blob).hexdigest()
-                    if passed.skips(name, digest, posted_hashes):
-                        continue
-                    selected_image = name
-                    content = blob
-                    selected_hash = digest
-                    selected_content_hash = ch or ""
-                    break
+            selected_image = select_filename
+            selected_content_hash = hashes[select_filename] or ""
+            content = await self.storage.download_image(image_folder, selected_image)
+            selected_hash = hashlib.sha256(content).hexdigest()
+            if respect_posted_state and self._already_posted(
+                selected_hash, selected_content_hash, posted_hashes, posted_content_hashes
+            ):
+                return _ImageSelection.fail(
+                    f"{ALREADY_PUBLISHED_ERROR}{select_filename}", dropbox_list_ms, elapsed_ms(selection_start)
+                )
         else:
-            # Legacy path: list_images + SHA256-only dedup
-            list_start = now_monotonic()
-            # A copy: the shuffle below must not reorder a list the storage owns.
-            images = list(await self.storage.list_images(image_folder))
-            dropbox_list_ms = elapsed_ms(list_start)
-            if not images:
-                return _ImageSelection("", b"", "", "", dropbox_list_ms, None, error=NO_IMAGES_ERROR)
-
-            selection_start = now_monotonic()
-            posted_hashes, _ = self._load_posted()
-            if not select_filename:
-                outcome = await self._flow_order([(name, "") for name in images], image_folder, managed=False)
-                images = outcome.order
-                pick_reason = outcome.summary
-            if select_filename:
-                if select_filename not in images:
-                    return _ImageSelection(
-                        "",
-                        b"",
-                        "",
-                        "",
-                        dropbox_list_ms,
-                        elapsed_ms(selection_start),
-                        error=f"{SELECTED_NOT_FOUND_ERROR}{select_filename}",
-                    )
-                selected_image = select_filename
-                content = await self.storage.download_image(image_folder, selected_image)
-                selected_hash = hashlib.sha256(content).hexdigest()
-                if respect_posted_state and self._already_posted(selected_hash, "", posted_hashes, set()):
-                    return _ImageSelection(
-                        "",
-                        b"",
-                        "",
-                        "",
-                        dropbox_list_ms,
-                        elapsed_ms(selection_start),
-                        error=f"{ALREADY_PUBLISHED_ERROR}{select_filename}",
-                    )
-            else:
-                for name in images:
-                    blob = await self.storage.download_image(image_folder, name)
-                    digest = hashlib.sha256(blob).hexdigest()
-                    if passed.skips(name, digest, posted_hashes):
-                        continue
-                    selected_image = name
-                    content = blob
-                    selected_hash = digest
-                    break
-
-        if not selected_image:
-            return _ImageSelection(
-                "",
-                b"",
-                "",
-                "",
-                dropbox_list_ms,
-                elapsed_ms(selection_start),
-                error=passed.nothing_left_error(),
-            )
+            # Dropped before the ranking, so its reason describes the image that is chosen.
+            listed = [(n, ch) for n, ch in listed if not passed.skips(n, ch or "", posted_content_hashes)]
+            if not listed:
+                return _ImageSelection.fail(passed.nothing_left_error(), dropbox_list_ms, elapsed_ms(selection_start))
+            outcome = await self._flow_order([(name, ch or "") for name, ch in listed], image_folder)
+            position = {name: i for i, name in enumerate(outcome.order)}
+            listed.sort(key=lambda item: position[item[0]])
+            pick_reason = outcome.summary
+            for name, ch in listed:
+                blob = await self.storage.download_image(image_folder, name)
+                digest = hashlib.sha256(blob).hexdigest()
+                if passed.skips(name, digest, posted_hashes):
+                    continue
+                selected_image = name
+                content = blob
+                selected_hash = digest
+                selected_content_hash = ch or ""
+                break
+            if not selected_image:
+                return _ImageSelection.fail(passed.nothing_left_error(), dropbox_list_ms, elapsed_ms(selection_start))
 
         selection_ms = elapsed_ms(selection_start)
         return _ImageSelection(
@@ -593,6 +504,8 @@ class WorkflowOrchestrator:
         finish_only: bool,
     ) -> WorkflowResult:
         """The run itself, under ``correlation_id``; see ``execute``."""
+        # Only a live run publishes, archives or writes a sidecar, history or the catalog.
+        live = not self.config.content.debug and not dry_publish and not preview_mode
         caption = ""
         overrides: dict[str, str] = {}
         tmp_path = ""
@@ -717,13 +630,7 @@ class WorkflowOrchestrator:
             # vision + caption run before discovering it owned nothing.
             enabled_publishers = [p for p in self.publishers if p.is_enabled()]
             lease.content_hash = selected_content_hash or selected_hash
-            will_publish = (
-                self.config.features.publish_enabled
-                and bool(enabled_publishers)
-                and not self.config.content.debug
-                and not dry_publish
-                and not preview_mode
-            )
+            will_publish = self.config.features.publish_enabled and bool(enabled_publishers) and live
             publish_targets = list(enabled_publishers)
             if finish_only and not (will_publish and self._publish_store is not None and lease.content_hash):
                 # Only the claim can tell that every platform has the post.
@@ -816,14 +723,13 @@ class WorkflowOrchestrator:
                 and reused_captions is None
                 and sidecar_analysis is None
             ):
-                if not preview_mode:
-                    log_json(
-                        self.logger,
-                        logging.INFO,
-                        "vision_analysis_start",
-                        image=selected_image,
-                        correlation_id=correlation_id,
-                    )
+                log_json(
+                    self.logger,
+                    logging.INFO,
+                    "vision_analysis_start",
+                    image=selected_image,
+                    correlation_id=correlation_id,
+                )
                 analysis_start = now_monotonic()
                 # #84: one shared deadline covers vision AND caption generation.
                 ai_stage_deadline = now_monotonic() + self._settings.ai_stage_timeout_seconds
@@ -831,10 +737,7 @@ class WorkflowOrchestrator:
                 # debug and dry-publish keep calling ``analyze`` exactly as before.
                 detailed = (
                     getattr(self.ai_service.analyzer, "analyze_detailed", None)
-                    if self._catalog_hooks is not None
-                    and not preview_mode
-                    and not dry_publish
-                    and not self.config.content.debug
+                    if self._catalog_hooks is not None and live
                     else None
                 )
                 try:
@@ -875,7 +778,7 @@ class WorkflowOrchestrator:
                 vision_analysis_ms = elapsed_ms(analysis_start)
                 if self._usage_meter and vision_usage:
                     await self._usage_meter.emit(vision_usage)
-                if not preview_mode and analysis is not None:
+                if analysis is not None:
                     log_json(
                         self.logger,
                         logging.INFO,
@@ -957,8 +860,7 @@ class WorkflowOrchestrator:
             elif self.config.features.analyze_caption_enabled and not skip_ai_stage:
                 if analysis is None:
                     raise AIServiceError("Vision analysis is None but caption generation is enabled")
-                if not preview_mode:
-                    log_json(self.logger, logging.INFO, "caption_generation_start", correlation_id=correlation_id)
+                log_json(self.logger, logging.INFO, "caption_generation_start", correlation_id=correlation_id)
                 caption_start = now_monotonic()
                 # PUB-035: Fetch caption history for context intelligence
                 caption_history: dict[str, list[str]] | None = None
@@ -1027,59 +929,48 @@ class WorkflowOrchestrator:
                             correlation_id=correlation_id,
                         )
 
-                # Use multi-platform generation if available, fall back to single-caption
-                if hasattr(self.ai_service, "create_multi_caption_pair_from_analysis"):
-                    try:
-                        (
-                            platform_captions,
-                            sd_caption,
-                            caption_usages,
-                            angles,
-                        ) = await asyncio.wait_for(
-                            self.ai_service.create_multi_caption_pair_from_analysis(
-                                analysis,
-                                specs,
-                                history=caption_history,
-                                voice_examples=voice_examples,
-                                history_angles=history_angles,
-                                # Nobody reviews these captions before they are sent.
-                                configured_text=configured_caption_text(self.config),
-                            ),
-                            timeout=max(0.05, ai_stage_deadline - now_monotonic()),
-                        )
-                    except TimeoutError as exc:
-                        raise AIUnavailableError("ai stage timeout") from exc
-                    except CaptionReplyError as exc:
-                        # Every platform is reported failed below instead of aborting the run.
-                        platform_captions, sd_caption, angles = {}, None, {}
-                        caption_usages = [exc.usage] if exc.usage else []
-                    except AIServiceError as exc:
-                        if self._usage_meter and exc.usage:
-                            await self._usage_meter.emit(exc.usage)
-                        raise
-                    captionless = set(specs) - set(platform_captions)
-                    # Set primary caption from first platform
-                    caption = next(iter(platform_captions.values()), "")
-                else:
-                    try:
-                        caption, sd_caption, caption_usages = await asyncio.wait_for(
-                            self.ai_service.create_caption_pair_from_analysis(analysis, spec),
-                            timeout=max(0.05, ai_stage_deadline - now_monotonic()),
-                        )
-                    except TimeoutError as exc:
-                        raise AIUnavailableError("ai stage timeout") from exc
+                try:
+                    (
+                        platform_captions,
+                        sd_caption,
+                        caption_usages,
+                        angles,
+                    ) = await asyncio.wait_for(
+                        self.ai_service.create_multi_caption_pair_from_analysis(
+                            analysis,
+                            specs,
+                            history=caption_history,
+                            voice_examples=voice_examples,
+                            history_angles=history_angles,
+                            # Nobody reviews these captions before they are sent.
+                            configured_text=configured_caption_text(self.config),
+                        ),
+                        timeout=max(0.05, ai_stage_deadline - now_monotonic()),
+                    )
+                except TimeoutError as exc:
+                    raise AIUnavailableError("ai stage timeout") from exc
+                except CaptionReplyError as exc:
+                    # Every platform is reported failed below instead of aborting the run.
+                    platform_captions, sd_caption, angles = {}, None, {}
+                    caption_usages = [exc.usage] if exc.usage else []
+                except AIServiceError as exc:
+                    if self._usage_meter and exc.usage:
+                        await self._usage_meter.emit(exc.usage)
+                    raise
+                captionless = set(specs) - set(platform_captions)
+                # Set primary caption from first platform
+                caption = next(iter(platform_captions.values()), "")
                 if self._usage_meter and caption_usages:
                     await self._usage_meter.emit_all(caption_usages)
                 caption_generation_ms = elapsed_ms(caption_start)
-                if not preview_mode:
-                    log_json(
-                        self.logger,
-                        logging.INFO,
-                        "caption_generated",
-                        caption_length=len(caption),
-                        platform_count=len(platform_captions),
-                        correlation_id=correlation_id,
-                    )
+                log_json(
+                    self.logger,
+                    logging.INFO,
+                    "caption_generated",
+                    caption_length=len(caption),
+                    platform_count=len(platform_captions),
+                    correlation_id=correlation_id,
+                )
                 # PUB-051: the SD prompt now comes from the neutral vision call.
                 sd_from_vision = not sd_caption and self.config.openai.sd_caption_enabled and bool(analysis.sd_caption)
                 if sd_from_vision:
@@ -1088,13 +979,7 @@ class WorkflowOrchestrator:
                 if analysis and sd_caption:
                     analysis = dataclasses.replace(analysis, sd_caption=sd_caption)
                 # PUB-100: every model-written caption is kept as a draft.
-                if (
-                    self._caption_draft_store is not None
-                    and platform_captions
-                    and not dry_publish
-                    and not preview_mode
-                    and not self.config.content.debug
-                ):
+                if self._caption_draft_store is not None and platform_captions and live:
                     caption_model = getattr(getattr(self.ai_service, "generator", None), "model", None)
                     await self._caption_draft_store.save_drafts(
                         self._tenant,
@@ -1109,7 +994,7 @@ class WorkflowOrchestrator:
                 # with no SD prompt (empty first line), so a partial retry can reuse them.
                 # With every caption rejected, the captions an earlier run stored are kept.
                 has_generated = bool(caption or platform_captions or (sd_caption and not captionless))
-                if has_generated and not self.config.content.debug and not dry_publish and not preview_mode:
+                if has_generated and live:
                     from publisher_v2.services.sidecar import generate_and_upload_sidecar, read_existing_sd_line
 
                     # PUB-051: no new SD prompt this run keeps the one the sidecar already has.
@@ -1179,7 +1064,7 @@ class WorkflowOrchestrator:
 
             # 5. Publish in parallel
             if self.config.features.publish_enabled:
-                if enabled_publishers and not self.config.content.debug and not dry_publish and not preview_mode:
+                if enabled_publishers and live:
                     publish_start = now_monotonic()
                     # Publishers get a temporary copy, so the stored name travels alongside it.
                     context = {**(self._build_publisher_context(analysis) or {}), "image_filename": selected_image}
@@ -1275,9 +1160,7 @@ class WorkflowOrchestrator:
                 any(r.success or r.ambiguous for r in sent_now)
                 and (caption_override or overrides)
                 and not sd_caption
-                and not self.config.content.debug
-                and not dry_publish
-                and not preview_mode
+                and live
             ):
                 from publisher_v2.services.sidecar import update_sidecar_with_caption
 
@@ -1311,9 +1194,7 @@ class WorkflowOrchestrator:
                 # no caption to record — the run that did publish already stored it.
                 and not skip_ai_stage
                 and self._caption_store is not None
-                and not self.config.content.debug
-                and not dry_publish
-                and not preview_mode
+                and live
             ):
                 try:
                     source = "ai_generated"
@@ -1381,13 +1262,7 @@ class WorkflowOrchestrator:
                     )
 
             # PUB-100: close the draft of each platform this run published.
-            if (
-                any_success
-                and self._caption_draft_store is not None
-                and not self.config.content.debug
-                and not dry_publish
-                and not preview_mode
-            ):
+            if any_success and self._caption_draft_store is not None and live:
                 published_now = self._published_captions(publish_targets, publish_results, platform_captions, caption)
                 await self._caption_draft_store.close_published(
                     self._tenant,
@@ -1401,14 +1276,7 @@ class WorkflowOrchestrator:
             # must keep updating that row in place (store.move) for the column to survive.
             # PUB-054: only a new post moves the date; one that is missing is filled in once all have the post.
             newly_posted = any(r.success for r in sent_now)
-            if (
-                (newly_posted or all_success)
-                and selected_hash
-                and self._image_catalog_store is not None
-                and not self.config.content.debug
-                and not dry_publish
-                and not preview_mode
-            ):
+            if (newly_posted or all_success) and selected_hash and self._image_catalog_store is not None and live:
                 try:
                     now = datetime.now(UTC)
                     if newly_posted:
@@ -1428,13 +1296,7 @@ class WorkflowOrchestrator:
 
             # 6. Archive if every platform succeeded and not debug
             archived = False
-            if (
-                all_success
-                and self.config.content.archive
-                and not self.config.content.debug
-                and not dry_publish
-                and not preview_mode
-            ):
+            if all_success and self.config.content.archive and live:
                 archive_start = now_monotonic()
                 try:
                     stored_as = await self.storage.archive_image(
