@@ -213,7 +213,6 @@ The project follows a [spec-driven roadmap](docs_v2/roadmap/README.md) with 80+ 
 - 🔜 **Mastodon / Fediverse publisher** ([PUB-030](docs_v2/roadmap/PUB-030_mastodon-fediverse-publisher.md))
 - 🔜 **Caption candidate selection** ([PUB-052](docs_v2/roadmap/PUB-052_caption-candidate-selection.md)) — generate multiple candidates and pick the best
 - 🏗️ **Shared-dyno tenant isolation** ([PUB-053](docs_v2/roadmap/PUB-053_shared-dyno-isolation.md))
-- 🏗️ **Workflow stages refactor** ([PUB-058](docs_v2/roadmap/PUB-058_workflow-stages-and-layering.md))
 
 See the full [roadmap](docs_v2/roadmap/README.md) for the complete backlog and execution order.
 
