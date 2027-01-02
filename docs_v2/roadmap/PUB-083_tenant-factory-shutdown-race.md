@@ -17,25 +17,25 @@ storage-ops metrics.
 
 ## Problem
 
-Tracked in [#174](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/174). Verified against `main` at `c66f47a`:
+Tracked in [#174](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/174). Verified against `main` at `636cb9a`:
 
-1. **Drop then close leaves a window.** `web/app.py:180-182` runs `factory = reset_tenant_service_factory()`
-   and then `await factory.shutdown()`; the comment at `:172-179` records the race as accepted.
-2. **Nothing refuses a late request.** `web/middleware.py:30-39` `_tenant_service_factory` builds a new
-   `_FACTORY` whenever the global is `None`, and `reset_tenant_service_factory` (`:47-57`) sets it to
+1. **Drop then close leaves a window.** `web/app.py:185-187` runs `factory = reset_tenant_service_factory()`
+   and then `await factory.shutdown()`; the comment at `:171-184` records the race as accepted.
+2. **Nothing refuses a late request.** `web/middleware.py:33-42` `_tenant_service_factory` builds a new
+   `_FACTORY` whenever the global is `None`, and `reset_tenant_service_factory` (`:50-60`) sets it to
    `None`. There is no shutting-down state, so a request arriving mid-shutdown installs a second factory
    whose services no shutdown ever closes.
-3. **The factory itself has no closed state.** `web/tenant_factory.py:63-101`: no lock, no flag.
+3. **The factory itself has no closed state.** `web/tenant_factory.py:42-101`: no lock, no flag.
    `shutdown()` iterates `self._data.values()` across `await`s, so a request still holding the dropped
    factory can insert an entry mid-loop (`RuntimeError: OrderedDict mutated during iteration`, swallowed
-   by the lifespan's `except` at `app.py:183`, leaving the remaining services open) or insert after
+   by the lifespan's `except` at `app.py:188`, leaving the remaining services open) or insert after
    `clear()` — either way an orphaned service.
 
 ## Decision
 
 A request that reaches tenant resolution after shutdown has begun gets **503** with the existing
 `{"error": "Service unavailable"}` body — the option #174 calls cleaner. Serving it from the dropped,
-closing factory is rejected: it hands a request closed clients. `/health*` and standalone mode are
+closing factory is rejected: it hands a request closed clients. `/health*`, unrouted paths (PUB-097) and standalone mode are
 untouched (the middleware skips them today).
 
 Owner decisions, 2026-09-27:
@@ -55,7 +55,7 @@ Owner decisions, 2026-09-27:
   `open_tenant_service_factory()` clears it. `_tenant_service_factory` raises `TenantFactoryClosedError`
   while closed and never builds; `tenant_middleware` maps it to 503.
 - `web/app.py`: lifespan startup calls `open_tenant_service_factory()`; shutdown calls
-  `close_tenant_service_factory()`; the `:165-179` comment is rewritten to state the 503 behaviour.
+  `close_tenant_service_factory()`; the `:171-184` comment is rewritten to state the 503 behaviour.
 - Test isolation: `reset_tenant_service_factory()` keeps its test contract and also clears `_CLOSED`;
   a new autouse fixture in `publisher_v2/tests/conftest.py` calls it before and after every test, so a
   lifespan exited in one test cannot 503 a later one under `pytest-randomly`.
@@ -117,3 +117,7 @@ does); pause shutdown with an `asyncio.Event` inside a fake `aclose`, not with s
 - [#174](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/174) — this item's issue (closed here)
 - PUB-053 — per-tenant lock (#197, closes #169) and threaded build (#201); not closed here
 - #143 (factory singleton, settings snapshot), #86 (close on replace/evict), PR #162 audit (found the race)
+
+## Change Log
+
+- 2026-12-05 — Refreshed against 636cb9a: the race is unchanged; line references updated and the PUB-097 unrouted-path skip noted.

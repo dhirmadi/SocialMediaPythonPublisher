@@ -21,16 +21,22 @@ Tracked in [#232](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/
 
 1. **The block is dropped on the floor.** The orchestrator projects `config.platform_captions` on
    `GET /v1/runtime/by-host` (schema reference §5.9). `OrchestratorConfigV2`
-   (`config/orchestrator_models.py:198-213`) has no field for it. `extra="allow"` keeps it in
-   `model_extra`, and `_build_app_config_v2` (`config/source.py:467-608`) never reads it.
-2. **The registry is static and process-wide.** `CaptionSpec.for_platforms` (`core/models.py:73-140`)
+   (`config/orchestrator_models.py:195` onwards) has no field for it. `extra="allow"` keeps it in
+   `model_extra`, and `_build_app_config_v2` (`config/source.py:467` onwards) never reads it.
+2. **The registry is static and process-wide.** `CaptionSpec.for_platforms` (`core/models.py:73-142`)
    reads only `get_static_config().ai_prompts.platform_captions` (`core/models.py:81`), an
-   `lru_cache` singleton (`config/static_loader.py:418`) loaded from `ai_prompts.yaml:106-125`.
+   `lru_cache` singleton (`config/static_loader.py:406`) loaded from `ai_prompts.yaml:123-138`.
    Every tenant in the shared web process gets the same styles.
 3. **A real requirement is waiting.** The owner's band (orchestrator #220, comment of 2026-09-26) is
    150–230 characters for email. It must compose with, not override, the email platform's limit
-   (`platform_limits.yaml` 240) and the short-limit path (`max_length <= 300`, `services/ai.py:100`,
+   (`platform_limits.yaml` 240) and the short-limit path (`max_length <= 300`, `services/ai.py:109`, `:152`,
    PUB-046: word-count instructions, one-line cleanup, condense pass).
+   The YAML email `guidance` now asks for one line of 30-35 words (`ai_prompts.yaml:133`); a runtime
+   `email.guidance` replaces that whole sentence, so the owner should confirm the band is still wanted
+   and word the guidance accordingly.
+4. **Examples do not all reach the prompt.** The prompt builder uses `spec.examples` only when no
+   sampled `voice_examples` are passed (`services/ai.py:1655-1661`). With voice matching on, anything
+   appended to `spec.examples` alone is dropped, so wiring runtime examples needs more than the spec merge.
 
 ## Decisions
 
@@ -69,7 +75,7 @@ on, and silent clamping of an over-limit `max_length`.
   per §5.9) and `OrchestratorConfigV2.platform_captions: dict[str, PlatformCaptionPartial] | None`.
 - Wiring through `_build_app_config_v2` to `ApplicationConfig`, and the per-field merge and clamp in
   `CaptionSpec.for_platforms`.
-- `WebImageService._platform_limits` (`web/service.py:782-792`) reports the effective (clamped)
+- `WebImageService._platform_limits` (`web/service.py:834-844`, which reads `platform_limits.yaml` and not the spec) reports the effective (clamped)
   `max_length`, so the UI counter matches what generation targets.
 - A short note in `docs_v2/03_Architecture/ARCHITECTURE.md` on the merge order and clamp.
 
@@ -101,7 +107,7 @@ on, and silent clamping of an over-limit `max_length`.
   `generic` spec carries the override. Given the same override and an enabled telegram with no
   telegram override, then the telegram spec is pure YAML.
 - AC7: Given runtime `email.examples` and a voice profile with voice matching on, when the email spec
-  is built, then its examples are the voice-profile examples followed by the runtime examples.
+  is built, then its examples are the voice-profile examples followed by the runtime examples, and the runtime examples appear in the caption prompt.
 - AC8: Given tenant A with an email override and tenant B without, in one process, when both build
   specs in either order, then B's email spec is pure YAML and the static registry is unchanged.
 - AC9: Given a runtime key `instagram` or `mastodon`, when the config is built, then it is ignored,
@@ -150,3 +156,7 @@ on, and silent clamping of an over-limit `max_length`.
   `publisher-v2-service-api.md` — the contract
 - PUB-046 (archive) — short-limit path; PUB-051 (archive) — current YAML styles; #138 — no static examples
 - [PUB-089](archive/PUB-089_remove-instagram-unblock-pillow.md) — removed Instagram; supersedes the "`instagram` stays" decision
+
+## Change Log
+
+- 2026-12-05 — Refreshed against 636cb9a: updated line references; found that `spec.examples` is bypassed when voice matching is on (AC7 now requires the examples to reach the prompt) and that the YAML email guidance has changed.

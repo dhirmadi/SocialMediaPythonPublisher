@@ -6,9 +6,31 @@
 | **Category** | Foundation |
 | **Priority** | P2 |
 | **Effort** | XS |
-| **Status** | Not Started |
+| **Status** | Deferred |
 | **Dependencies** | PUB-061 (shipped — removed the inner retry layer and set the current deadline) |
 | **GitHub Issue** | [#218](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/218) |
+
+## Why this is a Proposal (2026-12-05)
+
+[#218](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/218) was closed as **not planned** on
+2026-09-29 by the owner, as not observed in production. That evidence (about two days of logs): the meter
+appeared to be off (`storage_ops_metering_enabled` defaults to false), the slowest orchestrator call seen was
+396 ms against a 5 s timeout, and there were no timeout or metering-failure events. The closing comment says to
+reopen if metering is enabled and `storage_ops_metering_failed` with `ReadTimeout` appears. Not re-checked
+since. Nothing below is to be implemented, and there is no handoff, unless the owner reopens #218.
+
+**Owner decision (2026-12-05):** Deferred.
+
+If it is revived, first resolve two points from the closing comment:
+
+1. A float `httpx` timeout applies to each phase (connect, read, write, pool), not to the whole request. So
+   15 s does not bound an attempt, and "strictly less than the drain deadline" is looser than AC4 implies.
+2. `aclose()` posts pending batches one after another inside 10 s. Longer attempts mean a slow orchestrator
+   loses more pending batches at each restart (they are held in memory only, so "retained with its key" in
+   AC5 and Risks does not survive process exit).
+
+The code facts below were checked at commit `636cb9a` (`httpx` is now 0.29.0, which still has
+`USE_CLIENT_DEFAULT`); the constants, signatures and test names are unchanged.
 
 ## User Story
 
@@ -70,14 +92,14 @@ shutdown does not become slower.
 ### Revising PUB-061's AC4 invariant (deliberate, not an oversight)
 
 PUB-061 AC4 pinned `client timeout < drain deadline < aclose budget`, asserted at
-`publisher_v2/tests/test_storage_ops_meter.py:500`. **The upper bound is dropped by this item**; the
+`publisher_v2/tests/test_storage_ops_meter.py` (`TestSlowButAliveOrchestrator`). **The upper bound is dropped by this item**; the
 lower bound stays.
 
 Justification: `aclose()` wraps the whole drain in its own
 `asyncio.wait_for(self._drain_pending(), timeout=_ACLOSE_DEADLINE_SECONDS)` and logs
 `storage_ops_meter_undrained_queue` with the remaining count. A single attempt that outlives the
-close budget is therefore cut short and *surfaced*, not lost — the batch stays in `_pending` with
-its original idempotency key. The upper bound was a tidiness property ("one whole attempt fits
+close budget is therefore cut short and *surfaced* — the batch stays in `_pending` with its original
+idempotency key until the process exits (see point 2 above). The upper bound was a tidiness property ("one whole attempt fits
 inside a close"), never a correctness one. Keeping it would force either a shorter drain timeout
 than the problem needs or a longer shutdown.
 
@@ -166,7 +188,7 @@ test function, not appended to the renamed one.
 ## Risks
 
 - At shutdown a single slow attempt can now consume the whole 10 s close budget, delivering fewer
-  batches than before. Bounded and logged; the batches survive with their keys for the next run.
+  batches than before. Bounded and logged, but undelivered batches are lost when the process exits.
 - 15.0 s is a judgement, not a measurement. If the orchestrator's real p99 on the usage endpoint is
   well below it, this is harmless; if it is above it, the same under-billing returns and the honest
   fix is on the orchestrator side. The `storage_ops_pending_batch_dropped` log remains the signal.
@@ -191,6 +213,9 @@ test function, not appended to the renamed one.
 
 ## Change Log
 
+- 2026-12-05 — Status Not Started to Proposal: #218 was closed as not planned on 2026-09-29, which this spec
+  did not record. Added the two defects raised there, corrected the claim that undrained batches survive, and
+  replaced a stale test line number.
 - 2026-10-13 (2) — Second `architect-reviewer` pass, run fresh against the already-hardened spec to
   verify the first round of fixes rather than trust the spec's own claim they worked. Found one new
   **blocking** defect the first pass missed: AC3 asserted `pending_batch_count()` returns 0, but
@@ -216,3 +241,4 @@ test function, not appended to the renamed one.
 - 2026-09-21 — Written from #218. The timeout value and the revision of PUB-061's AC4 upper bound
   are pinned here rather than left to implementation, because the latter requires changing an
   existing assertion and that must be a spec decision, not an implementer's convenience.
+- 2026-12-05 — Deferred by the owner: #218 is closed as not planned.

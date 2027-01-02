@@ -35,3 +35,24 @@
 - [R2 thumbnail store review traps](r2-thumbnail-store-review-traps.md) - PUB-092: evict-before-insert untested, GET-first label guards immutable, backfill built-on-failed-write
 - [Caption closing nudge review traps](caption-closing-nudge-review-traps.md) - PUB-094: zsh no word-split in mutation loops, multi fallback unreachable, fixtures 0 questions
 - [Tenant middleware route-match traps](tenant-middleware-route-match-traps.md) - PUB-097: HEAD/OPTIONS are PARTIAL, slash redirect skips lookup, root_path consistent
+- [Caption edited flag review traps](caption-edited-flag-review-traps.md) - PUB-098: read-failed guard is an equivalent mutant; legacy override loses _has_operator_caption guard
+- [Caption repetition review traps](caption-repetition-review-traps.md) - PUB-099: focus sanitizer untested, sensory Focus vs overused ban, history pre-filtered
+- [Caption draft store review traps](caption-draft-store-review-traps.md) - PUB-100: ASCII fixtures hide submitted mapping; app.py wiring; debug gate; library delete bypass
+- [Learned voice review traps](learned-voice-review-traps.md) - PUB-101: normalized learned vs raw history exclude leaks; picks-first budget evicts profile; web exclude untested
+- [Rolling caption eval review traps](rolling-caption-eval-review-traps.md) - PUB-102: asyncio.run per pass breaks AsyncOpenAI pool, raw vs formatted history, handling regex FPs
+- [Caption judge review traps](caption-judge-review-traps.md) — PUB-103: unwrapped openai errors bypass withheld message; fakes pre-wrap AIServiceError; fixture grep vs build/judged
+- [Best-of-n caption review traps](best-of-n-caption-review-traps.md) - PUB-105: limiter is 3s min-interval, n=3+judges=27s vs H12 30s; conftest pin pre-fills static cache; eval judge bias
+- [Override analysis reuse review traps](override-analysis-reuse-review-traps.md) - PUB-081: prefetch widens sidecar RMW window over publish; analyze gate untested; rsync mutation recipe
+- [Email image cap review traps](email-image-cap-review-traps.md) - PUB-130: ensure_max_width drops ICC+EXIF on resize, fallback leaks partial variant, mutation scripts denied
+- [Re-baseline review traps](rebaseline-review-traps.md) - PUB-134 B: old/new bar table mixes platform pools, like-for-like rescore recipe, scratch-copy mutation recipe
+- [Failure-log guard review traps](failure-log-guard-review-traps.md) - PUB-135: git-archive red-run recipe, \d unicode nit, AST guard closure/class-body blind spots
+- [Log formatter review traps](log-formatter-review-traps.md) - PUB-113: deny list hits env names in commands, survivor list, bounded key pattern
+- [Publisher swap review traps](publisher-swap-review-traps.md) - PUB-108: incremental-assign mutant only visible on first publish, orchestrated-only guard unpinned, full-tree scratch
+- [Storage fixture rebase review traps](storage-fixture-rebase-review-traps.md) - PUB-056 A1: old-vs-new tests mutant recipe, thumbnail default size unpinned, parent-mock assert_not_called
+- [Dropbox removal review traps](dropbox-removal-review-traps.md) - PUB-056 A2: blanked env hides dropped placeholders, base tree uncollectable, prod-venv import recipe
+- [No silent overwrite review traps](no-silent-overwrite-review-traps.md) - PUB-107: "delete it first" advice loses caption, Resume into shared stem, surviving lock mutants
+- [Publish outcome review traps](publish-outcome-review-traps.md) - PUB-109: step-cancel/kill simulator + positive control, Postgres.app recipe, unpinned _run_send guards
+- [Publish response review traps](publish-response-review-traps.md) - PUB-110: delivery panel vs FEATURE_PUBLISH=false, switched-off platforms in any_success, surviving UI mutants
+- [Request exclusivity review traps](request-exclusivity-review-traps.md) - PUB-120: runExclusive entry points, Next/tile mutants survive, finally unpinned
+- [Publish state integrity review traps](publish-state-integrity-review-traps.md) - PUB-054: old-vs-new selection differential, surviving mutants, claim-time nothing-left
+- [Review mode and bulk delete traps](review-mode-and-bulk-delete-traps.md) - PUB-120 B: queue captured after await, Prev skips after failed Keep load, stale-answer caller fallbacks
