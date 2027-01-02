@@ -1231,9 +1231,12 @@ class WebImageService:
 
         captions: dict[str, str] = {}
         angles: dict[str, str] = {}
+        broken_rules: dict[str, str] = {}
         try:
             # The operator reviews these captions, so a link in one is no reason to reject it.
-            captions, angles = await stage.write_captions(analysis, specs, context, configured_text=None)
+            captions, angles = await stage.write_captions(
+                analysis, specs, context, configured_text=None, on_broken_rules=broken_rules.update
+            )
             caption = self._primary_caption(captions)
         except Exception as exc:
             log_json(
@@ -1282,6 +1285,7 @@ class WebImageService:
             sidecar_written=sidecar_written,
             platform_captions=captions or None,
             platform_limits=self._platform_limits(),
+            broken_rules=broken_rules or None,
         )
 
     async def publish_image(

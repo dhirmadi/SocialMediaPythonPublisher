@@ -27,8 +27,10 @@ from run_trace import (
     sidecar,
 )
 
+from publisher_v2.config.static_loader import get_static_config
 from publisher_v2.core.exceptions import AIServiceError, AIUnavailableError, StorageError
 from publisher_v2.db.caption_store import CaptionStore
+from publisher_v2.services.caption_judge import JudgeVerdict
 
 LOOK_UP = ["storage.list_images", "storage.download_sidecar_if_exists a.jpg"]
 VISION_CALL = [
@@ -125,6 +127,7 @@ async def test_first_analyze_then_cached_then_regenerate(rig: Rig) -> None:
         "platform_captions": {"telegram": TELEGRAM_TEXT, "email": EMAIL_TEXT},
         "platform_limits": {"telegram": 4096, "email": 240},
         "cached": False,
+        "broken_rules": None,
     }
     # No sha256 line, unlike the sidecar a workflow run writes.
     assert rig.clients.written_sidecar() == sidecar(
@@ -174,7 +177,7 @@ async def test_no_usable_caption_asks_for_one_plain_caption(rig: Rig) -> None:
         *SIDECAR,
         *END,
     ]
-    assert (response.caption, response.platform_captions) == (PLAIN_CAPTION, None)
+    assert (response.caption, response.platform_captions, response.broken_rules) == (PLAIN_CAPTION, None, None)
     assert rig.clients.written_sidecar() == sidecar()
 
 
@@ -347,6 +350,25 @@ async def test_caption_with_an_unlisted_link_is_kept(rig: Rig) -> None:
     ]
     assert response.platform_captions == {"telegram": "Quiet rope.", "email": linked}
     assert f'"email": "{linked}"' in rig.clients.written_sidecar()
+
+
+async def test_kept_caption_that_breaks_a_rule_is_in_the_answer(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PUB-139 AC3: every email draft scores 1."""
+    monkeypatch.setattr(get_static_config().service_limits.ai, "caption_candidates", 2)
+    service = rig.service()
+
+    class Judge:
+        async def score(self, _analysis: Any, caption: str, *_args: Any, **_kwargs: Any) -> JudgeVerdict:
+            return JudgeVerdict(1, "", "invented_sound") if "email" in caption else JudgeVerdict(4, "")
+
+    service.ai_service._judge = Judge()
+
+    response = await service.analyze_and_caption(IMAGE)
+    cached = await service.analyze_and_caption(IMAGE)
+    rig.trace.take()
+
+    assert response.broken_rules == {"email": "invented_sound"}
+    assert (cached.cached, cached.broken_rules) == (True, None)
 
 
 async def test_regenerate_without_a_usable_caption_keeps_the_stored_captions(rig: Rig) -> None:

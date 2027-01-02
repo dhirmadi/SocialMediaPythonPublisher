@@ -118,8 +118,14 @@ class FakeJudge:
     score ``default``.
     """
 
-    def __init__(self, outcomes: dict[str, int | BaseException] | None = None, default: int = 3) -> None:
+    def __init__(
+        self,
+        outcomes: dict[str, int | BaseException] | None = None,
+        default: int = 3,
+        rules: dict[str, str] | None = None,
+    ) -> None:
         self.outcomes = dict(outcomes or {})
+        self.rules = rules or {}
         self.default = default
         self.calls: list[dict[str, Any]] = []
 
@@ -144,7 +150,8 @@ class FakeJudge:
             if marker in caption:
                 if isinstance(outcome, BaseException):
                     raise outcome
-                return JudgeVerdict(score=outcome, reason=REASON_MARKER)
+                rule = next((name for mark, name in self.rules.items() if mark in caption), None)
+                return JudgeVerdict(score=outcome, reason=REASON_MARKER, rule=rule)
         return JudgeVerdict(score=self.default, reason=REASON_MARKER)
 
 
@@ -523,6 +530,76 @@ async def test_selection_log_has_counts_only(monkeypatch: pytest.MonkeyPatch, ca
         assert marker not in text, marker
     for example in VOICE:
         assert example not in text
+
+
+async def test_kept_caption_that_breaks_a_rule_is_reported(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """PUB-139 AC2/AC3: the kept captions' own rules are reported, and all rejections are counted by name."""
+    _set_candidates(monkeypatch, 3)
+    kept = {"telegram": "Judgeone Soundrule kept telegram.", "email": "Clean kept email."}
+    worse = {"telegram": "Judgeone Framerule worse telegram.", "email": "Imagine qzworse email."}
+    unnamed = {"telegram": "Judgeone unnamed telegram.", "email": "Judgeone Framerule email."}
+    fake = FakeOpenAI(script=[_reply(**c) for c in (worse, kept, unnamed)])
+    judge = FakeJudge({"Judgeone": 1}, rules={"Soundrule": "invented_sound", "Framerule": "frame_word"})
+    reported: list[dict[str, str]] = []
+
+    with caplog.at_level(logging.INFO):
+        captions, *_ = await _service(monkeypatch, fake, judge=judge).create_multi_caption_pair_from_analysis(
+            ANALYSIS, SPECS, on_broken_rules=reported.append
+        )
+
+    assert captions == kept
+    assert reported == [{"telegram": "invented_sound"}]
+    line = _events(caplog, "caption_candidates_selected")[0]
+    assert line["rejected_rules"] == {"frame_word": 2, "invented_sound": 1, "invites_viewer": 1, "unknown": 1}
+
+
+async def test_kept_caption_that_the_text_check_rejected_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_candidates(monkeypatch, 2)
+    drafts = [{"telegram": f"Imagine draft {n}.", "email": f"Clean email {n}."} for n in (1, 2)]
+    fake = FakeOpenAI(script=[_reply(**d) for d in drafts])
+    reported: list[dict[str, str]] = []
+
+    await _service(monkeypatch, fake, judge=FakeJudge()).create_multi_caption_pair_from_analysis(
+        ANALYSIS, SPECS, on_broken_rules=reported.append
+    )
+
+    assert reported == [{"telegram": "invites_viewer"}]
+
+
+async def test_nothing_is_reported_when_a_draft_passes(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _set_candidates(monkeypatch, 2)
+    bad = {"telegram": "Judgeone telegram.", "email": "Judgeone email."}
+    good = {"telegram": "Clean telegram.", "email": "Clean email."}
+    fake = FakeOpenAI(script=[_reply(**bad), _reply(**good)])
+    reported: list[dict[str, str]] = []
+
+    with caplog.at_level(logging.INFO):
+        await _service(monkeypatch, fake, judge=FakeJudge({"Judgeone": 1})).create_multi_caption_pair_from_analysis(
+            ANALYSIS, SPECS, on_broken_rules=reported.append
+        )
+
+    assert reported == []
+
+
+async def test_caption_filled_from_another_draft_reports_its_own_rule(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The kept draft has no email; the one that fills it broke a rule."""
+    _set_candidates(monkeypatch, 2)
+    first = {"telegram": "Clean first telegram.", "email": ""}
+    second = {"telegram": "Judgeone telegram.", "email": "Judgeone Framerule email."}
+    fake = FakeOpenAI(script=[_reply(**first), _reply(**second)])
+    judge = FakeJudge({"Judgeone": 1}, rules={"Framerule": "frame_word"})
+    reported: list[dict[str, str]] = []
+
+    captions, *_ = await _service(monkeypatch, fake, judge=judge).create_multi_caption_pair_from_analysis(
+        ANALYSIS, SPECS, on_broken_rules=reported.append
+    )
+
+    assert captions == {"telegram": first["telegram"], "email": second["email"]}
+    assert reported == [{"email": "frame_word"}]
 
 
 # --- AC6 ------------------------------------------------------------------------------

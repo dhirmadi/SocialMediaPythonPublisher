@@ -1674,6 +1674,21 @@
       }
     }
 
+    // PUB-139: the rule names of services/caption_judge.py in plain words.
+    const BROKEN_RULES = {
+      invites_viewer: "invites the viewer",
+      invented_sound: "invented sound",
+      invented_detail: "invented detail",
+      photographer_acts: "photographer acts",
+      frame_word: 'uses the word "frame"',
+      unusable: "not usable",
+    };
+
+    function brokenRulesNote(broken) {
+      const parts = Object.entries(broken || {}).map(([p, rule]) => `${platformLabel(p)} (${BROKEN_RULES[rule] || "rule not named"})`);
+      return parts.length ? ` No draft passed every rule. Check ${parts.join(", ")}.` : "";
+    }
+
     function apiAnalyze(forceRefresh = false) {
       const opts = {
         busy: forceRefresh ? "Regenerating caption…" : "Analyzing image…",
@@ -1695,7 +1710,8 @@
           tags: data.tags
         };
         setDetails(`<div><strong>Analysis:</strong></div><pre><code>${escapeHtml(JSON.stringify(meta, null, 2))}</code></pre>`);
-        setActivity(data.cached ? "Caption served from cache." : "Analysis complete; caption generated.");
+        const done = data.cached ? "Caption served from cache." : "Analysis complete; caption generated.";
+        setActivity(done + brokenRulesNote(data.broken_rules));
       });
     }
 

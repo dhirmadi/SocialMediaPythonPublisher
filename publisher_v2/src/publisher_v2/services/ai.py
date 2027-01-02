@@ -14,6 +14,8 @@ import random
 import re
 import sys
 import time
+from collections import Counter
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import httpx
@@ -2004,6 +2006,7 @@ class AIService:
         voice_examples: list[str] | tuple[str, ...] | None = None,
         history_angles: dict[str, list[str | None]] | None = None,
         configured_text: str | None = None,
+        on_broken_rules: Callable[[dict[str, str]], None] | None = None,
     ) -> tuple[dict[str, str], str | None, list[AIUsage], dict[str, str]]:
         """Create per-platform captions from an existing analysis.
 
@@ -2020,6 +2023,10 @@ class AIService:
         ``configured_text``: pass the tenant's configured text when no person will
         review the captions. A caption with a link or @mention that is not in it is
         then rejected. None (the default) skips that check.
+
+        ``on_broken_rules`` (PUB-139): called when a returned caption broke a rule, with
+        platform -> rule name (see ``caption_judge.RULES``). That happens when no draft
+        passes every rule. With one candidate nothing is judged, so it is never called.
 
         A platform is missing from the result when no candidate has a valid caption
         for it.
@@ -2082,9 +2089,11 @@ class AIService:
                 first.usage = functools.reduce(_combine_usages, all_usages, None)
             raise first
 
-        chosen_captions, chosen_angles, judge_usages = await self._select_candidate(
+        chosen_captions, chosen_angles, judge_usages, broken_rules = await self._select_candidate(
             analysis, survivors, history or {}, voice_examples, candidates=n, platforms=list(specs)
         )
+        if broken_rules and on_broken_rules is not None:
+            on_broken_rules(broken_rules)
         _log_caption_similarity(chosen_captions, history or {})
         return chosen_captions, None, all_usages + judge_usages, chosen_angles
 
@@ -2137,7 +2146,7 @@ class AIService:
         *,
         candidates: int,
         platforms: list[str],
-    ) -> tuple[dict[str, str], dict[str, str], list[AIUsage]]:
+    ) -> tuple[dict[str, str], dict[str, str], list[AIUsage], dict[str, str]]:
         """PUB-105 rule gate and selection over the generated candidates.
 
         A platform caption is rejected when empty, when it matches
@@ -2146,7 +2155,8 @@ class AIService:
         candidates are ordered by similarity then index; with none passing, by
         rejected platforms, similarity, index. A platform the candidate has no valid
         caption for counts as rejected, and is filled from the next one that has it.
-        Returns the chosen captions and angles plus every non-None judge usage (AC9).
+        Returns the chosen captions and angles, every non-None judge usage (AC9), and the
+        rule that each rejected caption among the chosen ones broke (PUB-139).
         """
         persona = self.generator.system_prompt
         voice = tuple(voice_examples or ())
@@ -2154,11 +2164,12 @@ class AIService:
         judge_usages: list[AIUsage] = []
 
         # Regex first; the judge sees only what passed it, and is built only if something did.
-        regex_rejected: list[set[str]] = []
+        regex_rejected: list[dict[str, str]] = []
         to_judge: list[dict[str, str]] = []
         for _, captions, _ in survivors:
             passing = {p: text for p, text in captions.items() if text.strip() and not VIEWER_FANTASY_RE.search(text)}
-            regex_rejected.append(set(captions) - set(passing))
+            # The generator drops empty captions, so what is left out here matched the text check.
+            regex_rejected.append({p: "invites_viewer" for p in captions if p not in passing})
             to_judge.append(passing)
         counts["rejected_regex"] = sum(len(rejected) for rejected in regex_rejected)
 
@@ -2171,8 +2182,8 @@ class AIService:
                 counts["judge_failed"] = sum(len(texts) for texts in to_judge)
                 log_json(logger, logging.WARNING, "caption_candidate_judge_failed", error_type=type(exc).__name__)
 
-        async def _judge_one(caption: str) -> bool:
-            """True when the judge rejects ``caption`` (score 1)."""
+        async def _judge_one(caption: str) -> str | None:
+            """The rule ``caption`` broke when the judge rejects it (score 1), else None."""
             try:
                 async with self._rate_limiter:
                     if hasattr(judge, "score_with_usage"):
@@ -2186,25 +2197,28 @@ class AIService:
                     judge_usages.append(exc.usage)
                 counts["judge_failed"] += 1
                 log_json(logger, logging.WARNING, "caption_candidate_judge_failed", error_type=type(exc).__name__)
-                return False
+                return None
             if verdict.score == 1:
                 counts["rejected_judge"] += 1
-                return True
-            return False
+                return verdict.rule or "unknown"
+            return None
 
-        async def _gate(rejected: set[str], texts: dict[str, str]) -> set[str]:
-            """The platforms one candidate has no acceptable caption for."""
+        async def _gate(rejected: dict[str, str], texts: dict[str, str]) -> dict[str, str]:
+            """The broken rule of each caption of one candidate that is not acceptable."""
             if judge is None:
                 return rejected
             verdicts = await asyncio.gather(*(_judge_one(text) for text in texts.values()))
-            return rejected | {p for p, bad in zip(texts, verdicts, strict=True) if bad}
+            return rejected | {p: rule for p, rule in zip(texts, verdicts, strict=True) if rule}
 
-        rejections = await asyncio.gather(
-            *(
-                _gate(rejected | (set(platforms) - set(captions)), texts)
-                for rejected, texts, (_, captions, _) in zip(regex_rejected, to_judge, survivors, strict=True)
-            )
+        broken = await asyncio.gather(
+            *(_gate(rejected, texts) for rejected, texts in zip(regex_rejected, to_judge, strict=True))
         )
+        # A platform without any caption counts as rejected too.
+        rejections = [
+            set(rules) | (set(platforms) - set(captions))
+            for rules, (_, captions, _) in zip(broken, survivors, strict=True)
+        ]
+        rules_by_index = {index: rules for rules, (index, _, _) in zip(broken, survivors, strict=True)}
 
         def _similarity(captions: dict[str, str]) -> float:
             if not captions:
@@ -2219,15 +2233,18 @@ class AIService:
         (chosen_index, best_captions, best_angles), _ = ranked[0]
         chosen_captions = {p: text for p, text in best_captions.items() if text.strip()}
         chosen_angles = {p: a for p, a in best_angles.items() if p in chosen_captions}
+        chosen_rules = {p: rule for p, rule in rules_by_index[chosen_index].items() if p in chosen_captions}
         for platform in platforms:
             if platform in chosen_captions:
                 continue
             # A caption that passed the gate first, a rejected one only when there is no other.
-            for (_, captions, angles), _ in sorted(ranked[1:], key=lambda item: platform in item[1]):  # noqa: B023
+            for (index, captions, angles), _ in sorted(ranked[1:], key=lambda item: platform in item[1]):  # noqa: B023
                 if captions.get(platform, "").strip():
                     chosen_captions[platform] = captions[platform]
                     if platform in angles:
                         chosen_angles[platform] = angles[platform]
+                    if platform in rules_by_index[index]:
+                        chosen_rules[platform] = rules_by_index[index][platform]
                     break
         log_json(
             logger,
@@ -2237,9 +2254,10 @@ class AIService:
             generated=len(survivors),
             passed=sum(1 for r in rejections if not r),
             chosen=chosen_index,
+            rejected_rules=dict(sorted(Counter(rule for rules in broken for rule in rules.values()).items())),
             **counts,
         )
-        return chosen_captions, chosen_angles, judge_usages
+        return chosen_captions, chosen_angles, judge_usages, chosen_rules
 
     async def aclose(self) -> None:
         """Close both underlying AsyncOpenAI clients (#84).
