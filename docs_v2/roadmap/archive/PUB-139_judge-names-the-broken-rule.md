@@ -6,7 +6,7 @@
 | **Category** | AI |
 | **Priority** | P2 |
 | **Effort** | S |
-| **Status** | In Progress |
+| **Status** | Done |
 | **Dependencies** | PUB-103, PUB-105 |
 
 ## User Story
@@ -48,4 +48,5 @@ With three drafts per photo (PUB-105), the judge rejects drafts that break a per
 
 ## Change Log
 
+- 2027-01-02: In production (v101). Done.
 - 2027-01-01: Created after a read-only check of the judge. On staging its rejections were right; on production the reason could not be seen.

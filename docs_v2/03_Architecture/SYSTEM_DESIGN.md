@@ -1,7 +1,7 @@
 # System Design — Social Media Publisher V2
 
 Version: 2.0
-Last Updated: April 25, 2026
+Last Updated: January 2, 2027
 
 ## 1. Goals and Scope
 - Automate selection, analysis, captioning, and cross‑platform publishing of visual content.
@@ -28,19 +28,19 @@ Non‑Goals (V2):
 - Content analysis with multimodal AI (caption, categories, mood, safety tags)
 - Caption generation with platform‑aware styles and hashtags
 - Post formatting per platform (line breaks, length, media constraints)
-- Parallel publishing (IG/Telegram/Email), success aggregation
-- Archive on success (prevent duplicates)
+- Parallel publishing (Telegram/Email), one recorded outcome per platform
+- Archive once every enabled platform has the post (prevent duplicates)
 - Safe retry, rate‑limit, and logging
 - Web admin UI (FastAPI + static HTML/JS) for curation, upload queue, and library operations (managed storage)
 - Orchestrator integration for runtime config + on-demand credential resolution (multi-tenant)
 
 ## 4. Solution Overview (Narrative)
-1) V2 lists candidate images from the managed storage bucket, de‑duplicates by hash/capabilities, and selects candidates.
+1) V2 lists candidate images from the managed storage bucket, passes over images that every enabled platform already has, and selects candidates.
 2) It obtains a short‑lived URL or streams bytes for analysis (no permanent external hosting).
 3) Vision LLM extracts structured analysis (description, tags, mood, safety + additional aesthetic fields).
-4) Caption generation produces platform-adaptive copy and optional sidecar content; prompts are enriched with bounded analysis context.
-5) Publishers push concurrently; any success counts; failures captured with structured error detail.
-6) On any success and not in debug/preview, the original asset is archived/moved (with sidecars).
+4) Caption generation writes three drafts of platform-adaptive copy. A text check and a judge model reject drafts that break the persona rules, and the best remaining draft is kept. Web Analyze and publish runs share this step (`core/ai_stage.py`).
+5) Publishers push concurrently. Each platform ends as published, failed or unconfirmed; only a failed platform is sent again automatically.
+6) When every enabled platform has the post, and not in debug/preview/dry-publish, the original asset is archived/moved (with sidecars). After a partial publish it stays in the folder.
 7) Logs are structured with correlation IDs and redaction; metering and warnings (e.g., model lifecycle) are emitted when configured.
 
 Web UI path (admin):
@@ -48,12 +48,12 @@ Web UI path (admin):
 2) Operator can upload (managed storage), search/sort/filter, select an image to view details, run analyze/caption, publish, or curate (keep/remove).
 3) While uploads are processing, the UI locks navigation-affecting controls and warns on tab close to avoid abandoning in-flight uploads.
 
-## 5. Technology Choices (2025)
-- Python 3.12, uv (primary workflow; Poetry also supported via `pyproject.toml`)
+## 5. Technology Choices
+- Python 3.12, uv
 - S3-compatible managed storage (e.g., Cloudflare R2 / AWS S3 / MinIO) via adapter
-- AI: OpenAI GPT‑4o / GPT‑4.1 family with vision (OpenAI‑only, MaaS)
+- AI: OpenAI only (MaaS); `gpt-6-luna` is the default for vision, captions and the judge
 - Image processing: Pillow
-- Telegram: python‑telegram‑bot 20+
+- Telegram: python‑telegram‑bot 22.8+
 - Email: SMTP with app passwords
 - Validation: pydantic v2
 - Reliability: tenacity (retries), async rate limiter

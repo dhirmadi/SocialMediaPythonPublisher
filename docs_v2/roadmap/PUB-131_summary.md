@@ -1,7 +1,7 @@
 # PUB-131 — Image Catalog With a Batch Backfill: Implementation Summary (Phases 1 and 2)
 
 **Status:** Phase 1 shipped and the production backfill is done (2026-12-17). Phase 2 (hooks and sync
-after upload) is implemented on `feat/pub-131-phase2`, not yet pushed or merged (2026-12-17). Phase 3
+after upload) merged in #395 (2026-12-17) and is live. Phase 3
 (batch) is parked: the owner decided it is not needed once the backfill completed. The phase-2 section
 is at the end of this file; the sections above describe phase 1.
 **Date:** 2026-12-16

@@ -1,7 +1,7 @@
 # Non‑Functional Requirements — Social Media Publisher V2
 
 Version: 2.1
-Last Updated: April 25, 2026
+Last Updated: January 2, 2027
 
 ## 1. Performance
 
@@ -16,7 +16,7 @@ Last Updated: April 25, 2026
 
 ## 2. Reliability
 - Retries with exponential backoff on transient errors (tenacity decorators)
-- Any‑success archive policy; partial failures recorded
+- An image is archived only when every enabled platform has the post; partial and unconfirmed deliveries are recorded per platform and never sent twice
 - Graceful degradation on non-critical failures
 
 ## 3. Security

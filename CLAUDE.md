@@ -84,6 +84,7 @@ All roles must:
 - Read the relevant roadmap item (`PUB-NNN_slug.md`) before writing code. The spec is the contract — implementation must match.
 - When a spec and the code disagree, **the spec wins** unless the user explicitly says to update the spec.
 - New work requires a roadmap item (even a brief one) before coding starts. Ask the user if no item exists.
+- A shipped item is not finished until `CHANGELOG.md`, the roadmap index and the affected living documents are updated, in its archive pull request. `.claude/rules/docs.md` has the steps.
 - Look for a `PUB-NNN_handoff.md` file — this is the implementation contract prepared by Cursor.
 
 ### Test-driven development (TDD)

@@ -28,9 +28,10 @@ Upload your photos to an S3-compatible bucket (Cloudflare R2). The publisher pic
 | 🤖 | **AI-Generated Captions** | OpenAI Vision analyzes each image; separate models for vision analysis and caption writing optimize cost vs. quality |
 | 🎯 | **Platform-Adaptive** | Captions are tailored per platform — length, tone, hashtags, and formatting rules are all platform-aware |
 | 🗣️ | **Brand Voice Matching** | Feed the AI your writing samples and it matches your personal voice and style |
+| ⚖️ | **Drafts Checked Before Use** | Three caption drafts per photo; a rule check and an AI judge reject drafts that break your persona rules, and the web UI names the broken rule when none passes |
 | 🏷️ | **Smart Hashtags** | Context-aware hashtag generation tuned to each platform's culture |
 | 📦 | **Managed Storage** | Images sourced from Cloudflare R2 (S3-compatible); server-side archive moves keep your folder clean |
-| 🔁 | **Deduplication** | SHA256 content hashing prevents reposting the same image — ever |
+| 🔁 | **Deduplication** | Content hashes and a publish record per platform keep an image from being sent twice, also after a crash or an unclear delivery |
 | 🌐 | **Web Admin UI** | Mobile-first FastAPI interface for browsing, analyzing, curating, and publishing photos |
 | 📤 | **Multi-Platform** | Telegram and Email/FetLife out of the box — Bluesky and Mastodon on the [roadmap](#-roadmap) |
 | ☁️ | **Multi-Tenant** | Designed for the [Platform Orchestrator](https://github.com/dhirmadi/platform-orchestrator) — run multiple independent instances from one deployment |
@@ -48,8 +49,8 @@ flowchart LR
 
     subgraph Pipeline ["Publisher V2 Pipeline"]
         direction LR
-        V["🔍 Vision Analysis\n(GPT-4o)"]
-        C["✍️ Caption Generator\n(GPT-4o-mini)"]
+        V["🔍 Vision Analysis"]
+        C["✍️ Caption Drafts + Judge"]
         P["📤 Publish Engine"]
         V --> C --> P
     end
@@ -164,11 +165,14 @@ publisher_v2/
 ├── src/publisher_v2/
 │   ├── app.py              # CLI entrypoint
 │   ├── config/             # Pydantic v2 config models, loaders, credentials
-│   ├── core/               # Domain models, WorkflowOrchestrator, exceptions
+│   ├── core/               # Domain models, WorkflowOrchestrator, shared AI stage, exceptions
+│   ├── db/                 # Caption history and drafts, publish records, image catalog
 │   ├── services/
-│   │   ├── ai/             # OpenAI Vision analysis + caption generation
+│   │   ├── ai.py           # OpenAI Vision analysis + caption generation
+│   │   ├── caption_judge.py    # Scores caption drafts against the persona rules
 │   │   ├── managed_storage.py  # Cloudflare R2 (S3-compatible) storage
 │   │   └── publishers/     # Telegram, Email/FetLife
+│   ├── tools/              # Image catalog and thumbnail command-line tools
 │   ├── utils/              # Logging, rate limiting, state, image processing
 │   └── web/                # FastAPI app, Auth0 auth, routers, templates
 └── tests/                  # Comprehensive test suite, 85%+ coverage
@@ -203,15 +207,14 @@ Detailed documentation lives in [`docs_v2/`](docs_v2/):
 - **[Specification](docs_v2/02_Specifications/SPECIFICATION.md)** — API contracts, data models
 - **[AI & Prompts](docs_v2/07_AI/AI_PROMPTS_AND_MODELS.md)** — model selection, prompting strategies
 - **[Security & Privacy](docs_v2/04_Security_Privacy/SECURITY_PRIVACY.md)** — secrets, sessions, PII
-- **[Product Roadmap](docs_v2/roadmap/README.md)** — 80+ items tracked, 55+ shipped
+- **[Product Roadmap](docs_v2/roadmap/README.md)** — 120+ items tracked, 100+ shipped
 
 ## 🗺️ Roadmap
 
-The project follows a [spec-driven roadmap](docs_v2/roadmap/README.md) with 80+ tracked items. Current priorities:
+The project follows a [spec-driven roadmap](docs_v2/roadmap/README.md) with 120+ tracked items. Current priorities:
 
 - 🔜 **Bluesky publisher** ([PUB-027](docs_v2/roadmap/PUB-027_bluesky-publisher.md))
 - 🔜 **Mastodon / Fediverse publisher** ([PUB-030](docs_v2/roadmap/PUB-030_mastodon-fediverse-publisher.md))
-- 🔜 **Caption candidate selection** ([PUB-052](docs_v2/roadmap/PUB-052_caption-candidate-selection.md)) — generate multiple candidates and pick the best
 - 🏗️ **Shared-dyno tenant isolation** ([PUB-053](docs_v2/roadmap/PUB-053_shared-dyno-isolation.md))
 
 See the full [roadmap](docs_v2/roadmap/README.md) for the complete backlog and execution order.
