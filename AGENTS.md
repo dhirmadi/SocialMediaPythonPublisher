@@ -43,8 +43,9 @@ Treat `code_v1/` and `docs_v1/` as **archived — never edit**.
 - **When tests fail**: never blindly adjust tests. Check the spec — fix whichever side is wrong.
 - **Backward-compatible**: do not break CLI flags, endpoint contracts, or config semantics unless explicitly asked.
 - **Preview mode is side-effect free**: must never publish, archive, or mutate cache/state.
-- **Secrets**: never hard-code or log tokens/passwords/keys. Use `.env` + INI config.
-- **Web auth**: do not weaken auth; admin requires HTTP auth + server-enforced admin cookie.
+- **Secrets**: never hard-code or log tokens/passwords/keys (see Security rules).
+- **Web auth**: do not weaken auth. Auth0 is the only admin login; `.claude/rules/web-security.md` is the
+  source of truth for the whole model.
 - **Async hygiene**: no blocking work in async paths without `asyncio.to_thread`.
 
 ## Package layout
@@ -53,8 +54,10 @@ Treat `code_v1/` and `docs_v1/` as **archived — never edit**.
 publisher_v2/src/publisher_v2/
 ├── app.py          # CLI entrypoint
 ├── config/         # Pydantic v2 config models, loaders, credentials
-├── core/           # Exceptions, domain models, WorkflowOrchestrator
+├── core/           # Exceptions, domain models, WorkflowOrchestrator, AiStage
+├── db/             # Caption history and drafts, publish records, image catalog
 ├── services/       # AI, storage (Cloudflare R2), publishers (base, email, telegram)
+├── tools/          # Image catalog and thumbnail command-line tools
 ├── utils/          # Captions, images, logging, preview, rate_limit, state
 └── web/            # FastAPI app, auth, routers, templates (single-page vanilla JS)
 ```
@@ -129,7 +132,7 @@ guessing.**
 | DEPLOY | Add/rotate a production secret | | ✓ | User configures the actual secret value; agent never invents or logs one |
 | ARCHIVE | Move a shipped item to `archive/`, update the roadmap index, `CHANGELOG.md` and the affected living docs (`.claude/rules/docs.md`) | ✓ | | Only after REVIEW is APPROVED and quality gates are green |
 | Security | Auth/signing logic changes, admin-cookie or auth-header semantics | | ✓ | Ask before touching `publisher_v2.web.auth` internals |
-| Security | Weakening any check listed in `.cursor/rules/20-web-ui-admin-security.mdc` | | ✓ (refuse by default) | Never do this without an explicit, unambiguous instruction |
+| Security | Weakening any check listed in `.claude/rules/web-security.md` | | ✓ (refuse by default) | Never do this without an explicit, unambiguous instruction |
 | Architecture | Adding an ADR for a significant decision | ✓ | | Recording a decision is low-risk; see `docs_v2/03_Architecture/adr/README.md` |
 | Architecture | Making the underlying decision an ADR would record (new module boundary, new datastore, new heavy framework) | | ✓ | Route through the `architect-reviewer` subagent first |
 
@@ -152,17 +155,19 @@ following are assumed available by name in various commands:
 |------------|---------|
 | GitHub | `/github/commit`, `/product-deploy`, issue tracking referenced throughout `docs_v2/roadmap/` |
 | Heroku | `/experts/heroku`, `/product-deploy` staging/production checks |
-| Auth0 (optional) | `/experts/auth0`, if/when Auth0-based web login is in scope |
+| Auth0 (optional) | `/experts/auth0`, for the Auth0 admin login |
 
 Set these up in your own Cursor/Claude Code MCP config before running the
 commands above; there is no project-level `.cursor/mcp.json` or `.mcp.json`.
 
 ## Security rules
 
-- Never hard-code secrets. Secrets come from `.env` and INI config files.
+- Never hard-code secrets. Secrets come from the environment (`.env` locally, config vars in deployment) or, in orchestrated mode, from the orchestrator.
 - Never log or echo tokens, passwords, API keys.
 - Preview mode must never publish, archive, or mutate cache/state.
-- All mutating web endpoints require auth via `publisher_v2.web.auth`.
+- All mutating web endpoints require auth via `publisher_v2.web.auth`. Image, library and voice-profile routes call
+  `require_admin`: the admin cookie, which only the Auth0 callback sets. Bearer and Basic clients pass
+  `require_auth`, never `require_admin`.
 
 ## Git hygiene
 

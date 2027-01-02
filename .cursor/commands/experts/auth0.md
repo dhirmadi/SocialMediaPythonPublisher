@@ -52,7 +52,7 @@ When answering, you must ground your guidance in:
 2. **This repository’s rules and architecture**
    - V2 is the source of truth (`publisher_v2/**`, `docs_v2/**`); avoid `code_v1/**` and `docs_v1/**`.
    - FastAPI web UI lives under `publisher_v2/src/publisher_v2/web/`.
-   - Admin security is **not optional**: follow `.cursor/rules/20-web-ui-admin-security.mdc` and `publisher_v2.web.auth`.
+   - Admin security is **not optional**: follow `.claude/rules/web-security.md` and `publisher_v2.web.auth`.
    - Secrets must come from environment variables / `.env` (never hard-code; never log secret values).
    - Preview mode is side-effect free; Auth0/admin flows must not weaken that guarantee.
 
@@ -70,7 +70,7 @@ Whenever this command is invoked:
 
 2. **Align with project architecture**
    - Keep FastAPI routes in `publisher_v2.web` **thin** and follow existing patterns.
-   - Keep auth enforcement server-side via `publisher_v2.web.auth` (admin cookie TTL + HTTP auth requirements).
+   - Keep auth enforcement server-side via `publisher_v2.web.auth` (rules: `.claude/rules/web-security.md`; Auth0 is the only admin login).
    - If introducing Auth0-specific helpers, keep them small and colocated with the web/auth layer (avoid new frameworks or deep abstraction).
 
 3. **Design and configuration guidance**

@@ -91,10 +91,10 @@ Whenever this command is invoked:
 3. **Design and configuration guidance**
    - Propose concrete Heroku strategies, such as:
      - How to structure apps and pipelines (staging/production) for Publisher V2.
-     - Recommended config vars and operational settings (web auth, admin TTL, config INI path, preview defaults).
+     - Recommended config vars and operational settings (Auth0, web auth, admin TTL, preview defaults).
      - Recommended add-ons (logs, Postgres only if the feature uses it; avoid adding new data stores by default).
    - Explain **how to configure** the Publisher V2 app on Heroku:
-     - Required env vars (e.g., config path, web auth settings, runtime secrets).
+     - Required env vars (e.g., web auth settings, runtime secrets).
      - Dyno types (web/worker) and how to scale safely.
 
 4. **Implementation guidance**

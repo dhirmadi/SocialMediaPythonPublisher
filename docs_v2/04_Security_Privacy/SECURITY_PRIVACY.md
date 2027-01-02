@@ -4,7 +4,7 @@ Version: 2.0
 Last Updated: April 25, 2026
 
 ## 1. Secrets and Sessions
-- Secrets only in `.env`; never in the repository; never in logs
+- Secrets only in the environment (`.env` locally, config vars in deployment); never in the repository; never in logs
 - Redaction middleware for logs (sk-*, r8_*, bot tokens, passwords)
 - Orchestrator mode: per-tenant secrets are resolved on-demand via the orchestrator credentials endpoint and must never be persisted to disk
 
@@ -17,7 +17,8 @@ Last Updated: April 25, 2026
 - TLS by default; timeouts set; retries with backoff
 - Rate limits per vendor; avoid bans
 - No long‑term public hosting of user images for analysis (use temporary links)
-- Web admin endpoints that mutate state remain protected by HTTP auth + server-enforced admin session TTL (cookie)
+- Image, library and voice-profile endpoints that change state require the admin cookie, which only the Auth0 callback sets and
+  whose lifetime the server enforces; see "Web hardening" below
 
 ## 4. Privacy
 - No PII stored beyond what user provides (sender/recipient email)
@@ -26,14 +27,16 @@ Last Updated: April 25, 2026
 
 ## 5. Compliance‑ready Practices
 - Clear separation between secrets and config
-- Automated checks (safety, bandit) in CI/CD (future)
+- CI blocks on dependency advisories (pip-audit), code security (bandit) and secrets (TruffleHog, detect-secrets)
 
 ## Web hardening (#91, Audit 2026-09)
 
 - **Auth model (SEC-3, decision b):** browser admin sessions authenticate via the signed,
   tenant/host-bound `pv2_admin` cookie; machine clients via Bearer/Basic headers. A valid cookie
   alone satisfies `require_auth` by default; `WEB_REQUIRE_HEADER_AUTH_WITH_COOKIE=1` opts into
-  requiring header auth in addition to the cookie when a header backend is configured.
+  requiring header auth in addition to the cookie when a header backend is configured. Only the Auth0
+  callback sets the cookie. Bearer/Basic clients pass `require_auth` but never `require_admin`, so they
+  have no admin rights. A tenant without Auth0 settings has no admin login.
 - **CSP & transport (SEC-8):** `script-src 'self' 'nonce-<per-request>'` (no inline-script
   allowance); `connect-src 'self' https:` (the Full Size control fetches per-tenant presigned
   storage URLs); HSTS (`max-age=31536000; includeSubDomains`) whenever `WEB_SECURE_COOKIES` is

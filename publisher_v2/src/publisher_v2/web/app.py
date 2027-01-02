@@ -490,9 +490,9 @@ def verify_view_permissions(
     """Enforce permission policy for viewing images (list, details, random, thumbnails).
 
     Policy:
-      - If FEATURE_AUTO_VIEW=true (default for local/dev), allow public access.
-      - If FEATURE_AUTO_VIEW=false (default for prod/cloud), require Admin mode.
+      - If FEATURE_AUTO_VIEW=false (the default), require Admin mode.
         - If Admin is not configured, fail closed (503).
+      - If FEATURE_AUTO_VIEW=true, allow public access.
     """
     features = service.config.features
     # Check if public view is allowed

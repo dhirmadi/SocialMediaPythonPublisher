@@ -81,7 +81,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-057 | Config | [Delete Dead Settings and Config Paths That Never Run](PUB-057_configuration-consolidation.md) | P1 | M | PUB-138, PUB-058 | Proposal |
 | PUB-058 | Foundation | [One Caption Path and Less Dead Code in the Workflow](archive/PUB-058_workflow-stages-and-layering.md) | P2 | M | PUB-054, PUB-105 (all Done) | Done |
 | PUB-059 | Web UI | [Web Route, Publisher and Service Duplication Cleanup](PUB-059_web-factory-and-typed-captions.md) | P2 | M | PUB-058 | Proposal |
-| PUB-060 | Foundation | [Test and Docs Hygiene](PUB-060_test-and-docs-hygiene.md) | P2 | M | PUB-057, PUB-058, PUB-124 | Proposal |
+| PUB-060 | Foundation | [Test and Docs Hygiene](PUB-060_test-and-docs-hygiene.md) | P2 | M | PUB-057, PUB-058, PUB-124 (Done) | Proposal |
 | PUB-061 | Foundation | [Storage-Ops Drain Deadline — Stop Under-Billing a Slow-but-Alive Orchestrator](archive/PUB-061_storage-ops-drain-deadline.md) | P2 | XS | PUB-047 | Done |
 | PUB-062 | Foundation | [Drain-Only Request Timeout — Deliver Batches a Slow Orchestrator Can Still Answer](PUB-062_drain-request-timeout.md) | P2 | XS | PUB-061 | Deferred |
 | PUB-063 | Foundation | [Distinguish "absent" from "could not tell" in head_object](archive/PUB-063_head-object-fail-open.md) | P1 | S | PUB-048 | Done |
@@ -132,7 +132,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-118 | Ops | [Database and Migration Operational Safety](PUB-118_database-operational-safety.md) | P2 | S | PUB-077, Hetzner cutover | Proposal |
 | PUB-119 | Storage | [Lightroom Sync Recovers From a Stale Lock](PUB-119_migration-and-sync-tool-safety.md) | P1 | S | — | Proposal |
 | PUB-121 | Web UI | [Admin UI Meets WCAG 2.2 AA](PUB-121_admin-ui-accessibility.md) | P2 | M | PUB-120 (Done), PUB-128 (frontend split) | Proposal |
-| PUB-124 | Foundation | [Documentation Matches the Code](PUB-124_documentation-accuracy.md) | P1 | S | — | Proposal |
+| PUB-124 | Foundation | [Documentation Matches the Code](archive/PUB-124_documentation-accuracy.md) | P1 | S | — | Done |
 | PUB-125 | Foundation | [Strict Typing and a Wider Lint Rule Set](PUB-125_static-analysis-strictness.md) | P2 | M | — | Proposal |
 | PUB-127 | Foundation | [Remove Dead Files and Code Not Owned by Another Item](PUB-127_repository-hygiene-and-dead-code.md) | P2 | S | — | Proposal |
 | PUB-128 | Foundation | [Split the Oversized Modules Not Covered Elsewhere](PUB-128_module-decomposition.md) | P3 | L | PUB-056, PUB-058, PUB-120 (all Done) | Proposal |
@@ -169,7 +169,7 @@ Security hardening that is not published yet is planned separately.
 
 | Step | Items | Why here |
 |------|-------|----------|
-| 1. Gates | [PUB-078](PUB-078_ci-security-gate-cleanup-batch.md), [PUB-124](PUB-124_documentation-accuracy.md), first part of [PUB-125](PUB-125_static-analysis-strictness.md) | Every later change passes through them |
+| 1. Gates | [PUB-078](PUB-078_ci-security-gate-cleanup-batch.md), first part of [PUB-125](PUB-125_static-analysis-strictness.md) | Every later change passes through them |
 | 2. Lifecycle and operations | [PUB-083](PUB-083_tenant-factory-shutdown-race.md), then [PUB-053](PUB-053_shared-dyno-isolation.md); [PUB-119](PUB-119_migration-and-sync-tool-safety.md); after the database move [PUB-077](PUB-077_db-pool-budget.md), then [PUB-118](PUB-118_database-operational-safety.md) | The pool is sized against the limit of the new database |
 | 3. Structure | [PUB-138](PUB-138_one-storage-protocol-and-library-router.md), [PUB-057](PUB-057_configuration-consolidation.md), [PUB-059](PUB-059_web-factory-and-typed-captions.md), [PUB-127](PUB-127_repository-hygiene-and-dead-code.md), backend part of [PUB-128](PUB-128_module-decomposition.md), rest of PUB-125 | Refactor after behaviour has stopped changing |
 | 4. Interface | Frontend split of PUB-128, then [PUB-121](PUB-121_admin-ui-accessibility.md) | Split before the accessibility work |

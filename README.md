@@ -9,7 +9,7 @@
 [![Security](https://github.com/dhirmadi/SocialMediaPythonPublisher/actions/workflows/security-scan.yml/badge.svg)](https://github.com/dhirmadi/SocialMediaPythonPublisher/actions/workflows/security-scan.yml)
 [![uv](https://img.shields.io/badge/uv-package%20manager-de5fe9?logo=uv)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/badge/ruff-linter%20%26%20formatter-d7ff64?logo=ruff&logoColor=black)](https://github.com/astral-sh/ruff)
-[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
 </div>
 
@@ -33,7 +33,7 @@ Upload your photos to an S3-compatible bucket (Cloudflare R2). The publisher pic
 | 📦 | **Managed Storage** | Images sourced from Cloudflare R2 (S3-compatible); server-side archive moves keep your folder clean |
 | 🔁 | **Deduplication** | Content hashes and a publish record per platform keep an image from being sent twice, also after a crash or an unclear delivery |
 | 🌐 | **Web Admin UI** | Mobile-first FastAPI interface for browsing, analyzing, curating, and publishing photos |
-| 📤 | **Multi-Platform** | Telegram and Email/FetLife out of the box — Bluesky and Mastodon on the [roadmap](#-roadmap) |
+| 📤 | **Multi-Platform** | Telegram and Email/FetLife out of the box |
 | ☁️ | **Multi-Tenant** | Designed for the [Platform Orchestrator](https://github.com/dhirmadi/platform-orchestrator) — run multiple independent instances from one deployment |
 | 🔒 | **Secure by Default** | Auth0 login, signed admin cookies, structured logging with secret redaction |
 | 👁️ | **Safe Preview Mode** | Full dry-run with zero side effects — see exactly what would be published without touching anything |
@@ -58,13 +58,11 @@ flowchart LR
     subgraph Platforms
         TG[Telegram]
         EM[Email / FetLife]
-        BS[Bluesky 🔜]
-        MA[Mastodon 🔜]
     end
 
     ST --> V
     WEB --> V
-    P --> TG & EM & BS & MA
+    P --> TG & EM
 
     style Pipeline fill:#1a1a2e,stroke:#16213e,color:#e0e0e0
     style Sources fill:#0f3460,stroke:#16213e,color:#e0e0e0
@@ -213,15 +211,19 @@ Detailed documentation lives in [`docs_v2/`](docs_v2/):
 
 The project follows a [spec-driven roadmap](docs_v2/roadmap/README.md) with 120+ tracked items. Current priorities:
 
-- 🔜 **Bluesky publisher** ([PUB-027](docs_v2/roadmap/PUB-027_bluesky-publisher.md))
-- 🔜 **Mastodon / Fediverse publisher** ([PUB-030](docs_v2/roadmap/PUB-030_mastodon-fediverse-publisher.md))
-- 🏗️ **Shared-dyno tenant isolation** ([PUB-053](docs_v2/roadmap/PUB-053_shared-dyno-isolation.md))
+- **Stricter checks** in CI ([PUB-078](docs_v2/roadmap/PUB-078_ci-security-gate-cleanup-batch.md),
+  [PUB-125](docs_v2/roadmap/PUB-125_static-analysis-strictness.md))
+- **Shared-dyno tenant isolation** ([PUB-083](docs_v2/roadmap/PUB-083_tenant-factory-shutdown-race.md), then
+  [PUB-053](docs_v2/roadmap/PUB-053_shared-dyno-isolation.md))
+- **Simpler structure**, starting with one storage interface
+  ([PUB-138](docs_v2/roadmap/PUB-138_one-storage-protocol-and-library-router.md))
 
 See the full [roadmap](docs_v2/roadmap/README.md) for the complete backlog and execution order.
 
 ## 🤝 Contributing
 
-Contributions are welcome! This project uses a **spec-driven, test-first** workflow:
+Contributions are welcome! Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the full steps. This project uses a
+**spec-driven, test-first** workflow:
 
 1. **Check the [roadmap](docs_v2/roadmap/README.md)** — your idea might already be tracked
 2. **[Open an issue](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues)** to discuss the change before writing code
@@ -241,4 +243,4 @@ Contributions are welcome! This project uses a **spec-driven, test-first** workf
 
 ## 📄 License
 
-This project is licensed under the **GNU General Public License v3.0** — see the [LICENSE](LICENSE) file for details.
+This project is licensed under the **GNU General Public License v3.0 or later** (GPL-3.0-or-later) — see the [LICENSE](LICENSE) file for details.

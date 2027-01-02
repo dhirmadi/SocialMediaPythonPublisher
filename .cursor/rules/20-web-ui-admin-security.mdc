@@ -9,15 +9,21 @@ alwaysApply: false
 
 ## Web UI & admin/security rules (do not regress)
 
+`.claude/rules/web-security.md` is the source of truth for the login and security model. Read it before any
+change to routes, auth or cookies; this file is a summary.
+
 ### Entry point & layering
 - `publisher_v2.web.app` hosts the FastAPI app and routes; keep routes thin and delegate to existing services/orchestrator.
 - The UI is a **single-page** template: `publisher_v2.web.templates.index.html` (vanilla JS + CSS, no build toolchain).
 
 ### Admin visibility & protections
 - Admin-only controls (analyze, publish, status/admin panels) must **not be visible** to non-admin users; hide entirely rather than disable.
-- Admin mode requires **both**:
-  - HTTP auth (`WEB_AUTH_TOKEN` Bearer or `WEB_AUTH_USER`/`WEB_AUTH_PASS` Basic), and
-  - an active admin cookie managed by `publisher_v2.web.auth` (e.g., `pv2_admin`).
+- Admin mode is the signed admin cookie `pv2_admin`, bound to tenant and host. Only the Auth0 callback sets it.
+- Auth0 is the only admin login. Never add another one.
+- Bearer (`WEB_AUTH_TOKEN`) and Basic (`WEB_AUTH_USER`/`WEB_AUTH_PASS`) clients pass `require_auth`, never
+  `require_admin`, so they cannot analyze, publish, keep, remove or delete.
+- `WEB_REQUIRE_HEADER_AUTH_WITH_COOKIE=1` additionally requires header auth next to the cookie, when a
+  header backend is configured.
 - Admin cookie TTL is enforced server-side via `WEB_ADMIN_COOKIE_TTL_SECONDS` (clamped 60–3600s).
 - The server is the source of truth: `/api/admin/status` and 401/403 must clear admin state client-side.
 
