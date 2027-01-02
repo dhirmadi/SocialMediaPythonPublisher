@@ -127,7 +127,7 @@ guessing.**
 | DEPLOY | Deploy to staging | ✓ | | Staging is a test environment |
 | DEPLOY | Deploy/promote to production | | ✓ | User must review the deploy checklist and explicitly approve |
 | DEPLOY | Add/rotate a production secret | | ✓ | User configures the actual secret value; agent never invents or logs one |
-| ARCHIVE | Move a shipped item to `archive/`, update README + CHANGELOG | ✓ | | Only after REVIEW is APPROVED and quality gates are green |
+| ARCHIVE | Move a shipped item to `archive/`, update the roadmap index, `CHANGELOG.md` and the affected living docs (`.claude/rules/docs.md`) | ✓ | | Only after REVIEW is APPROVED and quality gates are green |
 | Security | Auth/signing logic changes, admin-cookie or auth-header semantics | | ✓ | Ask before touching `publisher_v2.web.auth` internals |
 | Security | Weakening any check listed in `.cursor/rules/20-web-ui-admin-security.mdc` | | ✓ (refuse by default) | Never do this without an explicit, unambiguous instruction |
 | Architecture | Adding an ADR for a significant decision | ✓ | | Recording a decision is low-risk; see `docs_v2/03_Architecture/adr/README.md` |

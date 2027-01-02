@@ -6,7 +6,7 @@
 | **Category** | AI |
 | **Priority** | P2 |
 | **Effort** | L |
-| **Status** | In Progress (phase 1 live, backfill done; phase 2 open; phase 3 parked) |
+| **Status** | In Progress (phases 1 and 2 live; phase 3, batch, parked) |
 | **Dependencies** | Production vision model is gpt-6-luna (orchestrator AI_05); PUB-129 for local defaults |
 
 ## User Story

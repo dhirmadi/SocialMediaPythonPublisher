@@ -6,7 +6,7 @@
 | **Category** | AI |
 | **Priority** | P2 |
 | **Effort** | S |
-| **Status** | Not Started |
+| **Status** | Done |
 | **Dependencies** | PUB-025 (Done — Platform-Adaptive Captions), PUB-041 (Done — `build_analysis_context`) |
 
 ## User Story

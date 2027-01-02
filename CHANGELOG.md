@@ -7,6 +7,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added - PUB-139: The Judge Names the Rule a Caption Breaks (v101, 2027-01-02)
+- **Log:** `caption_judge_scored` holds the broken rule and `caption_candidates_selected` a count per rule (`rejected_rules`), from a fixed list of names; no caption text or reason is logged
+- **Analyze:** the answer has `broken_rules` when no draft passed every rule, and the page names the platform and the rule in the activity line
+- **Judge:** the scoring rules are unchanged, but the new request text makes it slightly stricter: 13 to 14 rejections per 48 captions against 11 to 12
+
+### Changed - PUB-058: One Analyze, Caption and Sidecar Step (v99 and v100, 2027-01-01 and 2027-01-02)
+- **Shared step:** publish runs and web Analyze both use `AiStage` in `core/ai_stage.py`; before, each had its own copy
+- **Regenerate:** keeps the captions stored with the image when no new caption is usable; before, they were lost
+- **Removed:** the similarity gate that wrote a caption again when it was close to an earlier one, the single-platform caption and SD call, and other code that never ran. Similarity is still logged
+- **Settings without effect:** `sd_caption_single_call_enabled`, `sd_caption_model`, `sd_caption_system_prompt` and `sd_caption_role_prompt` are still accepted
+- **Tests:** the order of log events and client calls of both paths is recorded
+
+### Fixed - PUB-120: The Admin Page Keeps Every Action on Its Own Photo (v94 and v98, 2026-12-28 and 2027-01-01)
+- **One image request at a time:** while Analyze, Publish or another action runs, the page does not move to another photo, so a caption cannot land on the wrong one
+- **Search:** the newest library search wins; a late answer to an older one is ignored
+- **Bulk delete:** more than 20 photos are deleted at a pace the server allows; a name that is moved, deleted or uploaded meanwhile leaves the queue
+- **Review mode:** the position moves only when a photo has loaded
+- **Removed:** the voice profile panel, which was never shown; its endpoints are unchanged
+
+### Changed - Dependencies: FastAPI 0.170 and Telegram 22.8 (v96 and v97, 2026-12-31 and 2027-01-01)
+- **Upgrades:** `python-telegram-bot` 22.8, `fastapi` 0.170.9, `starlette` 1.11.2, `uvicorn` 0.58.0, `authlib` 1.10.0, `boto3` 1.45.11; `httpx` goes back to 0.28.1, the newest version that the Telegram library accepts
+- **`HEAD` requests:** answered with the status of `GET` instead of 405, and with the right tenant; `/auth/callback` and routes that change something still answer 405
+- **CI:** the TruffleHog version matches its action again, and a test compares the two
+
+### Changed - PUB-054: The Publish Record Is Reliable per Tenant (v95, 2026-12-31)
+- **Database required:** in orchestrated mode the web app and the CLI refuse to start without `DATABASE_URL`; the posted-state file is no longer used there
+- **Nothing left:** automatic runs pass over images that every platform already has; when none remains the outcome is `nothing_left_to_publish` and the CLI exits with 3
+- **Publish date:** finishing an image without sending anything no longer changes its publish date in the catalog
+
+### Changed - PUB-110: Publish Responses Tell What Happened (v93, 2026-12-27)
+- **Publish answer:** new fields `partial`, `error` and `delivery`, and `status` and `retryable` per platform; the page stays on the image after a partial publish
+- **Unconfirmed deliveries:** an admin answers "It arrived" or "Send again" on the page (`POST /api/images/{filename}/delivery`)
+- **`platforms` in the request:** a list that is not exactly the enabled set gets 400; before, it was ignored
+- **Status codes:** follow the type of the error: 404, 502, 503 or 500
+
+### Fixed - PUB-109: No Second Post After an Unclear Delivery (v92, 2026-12-27)
+- **Outcomes:** every send ends as published, failed or unknown, and the record is marked before the send; only a certain failure is sent again automatically
+- **Archiving:** an image is archived only when every enabled platform has the post
+- **Telegram:** one client per publish, with its own timeouts in `service_limits.yaml`
+
+### Changed - PUB-126: A Test Suite That Cannot Pass Silently (2026-12-27)
+- **Guards:** a test fails when it uses the network, raises an unlisted warning or runs longer than 60 seconds; branch coverage counts
+- Tests only; nothing to deploy
+
+### Fixed - PUB-107: Managed Storage Never Overwrites or Half-Moves an Image (v91, 2026-12-27)
+- **Keep, remove and archive:** a taken name gets a number (`image-2.jpg`) instead of being overwritten
+- **Order:** every copy comes before the first delete, and a repeated move reuses the copy it left
+- **Shared captions:** a caption file that another image with the same stem uses stays
+- **Conflicts:** a second action on the same image gets 409; library answers carry `X-Conflict-Reason`
+
+### Removed - PUB-056: Dropbox Backend (v90 and v91, 2026-12-25 and 2026-12-27)
+- **Breaking:** managed storage is the only backend. `STORAGE_PROVIDER` may be unset or `managed`; any other value stops startup. The migration tool is last available at `a7c06cd`
+- **Storage calls:** one helper with one retry layer of three attempts; every storage error becomes `StorageError`
+- **Kept:** the field names `dropbox_file_id`, `dropbox_rev` and `dropbox_content_hashes`, so that old sidecars and state still load
+
+### Fixed - PUB-137: List Replies Stored as Plain Text (v89, 2026-12-24)
+- **Sidecar:** a vision reply that is a list for a text field, such as `color_palette`, is stored as text, and lists already on disk are read without a warning
+
+### Fixed - PUB-063 and PUB-136: Safe and Clear Uploads (v88, 2026-12-24)
+- **Upload and move:** answer 503 and write nothing when storage cannot confirm whether the name exists; before, a storage fault could overwrite an image
+- **Upload queue:** each failed row shows its reason; a photo that already exists has no Retry button
+
+### Changed - PUB-079 and CI: Dependabot Scope and Nightly Eval (2026-12-22)
+- **Dependabot:** leaves the archived V1 tree alone; the `pip` entry is gone, `uv` covers the project
+- **Nightly caption eval:** only reports, and opens one issue after two failures of the same kind in a row
+- No application code; nothing to deploy
+
 ### Changed - PUB-123: JSON Log Lines and One ID per Request
 - **Log format:** every line the app writes after startup is one JSON object (`timestamp`, `level`, `logger`, `message`, the event's fields, `correlation_id`, `traceback`). Anything that parses the old `time - name - LEVEL - {json}` layout needs adjusting
 - **Request ID:** taken from a safe `X-Request-ID` or generated, returned in `X-Correlation-ID`, and carried into the workflow, caption history and orchestrator calls
@@ -90,6 +157,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Outcome:** if the retry also fails, web Analyze returns an error and writes nothing, and publish posts nothing unless the operator supplied a caption for every target, in which case those captions go out without alt text or tags
 - **Metering:** tokens of failed vision calls are still metered, combined across the fallback
 - Closes #388
+
+### Added - PUB-131: Image Catalog (v72, 2026-12-17)
+- **Catalog:** `pv2_image_catalog` (migration 007) holds one vision analysis, closed labels and image features per image; `tools/catalog.py` fills it
+- **Kept current:** Analyze, publish, keep, remove, move, delete and uploads update it; a failed catalog write never fails the action
+- **Not built:** the batch phase, which was not needed after the backfill of 2,424 images
 
 ### Changed - PUB-130: Emailed Images Capped at 2048 px Wide
 - **Email variant:** the email publisher gets a downsized variant like Telegram does, capped at 2048 px wide after EXIF orientation; aspect ratio and source format are kept, and an image already within the limit is sent unchanged
@@ -288,6 +360,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`dependency_file_not_resolvable`, tracked separately as PUB-076) — proof the file-fetch abort is
   gone. Eight Python dependency PRs opened within three minutes, restoring the weekly-PR metric
   PUB-055 had claimed but could not deliver for Python packages
+
+### Fixed - PUB-047 and PUB-061: Storage, Metering and Database Waits Are Bounded (2026-09-21)
+- **Storage:** transient R2 errors are retried, and a listing no longer pays for nested folders
+- **Metering:** usage is sent in the background, so a slow orchestrator does not delay Analyze; one attempt of at most 8 seconds
+- **Database:** connection, command and claim time limits; a run that cannot reach the publish records publishes nothing
+
+### Security - PUB-048: Auth and Library Uniformity (2026-09-21)
+- **Strict mode:** `WEB_REQUIRE_HEADER_AUTH_WITH_COOKIE=1` holds on every admin route; the CSRF exemption needs a header that verifies; the API docs pages are off
+- **Library:** move takes a `source_folder` and refuses a move onto itself; upload refuses an existing name unless `overwrite` is set; delete accepts only listed images
+
+### Security - PUB-065: Dependency Security Upgrades (2026-09-21)
+- **Upgrades:** the packages behind 98 known advisories, `authlib` and `cryptography` among them, so that the audit in CI can block
 
 ### Changed - PUB-051: Caption Prompt and Register Repair
 - Structure-directive rotation replaced by a content-angle pool (`CONTENT_ANGLES`) rotated least-recently-used over a new stored `angle` column (`pv2_caption_history.angle`, additive Alembic migration 004); platforms in one call get distinct angles while the pool allows; the similarity-gate retry never reuses the rejected angle
