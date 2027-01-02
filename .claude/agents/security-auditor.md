@@ -14,13 +14,14 @@ compliance — that's `code-reviewer`'s job. You look for exactly these classes 
 ## What you check
 
 1. **Secrets**: grep the diff (and, if invoked on a whole module, the module) for anything that
-   looks like a hard-coded token, password, API key, or credential. Secrets belong in `.env` or
-   INI config, resolved through `publisher_v2.config`, never inline in source.
+   looks like a hard-coded token, password, API key, or credential. Secrets come
+   from the environment or the orchestrator, resolved through `publisher_v2.config`, never inline in source.
 2. **Logging leaks**: any `log_json`/`print`/exception message that could echo a secret, token,
    Authorization header, or full credential object.
 3. **Web auth** (`publisher_v2/web/**`): every mutating endpoint (POST/PUT/PATCH/DELETE) must be
-   protected via `publisher_v2.web.auth` (`WEB_AUTH_TOKEN` Bearer or `WEB_AUTH_USER`/`WEB_AUTH_PASS`
-   Basic) plus the server-enforced `pv2_admin` cookie TTL where applicable. Flag any new endpoint
+   protected via `publisher_v2.web.auth`, as `.claude/rules/web-security.md` describes: `require_admin` (the
+   `pv2_admin` cookie, set only by the Auth0 callback) on image, library and voice-profile routes; Bearer/Basic clients pass
+   `require_auth` only. Flag any new endpoint
    that skips this, and any change that loosens an existing check (widened cookie TTL, auth
    bypass for a "just this once" code path, a new unauthenticated route).
 4. **Preview-mode safety**: preview mode (`--preview` / equivalent web action) must never publish

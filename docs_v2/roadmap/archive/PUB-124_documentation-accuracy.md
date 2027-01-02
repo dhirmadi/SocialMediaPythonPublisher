@@ -6,7 +6,7 @@
 | **Category** | Foundation |
 | **Priority** | P1 |
 | **Effort** | S |
-| **Status** | Proposal |
+| **Status** | Done |
 | **Dependencies** | — |
 
 ## User Story
@@ -59,8 +59,22 @@ Takes the AGENTS.md, SECURITY.md and README docs scope that was PUB-060's old AC
 - Source: full code review of 2026-12-05 at commit `636cb9a`. Paths are relative to `publisher_v2/src/publisher_v2/` unless they start at the repo root; line numbers are from that commit.
 - PUB-060
 
+## Delivered
+
+Checked against the files of 2027-01-02 before the work started. Tests: `publisher_v2/tests/test_docs_consistency.py`.
+
+- CONTRIBUTING, SECURITY and `.cursorrules` are rewritten short; `.github/DEVELOPMENT.md` is a pointer.
+- `.github/DOCUMENTATION_GUIDE.md` is deleted: it described folders that do not exist. `.claude/rules/docs.md` holds the
+  rules for documents.
+- Also corrected, not in the Problem list: the admin model in `.cursor/rules/`, `SECURITY_PRIVACY.md` and the security
+  auditor's instructions, and the README, which still announced the deferred Bluesky and Mastodon publishers.
+- `dotenv.v2.example` no longer offers an admin user name and password, which no code reads, or INI files.
+- `SECURITY.md` no longer promises response times, a hall of fame or a bounty.
+- `AGENTS.md` keeps its tables, because tests compare them with `CLAUDE.md`.
+
 ## Change Log
 
+- 2027-01-02 — Done.
 - 2026-12-05 — SECURITY.md points to GitHub private vulnerability reporting, no email (AC4). Security audit for auth-rule wording.
 - 2026-12-05 — AC2 now requires the link check to run in CI.
 - 2026-12-05 — Added AC6 so every listed contradiction has a criterion.

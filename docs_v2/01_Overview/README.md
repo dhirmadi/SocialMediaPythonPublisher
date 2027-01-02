@@ -16,7 +16,7 @@ Contents:
 - `02_Specifications/ORCHESTRATOR_SERVICE_API_INTEGRATION_GUIDE.md` — Orchestrator service-to-service API integration (when using platform orchestrator)
 - `02_Specifications/ORCHESTRATOR_RUNTIME_CONFIG_SCHEMA_REFERENCE.md` — Canonical orchestrator runtime config schema + GUI validation rules
 - `07_AI/AI_PROMPTS_AND_MODELS.md` — Model choices, prompting strategies, evaluation
-- `05_Configuration/CONFIGURATION.md` — Configuration model (orchestrator-default), env/INI compatibility, validation
+- `05_Configuration/CONFIGURATION.md` — Configuration model (orchestrator-default), environment variables, validation
 - `08_Epics/000_v2_foundation/000_preview_mode/000_feature.md` — Preview mode guarantees (no side effects)
 - `04_Security_Privacy/SECURITY_PRIVACY.md` — Security posture, secrets, sessions, PII, logging
 - `06_NFRs/NFRS.md` — Non‑functional requirements and targets

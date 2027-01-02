@@ -7,7 +7,7 @@
 | **Priority** | P2 |
 | **Effort** | M |
 | **Status** | Proposal |
-| **Dependencies** | PUB-057, PUB-058, PUB-124 |
+| **Dependencies** | PUB-057, PUB-058, PUB-124 (Done) |
 | **Absorbs** | PUB-070 (Starlette TestClient cookie migration — test-suite change, same domain) |
 
 ## User Story

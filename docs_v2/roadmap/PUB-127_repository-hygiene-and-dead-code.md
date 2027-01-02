@@ -16,7 +16,7 @@ As a platform maintainer, I want dead files and code gone, so that nothing misle
 ## Problem
 
 - Tracked `coverage-current.xml` (74%, 2025) is uploaded to Codecov beside the real report.
-- `.flake8`; unused `.browse-modal` CSS and `bodyEl` (`web/templates/index.html`); `SHORT_LIMIT_MAX_TOKENS_MULTI` (`services/ai.py`); `ALLOWED_MIME_TYPES` (`web/routers/library.py`, named only in a docstring); stale `ADMIN_USERNAME`/`ADMIN_PASSWORD` examples in `dotenv.v2.example`; `types-requests` is already gone (PUB-056).
+- `.flake8`; unused `.browse-modal` CSS and `bodyEl` (`web/templates/index.html`); `SHORT_LIMIT_MAX_TOKENS_MULTI` (`services/ai.py`); `ALLOWED_MIME_TYPES` (`web/routers/library.py`, named only in a docstring); the stale `ADMIN_USERNAME`/`ADMIN_PASSWORD` examples are already gone (PUB-124); `types-requests` is already gone (PUB-056).
 - Unread `CaptionHistoryConfig.max_tokens_budget` (`config/static_loader.py`); test-only `verify_curation_folders` and `ensure_folder_exists`.
 - Placeholder author and a `0.1.0` version in `pyproject.toml` that matches neither the released tag (`v1.0.0`) nor `CHANGELOG.md` (2.6.0).
 - `scripts/` copies production code: `_UNUSED_ENV_PLACEHOLDERS`/`_fill_unused_env` exist in both `caption_eval.py` and `caption_sample.py`, and `vision_token_benchmark.py` has its own, drifted vision-JSON-to-`ImageAnalysis` mapper (#283, moved from the superseded PUB-064). The mapper lacks `alt_text`, `distinctive_detail`, `sensory_detail`, `mood_note` and `sd_caption`.

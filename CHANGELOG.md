@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed - PUB-124: The Contributor and Security Documents Match the Code (2027-01-02)
+- **Contributing:** `CONTRIBUTING.md` is short and correct: license GPL-3.0-or-later (it said MIT), working links, the real tools and the 85% coverage gate
+- **Security policy:** reports go through GitHub's private form; only the newest state of `main` is supported; no promised response times
+- **Agent files:** they no longer teach INI configuration or the old admin model; Auth0 is the only admin login
+- **Removed:** `.github/DOCUMENTATION_GUIDE.md`, which described folders that do not exist
+- **Tests:** `test_docs_consistency.py` fails on a broken link, a wrong license or a removed feature in these documents
+
 ### Added - PUB-139: The Judge Names the Rule a Caption Breaks (v101, 2027-01-02)
 - **Log:** `caption_judge_scored` holds the broken rule and `caption_candidates_selected` a count per rule (`rejected_rules`), from a fixed list of names; no caption text or reason is logged
 - **Analyze:** the answer has `broken_rules` when no draft passed every rule, and the page names the platform and the rule in the activity line

@@ -15,7 +15,7 @@ Shared rules are also defined in `AGENTS.md` (the universal agent standard). Thi
 - **Small, focused edits**: prefer minimal blast-radius changes and avoid wide refactors unless asked.
 
 ### Safety & secrets
-- **Never hard-code secrets**. Secrets come from `.env` and INI config; never log or echo secret values.
+- **Never hard-code secrets**. Secrets come from the environment (`.env` locally, config vars in deployment) or, in orchestrated mode, from the orchestrator; never log or echo them.
 - **Preview mode is side-effect free**: must never publish externally, archive, or mutate cache/state.
 - **Web auth is not optional**: do not weaken auth; keep mutating endpoints protected per `publisher_v2.web.auth`.
 
