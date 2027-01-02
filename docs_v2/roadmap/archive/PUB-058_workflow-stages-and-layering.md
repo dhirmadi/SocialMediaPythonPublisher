@@ -6,7 +6,7 @@
 | **Category** | Foundation |
 | **Priority** | P2 |
 | **Effort** | M |
-| **Status** | In Progress (parts A and B merged 2027-01-01, part C in progress) |
+| **Status** | Done |
 | **Dependencies** | PUB-054, PUB-105 |
 
 ## User Story
@@ -91,6 +91,7 @@ Differences between the two callers that the tests record. Part C settled the se
 
 ## Change Log
 
+- 2027-01-02: Part C in production (v100). Done.
 - 2027-01-01: Part B merged (#456). Part C: one shared step, Regenerate keeps stored captions.
 - 2027-01-01: Part A shipped (#455). Part B also covers web analyze.
 - 2027-01-01: Checked against the code and rewritten as three small parts; stage split, layering and prompt merge dropped. The earlier text is in the git history.
