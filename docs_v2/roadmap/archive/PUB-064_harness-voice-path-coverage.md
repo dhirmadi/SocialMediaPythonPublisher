@@ -6,8 +6,22 @@
 | **Category** | AI |
 | **Priority** | P1 |
 | **Effort** | S |
-| **Status** | Proposal |
+| **Status** | Superseded |
 | **Dependencies** | PUB-049, PUB-050 |
+
+**Superseded (2026-12-05)** by shipped [PUB-102](PUB-102_rolling-caption-eval.md): `caption_eval.py --rolling` captions with `sample_voice_examples(...)` and a tenant file. Not implemented as written; the text below is history. This item closes no issue.
+
+| AC | What happened | Leftover |
+|----|---------------|----------|
+| AC1 | `--rolling` passes sampled voice examples. `--nightly` still passes none | dropped for `--nightly` |
+| AC2 | `--rolling` seeds the sample by analysis name, so a fixture's block is stable | none |
+| AC3 | Seeds differ per fixture; no test asserting the blocks differ is recorded | dropped |
+| AC4 | PUB-102 AC6 keeps `--offline` unchanged | none |
+| AC5 | Not verified: no run showing that reverting the sampler moves a metric is recorded | dropped |
+| AC6 | Not done | [PUB-127](../PUB-127_repository-hygiene-and-dead-code.md) AC5 |
+| AC7 | #283 is still open | PUB-127 AC6 closes it |
+
+The scope's snapshot and threshold regeneration and the PUB-049 / `AI_PROMPTS_AND_MODELS.md` §8.1 notes are dropped. PUB-050's AC6 was never met as written.
 
 ## User Story
 
@@ -73,8 +87,8 @@ A `--nightly` run generates captions carrying a sampled STYLE REFERENCES block, 
 
 ## Related
 
-- [PUB-049: Caption Evaluation Harness](archive/PUB-049_caption-evaluation-harness.md) — built the harness this item extends
-- [PUB-050: Owner Voice Corpus in Every Caption Prompt](archive/PUB-050_owner-voice-corpus.md) — shipped with AC6 open; this item is why it could not be closed, and supersedes that gate
+- [PUB-049: Caption Evaluation Harness](PUB-049_caption-evaluation-harness.md) — built the harness this item extends
+- [PUB-050: Owner Voice Corpus in Every Caption Prompt](PUB-050_owner-voice-corpus.md) — shipped with AC6 open; this item is why it could not be closed, and supersedes that gate
 - PUB-052: Caption Candidate Selection — inherits the same measurement blindness until this lands
 - Corpus authoring is [#179](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/179), owner-authored content, not code
 - 2026-09-27 DRY review [#291](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/291): [#283](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/283) absorbed (Scope, AC6-AC7)

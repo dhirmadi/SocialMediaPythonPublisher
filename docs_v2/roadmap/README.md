@@ -71,21 +71,21 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-049 | AI | [Caption Evaluation Harness](archive/PUB-049_caption-evaluation-harness.md) | P0 | M | — | Done |
 | PUB-050 | AI | [Owner Voice Corpus in Every Caption Prompt](archive/PUB-050_owner-voice-corpus.md) | P0 | M | PUB-049 | Done |
 | PUB-051 | AI | [Caption Prompt and Register Repair](archive/PUB-051_caption-prompt-and-register-repair.md) | P0 | M | PUB-049 | Done |
-| PUB-052 | AI | [Caption Candidate Selection and Model Trial](PUB-052_caption-candidate-selection.md) | P1 | S | PUB-049 (Done), PUB-051 (Done) | Not Started |
+| PUB-052 | AI | [Caption Candidate Selection and Model Trial](archive/PUB-052_caption-candidate-selection.md) | P1 | S | PUB-049 (Done), PUB-051 (Done) | Superseded |
 | PUB-053 | Web UI | [Shared-Dyno Isolation](PUB-053_shared-dyno-isolation.md) | P1 | L | PUB-047, PUB-083 | Proposal |
 | PUB-054 | Foundation | [Publish State Integrity](archive/PUB-054_publish-state-integrity.md) | P1 | M | PUB-047, PUB-109, PUB-110 (all Done) | Done |
 | PUB-055 | Ops | [CI Security Gates](archive/PUB-055_ci-security-gates.md) | P1 | S | — | Done |
 | PUB-056 | Storage | [Remove the Dropbox Backend and Consolidate Storage](archive/PUB-056_dropbox-removal-or-typing.md) | P1 | M | PUB-047, PUB-063 | Done |
 | PUB-107 | Storage | [Managed Storage Never Silently Overwrites or Half-Moves an Image](archive/PUB-107_managed-storage-no-silent-overwrite.md) | P0 | M | PUB-056, PUB-063 | Done |
 | PUB-138 | Storage | [One Storage Protocol and a Library Router That Uses It](PUB-138_one-storage-protocol-and-library-router.md) | P1 | M | PUB-056 (Done), PUB-107 (Done) | Proposal |
-| PUB-057 | Config | [Configuration Consolidation](PUB-057_configuration-consolidation.md) | P1 | L | PUB-138 | Proposal |
+| PUB-057 | Config | [Delete Dead Settings and Config Paths That Never Run](PUB-057_configuration-consolidation.md) | P1 | M | PUB-138, PUB-058 | Proposal |
 | PUB-058 | Foundation | [One Caption Path and Less Dead Code in the Workflow](archive/PUB-058_workflow-stages-and-layering.md) | P2 | M | PUB-054, PUB-105 (all Done) | Done |
-| PUB-059 | Web UI | [Web App Factory, Routers and Typed Platform Captions](PUB-059_web-factory-and-typed-captions.md) | P2 | M | PUB-057, PUB-058 | Proposal |
-| PUB-060 | Foundation | [Test and Docs Hygiene](PUB-060_test-and-docs-hygiene.md) | P2 | M | PUB-059 | Proposal |
+| PUB-059 | Web UI | [Web Route, Publisher and Service Duplication Cleanup](PUB-059_web-factory-and-typed-captions.md) | P2 | M | PUB-058 | Proposal |
+| PUB-060 | Foundation | [Test and Docs Hygiene](PUB-060_test-and-docs-hygiene.md) | P2 | M | PUB-057, PUB-058, PUB-124 | Proposal |
 | PUB-061 | Foundation | [Storage-Ops Drain Deadline — Stop Under-Billing a Slow-but-Alive Orchestrator](archive/PUB-061_storage-ops-drain-deadline.md) | P2 | XS | PUB-047 | Done |
-| PUB-062 | Foundation | [Drain-Only Request Timeout — Deliver Batches a Slow Orchestrator Can Still Answer](PUB-062_drain-request-timeout.md) | P2 | XS | PUB-061 | Not Started |
+| PUB-062 | Foundation | [Drain-Only Request Timeout — Deliver Batches a Slow Orchestrator Can Still Answer](PUB-062_drain-request-timeout.md) | P2 | XS | PUB-061 | Deferred |
 | PUB-063 | Foundation | [Distinguish "absent" from "could not tell" in head_object](archive/PUB-063_head-object-fail-open.md) | P1 | S | PUB-048 | Done |
-| PUB-064 | AI | [Make the Caption Harness Exercise the Voice Path](PUB-064_harness-voice-path-coverage.md) | P1 | S | PUB-049, PUB-050 | Proposal |
+| PUB-064 | AI | [Make the Caption Harness Exercise the Voice Path](archive/PUB-064_harness-voice-path-coverage.md) | P1 | S | PUB-049, PUB-050 | Superseded |
 | PUB-065 | Ops | [Dependency Security Upgrades](archive/PUB-065_dependency-security-upgrades.md) | P1 | S | Blocks PUB-055 | Done |
 | PUB-066 | Ops | [Unblock Dependabot's Python Updaters](archive/PUB-066_dependabot-python-updaters.md) | P1 | XS | PUB-055 | Done |
 | PUB-067 | Ops | [SHA-Pin `code-quality.yml`](archive/PUB-067_sha-pin-code-quality-workflow.md) | P2 | S | PUB-055 | Superseded by PUB-078 |
@@ -98,7 +98,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-074 | Foundation | [Require Mutation Proof for Regression-Guard Tests in Review](archive/PUB-074_guard-tests-must-be-proven-to-fail.md) | P1 | XS | — | Superseded by PUB-079 |
 | PUB-075 | Ops | [Scope Dependabot to the Dependencies We Actually Maintain](archive/PUB-075_dependabot-scope-to-live-tree.md) | P1 | S | PUB-066 | Superseded by PUB-079 |
 | PUB-076 | Ops | [The `uv` Updater Cannot Resolve — `instagrapi` Pins `pydantic` Exactly](archive/PUB-076_uv-resolution-instagrapi-pydantic.md) | P1 | S | PUB-066 | Superseded by PUB-079 |
-| PUB-077 | Ops | [Fit the DB Connection Pool into the Shared 20-Connection Postgres](PUB-077_db-pool-budget.md) | P1 | S | PUB-047 | Proposal |
+| PUB-077 | Ops | [Fit the DB Connection Pool into the Database's Connection Limit](PUB-077_db-pool-budget.md) | P1 | S | PUB-047, Hetzner cutover | Proposal |
 | PUB-078 | Ops | [CI Security-Gate Cleanup Batch](PUB-078_ci-security-gate-cleanup-batch.md) | P2 | S | PUB-055 | Proposal |
 | PUB-079 | Ops | [Dependabot Scope: Exclude the Archived Tree and Decide the `pip` Entry](archive/PUB-079_dependabot-correctness-and-scope-batch.md) | P1 | S | PUB-055, PUB-066 | Done |
 | PUB-080 | AI | [Re-baseline the Caption Eval From Live Output](archive/PUB-080_caption-eval-live-baseline.md) | P1 | S | PUB-049, PUB-051 | Done |
@@ -128,6 +128,14 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-104 | AI | [The Vision Analysis Sees the Model, Not Only the Rope](archive/PUB-104_vision-sees-the-model.md) | P1 | S | PUB-099 (Done), PUB-103 (Done) | Done |
 | PUB-105 | AI | [Write Several Caption Drafts and Keep One That Breaks No Rule](archive/PUB-105_best-of-n-captions.md) | P1 | M | PUB-103 (Done), PUB-104 (Done) | Done |
 | PUB-139 | AI | [The Judge Names the Rule a Caption Breaks](archive/PUB-139_judge-names-the-broken-rule.md) | P2 | S | PUB-103 (Done), PUB-105 (Done) | Done |
+| **Proposals From the 2026-12-05 Code Review** ||||||
+| PUB-118 | Ops | [Database and Migration Operational Safety](PUB-118_database-operational-safety.md) | P2 | S | PUB-077, Hetzner cutover | Proposal |
+| PUB-119 | Storage | [Lightroom Sync Recovers From a Stale Lock](PUB-119_migration-and-sync-tool-safety.md) | P1 | S | — | Proposal |
+| PUB-121 | Web UI | [Admin UI Meets WCAG 2.2 AA](PUB-121_admin-ui-accessibility.md) | P2 | M | PUB-120 (Done), PUB-128 (frontend split) | Proposal |
+| PUB-124 | Foundation | [Documentation Matches the Code](PUB-124_documentation-accuracy.md) | P1 | S | — | Proposal |
+| PUB-125 | Foundation | [Strict Typing and a Wider Lint Rule Set](PUB-125_static-analysis-strictness.md) | P2 | M | — | Proposal |
+| PUB-127 | Foundation | [Remove Dead Files and Code Not Owned by Another Item](PUB-127_repository-hygiene-and-dead-code.md) | P2 | S | — | Proposal |
+| PUB-128 | Foundation | [Split the Oversized Modules Not Covered Elsewhere](PUB-128_module-decomposition.md) | P3 | L | PUB-056, PUB-058, PUB-120 (all Done) | Proposal |
 | PUB-129 | AI | [Replace the Retiring Default OpenAI Models](archive/PUB-129_retiring-default-models.md) | P1 | S | PUB-095 (Done) | Done |
 | PUB-130 | Publishing | [Cap the Image Size Sent by Email](archive/PUB-130_email-image-size-cap.md) | P2 | XS | — | Done |
 | PUB-132 | AI | [Reject an Unusable Vision Reply Instead of Treating It as an Empty Analysis](archive/PUB-132_vision-unusable-reply.md) | P2 | S | — | Done |
@@ -151,85 +159,25 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-131 | AI | [Image Catalog With a Batch Backfill](PUB-131_image-catalog-batch-backfill.md) | P1 | L | PUB-132 (Done) | In Progress (phases 1 and 2 live; phase 3, batch, parked) |
 | PUB-133 | Workflow | [Flow-Aware Image Pick](archive/PUB-133_flow-aware-image-pick.md) | P2 | M | PUB-131 phase 1 (Done) | Done |
 | **New Platforms** ||||||
-| PUB-027 | Publishing | [Bluesky Publisher](PUB-027_bluesky-publisher.md) | P1 | S | PUB-059 | Not Started |
-| PUB-030 | Publishing | [Mastodon / Fediverse Publisher](PUB-030_mastodon-fediverse-publisher.md) | P1 | S | PUB-059 | Not Started |
+| PUB-027 | Publishing | [Bluesky Publisher](PUB-027_bluesky-publisher.md) | P1 | M | — | Deferred |
+| PUB-030 | Publishing | [Mastodon / Fediverse Publisher](PUB-030_mastodon-fediverse-publisher.md) | P1 | M | — | Deferred |
 
-## Recommended Execution Order (2026-09-27)
+## Order of Work (2027-01-02)
 
-Cross-cutting sequencing across every open (non-`Done`) item, set by product management on
-2026-09-27. This does **not** overwrite each item's own `Priority` field (P0-P3 stay as hardened) —
-it is the order to actually pull items into IMPLEMENT in, gated **security → stabilization →
-features**. Rationale: security closes real blast-radius and supply-chain gaps first; stabilization
-fixes active production/correctness risk and pays down the debt that gates the next platform;
-features ship last because PUB-027/030 are blocked on stabilization work landing (PUB-059) while
-PUB-052/081/082 have no blockers left and can run in parallel with stabilization.
+The open items in the order they are planned. It replaces the order of 2026-09-27, most of which has shipped.
+Security hardening that is not published yet is planned separately.
 
-Items already `Done` (PUB-055, PUB-065, PUB-066, PUB-061, PUB-079) are excluded — they are shipped and archived.
+| Step | Items | Why here |
+|------|-------|----------|
+| 1. Gates | [PUB-078](PUB-078_ci-security-gate-cleanup-batch.md), [PUB-124](PUB-124_documentation-accuracy.md), first part of [PUB-125](PUB-125_static-analysis-strictness.md) | Every later change passes through them |
+| 2. Lifecycle and operations | [PUB-083](PUB-083_tenant-factory-shutdown-race.md), then [PUB-053](PUB-053_shared-dyno-isolation.md); [PUB-119](PUB-119_migration-and-sync-tool-safety.md); after the database move [PUB-077](PUB-077_db-pool-budget.md), then [PUB-118](PUB-118_database-operational-safety.md) | The pool is sized against the limit of the new database |
+| 3. Structure | [PUB-138](PUB-138_one-storage-protocol-and-library-router.md), [PUB-057](PUB-057_configuration-consolidation.md), [PUB-059](PUB-059_web-factory-and-typed-captions.md), [PUB-127](PUB-127_repository-hygiene-and-dead-code.md), backend part of [PUB-128](PUB-128_module-decomposition.md), rest of PUB-125 | Refactor after behaviour has stopped changing |
+| 4. Interface | Frontend split of PUB-128, then [PUB-121](PUB-121_admin-ui-accessibility.md) | Split before the accessibility work |
+| 5. Close | [PUB-060](PUB-060_test-and-docs-hygiene.md) | Cleans up what the steps above leave behind |
 
-### 1. Security (do first)
+**No fixed place:** [PUB-082](PUB-082_runtime-platform-captions.md), which nothing blocks, and phase 3 of PUB-131, which is parked.
 
-Simplified from an earlier 12-row list on 2026-09-27: eight small, independent CI/Dependabot fixes
-had zero dependency on each other (only on already-`Done` items), so they're grouped below into
-**parallel lanes** by which files they touch, and the eight originals were merged into two tracked
-specs — [PUB-078](PUB-078_ci-security-gate-cleanup-batch.md) and
-[PUB-079](archive/PUB-079_dependabot-correctness-and-scope-batch.md) — superseding
-PUB-067/068/069/072/073/075/076 (see each file's `Superseded` note; no scope was added or removed).
-
-**Lanes 1-3 have zero file overlap and can run fully concurrently, starting now** (PUB-083 in lane 2
-must land before PUB-053 in lane 3). Lane 4 (PUB-079) shipped on 2026-12-22, lane 1 (PUB-063) on 2026-12-24. Lane 5 (PUB-078) is
-deferred — pick it up after stabilization or when convenient.
-
-| Lane | ID | Item | Priority | Effort | Why here |
-|------|----|------|----------|--------|----------|
-| 1 (solo) | [PUB-063](archive/PUB-063_head-object-fail-open.md) | `head_object` fail-open write guards | P1 | S | ✅ Done 2026-12-24 — a transient 403/503 read as "object absent", so an upload/move guard could overwrite an existing image; both now answer 503. |
-| 2 (solo, small) | [PUB-083](PUB-083_tenant-factory-shutdown-race.md) | Close the tenant factory shutdown race | P2 | S | Small, self-contained prerequisite for PUB-053's #197 factory-lock work. Gives #197/#201 an invariant to keep. |
-| 3 (solo, internally parallel) | [PUB-053](PUB-053_shared-dyno-isolation.md) | Shared-dyno isolation (host lookups, thumbnails, rate limits, executors, keys) | P1 | L | The largest security batch: cross-tenant amplification, decode bombs, shared rate-limit buckets, hung Instagram threads starving storage, per-purpose key derivation. Already decomposed into 6 sub-issues (#196-#203) that are themselves parallelizable across engineers/agents. Closes #168-#170 too. Requires PUB-083 first. |
-| 5 (deferred) | [PUB-078](PUB-078_ci-security-gate-cleanup-batch.md) | CI security-gate cleanup (SHA-pin `code-quality.yml`, bandit's alembic gap, pip-audit version drift) | P2 | S | Defense-in-depth, not urgent. Three XS/S fixes finishing what PUB-055 started. No incident or active risk; pick up after stabilization or when convenient. |
-
-> **Removed from this table:** PUB-074 (folded into PUB-079), PUB-070 (absorbed by PUB-060), PUB-071 (deferred — no advisory, P3, blocks nothing).
-
-### 2. Stabilization (do second)
-
-| Order | ID | Item | Priority | Effort | Why here / why this position |
-|-------|----|------|----------|--------|-------------------------------|
-| 0 | [PUB-084](archive/PUB-084_dry-review-standalone-batch.md) | DRY review standalone batch (waves 1-2 first) | P2 | L | ✅ Done — Wave 1 isolates posted-state in tests before PUB-054/058 rename its helpers; wave 2's `make_app_config` shrinks PUB-056 step 1 from 92 files to one; wave 5 lands before PUB-052. |
-| 1 | [PUB-077](PUB-077_db-pool-budget.md) | Fit the DB pool into the shared 20-connection Postgres | P1 | S | Not hypothetical — the orchestrator already hit `TooManyConnectionsError` once (#246) sharing this database. The control plane failing takes every tenant down. Highest-urgency stabilization item. |
-| 2 | [PUB-054](archive/PUB-054_publish-state-integrity.md) | Publish state integrity (tenant-keyed state, dedup, lease) | P1 | M | ✅ Done — Cross-tenant 409 leakage, "success with nothing published" loops, and double-post risk on crash. Also unblocks PUB-058 (dependency). |
-| 3 | [PUB-064](PUB-064_harness-voice-path-coverage.md) | Make the caption harness exercise the voice path | P1 | S | Cheap, isolated fix for a harness that is currently structurally blind to the PUB-050 feature it's supposed to be measuring — every caption-quality decision downstream (including PUB-052) is flying without instruments until this lands. |
-| 4 | [PUB-138](PUB-138_one-storage-protocol-and-library-router.md) | One storage protocol (split from PUB-056, whose parts A and B shipped) | P1 | M | Removes the `type: ignore` and `isinstance` checks around the web layer; blocks PUB-057. |
-| 5 | [PUB-057](PUB-057_configuration-consolidation.md) | Configuration consolidation | P1 | L | One config model, one bool parser, a written precedence table. Needs PUB-138 first; blocks PUB-059. |
-| 6 | [PUB-058](archive/PUB-058_workflow-stages-and-layering.md) | One caption path, less dead code in the workflow | P2 | M | ✅ Done — Rewritten 2027-01-01 as three small parts: dead code, tests, one shared analyze and caption step. |
-| 7 | [PUB-059](PUB-059_web-factory-and-typed-captions.md) | Web app factory, routers, typed platform captions | P2 | M | Needs PUB-057 + PUB-058. Directly re-scopes PUB-027/PUB-030 to cheap, so it gates the features track below. |
-| 8 | [PUB-060](PUB-060_test-and-docs-hygiene.md) | Test and docs hygiene | P2 | M | Needs PUB-059 (removes several `conftest.py` resets it would otherwise fight). Last because it's cleanup of the state the items above leave behind, not a risk fix. |
-
-### 3. Features (do third)
-
-| Order | ID | Item | Priority | Effort | Why here / why this position |
-|-------|----|------|----------|--------|-------------------------------|
-| 1 | [PUB-052](PUB-052_caption-candidate-selection.md) | Caption candidate selection and model trial | P1 | S | No blockers left (PUB-049, PUB-051 both Done) — ready today, and depends on PUB-064 above being true for its own Success Metrics to mean anything. |
-| 2 | [PUB-082](PUB-082_runtime-platform-captions.md) | Consume orchestrator per-instance caption overrides | P1 | M | No blockers left (PUB-046, PUB-051 both Done, orchestrator AI_03/PLT_12 shipped). Owner-confirmed need; the orchestrator already sends the data, publisher drops it on the floor. |
-| 3 | [PUB-081](archive/PUB-081_publish-reuses-analysis-with-overrides.md) | Publish reuses sidecar analysis when every caption supplied | P2 | S | ✅ Done — shipped 2026-12-21 (#407, v78). Saves one vision call per web publish where every caption is supplied. |
-| 4 | [PUB-027](PUB-027_bluesky-publisher.md) | Bluesky publisher | P1 | S | Blocked on PUB-059 (typed captions make this a cheap add instead of an eight-file change). Queue immediately behind PUB-052. |
-| 5 | [PUB-030](PUB-030_mastodon-fediverse-publisher.md) | Mastodon / Fediverse publisher | P1 | S | Same blocker as PUB-027; sibling item, same effort. |
-
-> **Optional early pull:** The PUB-138 → 057 → 058 → 059 chain is ~3 months of serial work before
-> PUB-027/030 become cheap S-effort items. Consider pulling **one** publisher (e.g. PUB-027) ahead
-> of PUB-059, accepting the "eight-file change" cost once to ship real user value sooner. The second
-> platform then becomes the cheap add after PUB-059 lands. This trades a bit of throwaway wiring for
-> shipping 2 months earlier.
-
-### Changes from 2026-09-27 roadmap review
-
-- PUB-070 absorbed into PUB-060 (same domain: test-suite hygiene, same priority P2).
-- PUB-074 (already superseded by PUB-079) removed from execution order Lane 2.
-- PUB-071 deferred — no advisory, P3, blocks nothing.
-- PUB-078 moved from security-first to deferred — defense-in-depth, no active risk.
-- PUB-079 trimmed from 14 ACs to 11; live-verification steps moved to PR checklist.
-- PUB-057/058 code-facts noted as handoff-time concerns, not spec-hardcoded line numbers.
-- PUB-027 or PUB-030 may optionally be pulled ahead of PUB-059 (see Features §3 note above).
-- PUB-081 and PUB-082 added to Features execution order (were in index but missing from sequencing).
-- PUB-083 added to Security execution order as prerequisite for PUB-053.
-- PUB-084 added (2026-09-27, #291 review standalone batch) at the head of Stabilization; PUB-053 runs #201 last, after PUB-056.
+**Deferred:** PUB-027, PUB-030, PUB-062 and PUB-071.
 
 ## Priority Definitions
 

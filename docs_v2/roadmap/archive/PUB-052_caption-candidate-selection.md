@@ -6,8 +6,23 @@
 | **Category** | AI |
 | **Priority** | P1 |
 | **Effort** | S |
-| **Status** | Not Started |
+| **Status** | Superseded |
 | **Dependencies** | PUB-049 (Done), PUB-051 (Done) |
+
+**Superseded (2026-12-05)** by shipped [PUB-102](PUB-102_rolling-caption-eval.md), [PUB-103](PUB-103_caption-judge.md), [PUB-105](PUB-105_best-of-n-captions.md) and the model work in [PUB-095](PUB-095_reasoning-model-requests.md). Not implemented as written; the text below is history. This item closes no issue.
+
+| AC | What happened | Leftover |
+|----|---------------|----------|
+| AC1 | PUB-105 AC4 picks, among candidates that pass its rules, the lowest trigram-Jaccard similarity to history. It does not use TF-IDF distance or a tells score, and does not guarantee a clone is never chosen | none |
+| AC2 | Replaced: PUB-105 makes three separate generations plus judge calls | none |
+| AC3 | PUB-105 AC4: ties keep the earliest candidate; no seed | none |
+| AC4 | PUB-105 AC5 logs `caption_candidates_selected` with counts and the chosen index, no per-candidate scores | dropped |
+| AC5 | Not done: threshold, gate and regeneration loop are still in `services/ai.py` | [PUB-058](PUB-058_workflow-stages-and-layering.md) AC14 |
+| AC6 | Web and CLI both use `window_size` text history and `angle_history_depth`. The depth of 30 was not adopted | dropped |
+| AC7 | Replaced by PUB-102's rolling metrics; the TF-IDF comparison was not recorded | dropped |
+| AC8 | A five-image model comparison was run on 2026-11-29 (PUB-095, #195 comment). The two 20-analysis snapshots and a recorded blind reading as specified: not recorded | owner closes #195 and #182 or not; production model variables are outstanding in PUB-095 |
+| AC9 | #193 moves to PUB-058 AC13. #195 and #182 have no owning item: for the owner to close (model named; a monthly budget is not recorded) | owner |
+| AC10 | Not done. The always-`None` `sd_caption` slot and `excluded_directives` move to PUB-058 AC15 (part of #280). The single overshoot helper (part of #281, which is already closed) has no owner: the condense-or-truncate block is still pasted three times and those copies log no `event` field | PUB-058 AC15; overshoot helper: PUB-127 |
 
 ## User Story
 
@@ -72,7 +87,7 @@ Every run requests three candidates and selects per platform by lowest tells sco
 ## Related
 
 - Tracker [#177](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/177); sub-issues [#193](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/193), [#195](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/195), [#182](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/182)
-- [PUB-040: OpenAI Model Lifecycle Warnings](archive/PUB-040_model-lifecycle-warnings.md) — the model config this trial uses
+- [PUB-040: OpenAI Model Lifecycle Warnings](PUB-040_model-lifecycle-warnings.md) — the model config this trial uses
 - Prior fixes #82 (similarity gate), #144 (telemetry gate)
 - 2026-09-27 DRY review [#291](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/291): parts of [#280](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/280) and [#281](https://github.com/dhirmadi/SocialMediaPythonPublisher/issues/281) absorbed (Scope, AC10)
 

@@ -37,3 +37,9 @@ Recurring classes of "test that cannot fail" found in this repo:
 
 Also worth grepping history, not just the tip:
 `for c in $(git rev-list base..head); do git grep -c -E '^(<<<<<<< |=======$)' $c -- '*.py'; done`
+
+Uncommitted-diff red check without touching the worktree (PUB-129): `git archive HEAD | tar -x -C <scratch>`,
+copy only the new/changed test files in, then run with
+`UV_PROJECT_ENVIRONMENT=<worktree>/.venv uv run --frozen pytest -p no:randomly --no-cov ...` from the scratch dir.
+Proves every "red" AC fails pre-implementation and every "pin" passes, in one run (~1s). Doc-text tests
+that read files by REPO_ROOT work as-is because REPO_ROOT resolves to the scratch copy.
