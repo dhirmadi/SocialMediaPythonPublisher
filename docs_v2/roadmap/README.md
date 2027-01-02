@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This roadmap defines the product evolution path for the Social Media Python Publisher V2 — an automated content distribution platform with AI-generated captions. Images are sourced from Dropbox, analyzed by OpenAI Vision, captioned, and published to Telegram and email. A FastAPI web admin UI provides manual control.
+This roadmap defines the product evolution path for the Social Media Python Publisher V2 — an automated content distribution platform with AI-generated captions. Images are sourced from managed storage (Cloudflare R2), analyzed by OpenAI Vision, captioned, and published to Telegram and email. A FastAPI web admin UI provides manual control.
 
 Each roadmap item is a self-contained markdown file in this folder. Shipped items live in `archive/`.
 
@@ -127,6 +127,7 @@ Each roadmap item is a self-contained markdown file in this folder. Shipped item
 | PUB-103 | AI | [An LLM Judge Calibrated Against the Owner's Scores](archive/PUB-103_caption-judge.md) | P1 | M | PUB-102 (Done) | Done |
 | PUB-104 | AI | [The Vision Analysis Sees the Model, Not Only the Rope](archive/PUB-104_vision-sees-the-model.md) | P1 | S | PUB-099 (Done), PUB-103 (Done) | Done |
 | PUB-105 | AI | [Write Several Caption Drafts and Keep One That Breaks No Rule](archive/PUB-105_best-of-n-captions.md) | P1 | M | PUB-103 (Done), PUB-104 (Done) | Done |
+| PUB-139 | AI | [The Judge Names the Rule a Caption Breaks](archive/PUB-139_judge-names-the-broken-rule.md) | P2 | S | PUB-103 (Done), PUB-105 (Done) | Done |
 | PUB-129 | AI | [Replace the Retiring Default OpenAI Models](archive/PUB-129_retiring-default-models.md) | P1 | S | PUB-095 (Done) | Done |
 | PUB-130 | Publishing | [Cap the Image Size Sent by Email](archive/PUB-130_email-image-size-cap.md) | P2 | XS | — | Done |
 | PUB-132 | AI | [Reject an Unusable Vision Reply Instead of Treating It as an Empty Analysis](archive/PUB-132_vision-unusable-reply.md) | P2 | S | — | Done |

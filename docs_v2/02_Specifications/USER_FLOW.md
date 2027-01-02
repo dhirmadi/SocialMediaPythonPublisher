@@ -1,17 +1,17 @@
 # User Flows — Social Media Publisher V2
 
 Version: 3.0
-Last Updated: September 19, 2026
+Last Updated: January 2, 2027
 
 ## 1. CLI / Scheduled Flows
 
 ### 1.1 Post Now
-1. Operator invokes CLI with a config path.
-2. System loads config (orchestrator / env-first / legacy INI — see `SPECIFICATION.md` §2), validates it, initializes storage/AI/publisher adapters.
+1. Operator invokes the CLI.
+2. System loads config from the environment (see `SPECIFICATION.md` §2), validates it, initializes storage/AI/publisher adapters.
 3. Selects an image from managed storage, deduplicated via the storage content hash (ETag) when available, else local SHA256. Images that every enabled platform already has are passed over; when none is left, the run ends as `nothing_left_to_publish` with exit code 3 (PUB-054).
-4. Analyzes (vision) and captions (per-platform, in one AI call when multiple platforms are enabled).
+4. Analyzes (vision) and captions: three drafts, each with one caption per enabled platform. Drafts that break a persona rule are rejected and the best remaining one is kept (see `AI_PROMPTS_AND_MODELS.md` §8.3).
 5. Publishes to all enabled platforms in parallel; one platform failing/timing out never blocks the others.
-6. Persists "posted" state, then archives the source image on any publish success (unless debug).
+6. Persists "posted" state, then archives the source image when every enabled platform has the post (and archiving is on, and not in debug). After a partial publish the image stays, and the next run that picks it sends only the platforms that failed.
 7. Saves the published captions to the caption-history store (for future anti-repetition context) and prints a summary with per-platform results.
 
 ### 1.2 Scheduled Post
@@ -21,7 +21,7 @@ Last Updated: September 19, 2026
 ### 1.3 Dry Run (`--dry-publish`)
 1. Same as Post Now through caption generation.
 2. Skips actual platform publish calls and skips archive.
-3. Still writes the SD-caption sidecar and full logs; returns success if the pipeline executed without a fatal error.
+3. Writes no sidecar and stores no captions; logs as usual. Returns success if the pipeline executed without a fatal error.
 
 ### 1.4 Preview Mode (`--preview`)
 1. Same as Post Now through AI vision analysis and caption generation (real AI calls — this is not a mock).
@@ -66,7 +66,9 @@ Last Updated: September 19, 2026
    - **Keep** (`POST /.../keep`) — moves the image + sidecars to the keep subfolder.
    - **Remove** (`POST /.../remove`) — moves the image + sidecars to the remove subfolder.
    - **Delete** (`POST /.../delete`, admin only, gated by `delete_enabled`, off by default) — permanently deletes the image + sidecars; irreversible.
-6. If publish succeeds and archiving is enabled, the image is archived/moved together with its sidecars in the same operation.
+   - **Analyze** shows the captions stored with the image when there are any, without an AI call; **Regenerate** asks the AI for new ones. When no new caption is usable, the stored ones stay.
+   - When no draft passed every rule, the best one is still shown, and the activity line names the platform and the broken rule (PUB-139). The note belongs to that one answer and is not stored.
+6. When every enabled platform has the post and archiving is enabled, the image is archived/moved together with its sidecars in the same operation. After a partial publish it stays, and the page shows the state per platform (PUB-110).
 7. Admin can view/edit their voice-profile examples (`GET`/`POST /api/config/voice-profile`) used for brand-voice-matched caption generation when `voice_matching_enabled` is on.
 
 ## 4. Web Admin — Library Management
@@ -78,7 +80,7 @@ Last Updated: September 19, 2026
 5. Admin can filter by filename and sort by name/date/size (PUB-032), and choose the grid page size (10/25/50/100, remembered across sessions, PUB-044).
 
 ## 5. Secondary Flows
-- **Re-queue on partial failure**: if some platforms fail during publish, the run does not archive as a full failure — if at least one platform succeeded, the image still archives; a fully-failed run is not re-archived and may be retried on the next scheduled/manual run.
+- **Re-queue on partial failure**: if some platforms fail, the image is not archived. The next scheduled or manual run that picks it sends only the failed platforms, with the captions of the first run. An unconfirmed delivery is never sent again on its own: the operator checks it and answers on the page (PUB-109, PUB-110). Without a database a partly published image counts as posted and is not picked again.
 - **Model lifecycle warnings**: if a configured OpenAI model is approaching deprecation (orchestrator-delivered advisory metadata, PUB-040), a structured warning is logged at config load — this is observability only and never blocks a run.
 
 ## 6. Error Handling and Recovery
@@ -90,7 +92,7 @@ Last Updated: September 19, 2026
 
 ## 7. UX and CLI Reference
 CLI flags:
-- `--config path/to.ini` (accepted but ignored since #97 stage 4; configuration is env-first)
+- `--config path` (accepted but ignored since #97 stage 4; configuration comes from the environment)
 - `--env path/to/.env` (optional; defaults to `.env` in the working directory)
 - `--debug` (overrides `content.debug` to `true` for this run)
 - `--select filename.jpg` (manual target instead of random/dedup selection)

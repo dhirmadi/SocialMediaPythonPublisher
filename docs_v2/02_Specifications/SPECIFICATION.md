@@ -1,11 +1,11 @@
 # Implementation Specification — Social Media Publisher V2
 
 Version: 3.0
-Last Updated: September 19, 2026
+Last Updated: January 2, 2027
 
 This document is the ground truth for implementation. An AI coder can build V2 using this spec
 alone. `docs_v2/05_Configuration/CONFIGURATION.md` is the operator-focused config guide
-(env var tables, INI schema, migration guides) but is not yet fully in sync with every field
+(env var tables, migration guides) but is not yet fully in sync with every field
 below — where the two disagree or one is missing a field, trust `publisher_v2/src/publisher_v2/config/schema.py`
 (source of truth) and file a doc-sync fix. `docs_v2/roadmap/archive/PUB-NNN_*.md` is the
 per-feature contract (Problem/User Story/Scope/Acceptance Criteria) each capability below was
@@ -22,10 +22,10 @@ Full field-by-field reference: `docs_v2/05_Configuration/CONFIGURATION.md`. Summ
 
 Publisher V2 uses a **three-layer configuration model**:
 1. **Secrets** — `.env` only, never in repo, never logged.
-2. **Dynamic** — `.env` + INI (or JSON env vars — see below), feature flags, deployment settings.
+2. **Dynamic** — environment variables (JSON-valued, see below) or the orchestrator: feature flags, deployment settings.
 3. **Static** — versioned YAML files (AI prompts, platform limits, service limits, UI text).
 
-There are three supported **operating modes**, in order of precedence at load time:
+There are two supported **operating modes**:
 
 1. **Multi-tenant orchestrator mode** (`ORCHESTRATOR_BASE_URL` set) — **default production
    mode** (PUB-022). Per-tenant runtime config (non-secret) is fetched from
@@ -34,13 +34,9 @@ There are three supported **operating modes**, in order of precedence at load ti
 2. **Single-tenant env-first mode** (PUB-021) — JSON-grouped env vars (`STORAGE_PATHS`,
    `PUBLISHERS`, `EMAIL_SERVER`, `OPENAI_SETTINGS`, `CAPTIONFILE_SETTINGS`,
    `CONFIRMATION_SETTINGS`, `CONTENT_SETTINGS`). Recommended for local/dev and standalone
-   deployments; no INI file required.
-3. **Legacy INI mode** (deprecated fallback) — `configfiles/*.ini` + individual env vars for
-   secrets. Still supported for backward compatibility; the loader emits a `DEPRECATION`
-   warning when it falls back to INI sections.
+   deployments.
 
-Precedence when multiple sources are present: new JSON env vars → old individual env vars →
-INI file sections (first found wins per field).
+INI files were removed in #97 stage 4. `--config` is accepted and ignored.
 
 Feature toggles (env vars, coarse on/off switches independent of config mode):
 
@@ -50,18 +46,13 @@ Feature toggles (env vars, coarse on/off switches independent of config mode):
 | `FEATURE_PUBLISH` | `true` | When `false`, skips publishing (CLI + web); web `/publish` returns 403 |
 | `FEATURE_KEEP_CURATE` | `true` | When `false`, disables Keep curation; web `/keep` returns 403 |
 | `FEATURE_REMOVE_CURATE` | `true` | When `false`, disables Remove curation; web `/remove` returns 403 |
+| `FEATURE_DELETE` | `false` | When `true`, enables permanent delete in the web UI. In orchestrator mode `features.delete_enabled` sets it |
 | `FEATURE_AUTO_VIEW` | `false` | Allows non-admin users to view random images in the web UI |
 | `FEATURE_LIBRARY` | unset (on) | `true`/`false` force the admin library panel; when unset, it is on |
 | `FEATURE_ALT_TEXT` | `true` | AI-generated alt text is attached to publisher context (`alt_text_enabled`, PUB-026) |
 | `FEATURE_SMART_HASHTAGS` | `true` | AI generates content-aware hashtags instead of only using the static `hashtag_string` (`smart_hashtags_enabled`, PUB-028) |
 | `FEATURE_VOICE_MATCHING` | unset → `true` when a voice profile exists, else `false` | Injects `content.voice_profile` examples into caption prompts for tone matching (`voice_matching_enabled`, PUB-029, PUB-039). Explicit value wins over the profile-derived default (#131) |
 | `FEATURE_STORAGE_OPS_METERING` | `false` | Emits R2 `storage_ops_requests` usage events to the orchestrator (`storage_ops_metering_enabled`, PUB-045) |
-
-`delete_enabled` (permanent delete in the review workflow) is a `FeaturesConfig` field with
-default `false`, but as of this writing has **no env-var or orchestrator wiring** — it can only
-be set `True` by directly constructing `FeaturesConfig` (tests do this). Treat it as
-reserved/not-yet-operator-facing rather than a working toggle until a `FEATURE_DELETE` env var
-(or orchestrator `features.delete_enabled`) is wired up.
 
 ## 3. Domain Models (`publisher_v2.core.models`, dataclasses)
 
@@ -103,16 +94,18 @@ Runtime-checkable `Protocol`; `ManagedStorage` satisfies it structurally (no exp
 - `get_file_metadata(folder, filename) -> dict[str, str]`
 - `write_sidecar_text(folder, filename, text) -> None`
 - `download_sidecar_if_exists(folder, filename) -> bytes | None`
-- `archive_image(folder, filename, archive_folder) -> None`
-- `move_image_with_sidecars(folder, filename, target_subfolder) -> None` (keep/remove curation)
-- `delete_file_with_sidecar(folder, filename) -> None` (permanent delete, gated by `delete_enabled`)
+- `archive_image(folder, filename, archive_folder) -> str` (the stored filename; a taken name gets a number, PUB-107)
+- `move_image_with_sidecars(folder, filename, target_subfolder) -> str` (keep/remove curation; the stored filename)
+- `delete_file_with_sidecar(folder, filename) -> DeleteOutcome` (permanent delete, gated by `delete_enabled`)
 - `ensure_folder_exists(folder_path) -> None`
 - `get_thumbnail(folder, filename, size: ThumbnailSize, format: ThumbnailFormat) -> bytes` (PUB-018; sizes `w256h256`…`w1024h768`, formats `jpeg`/`png`)
 
 ### AI (`publisher_v2.services.ai`, OpenAI only)
 - **`VisionAnalyzerOpenAI.analyze(url) -> tuple[ImageAnalysis, AIUsage | None]`** — cost-optimized (PUB-041): downloads+resizes to `vision_max_dimension` px and sends with `vision_detail` (default 2048px/`high` since PUB-104; was 1024px/`low`); when the model answers but the reply is unusable and `vision_fallback_enabled` is set, retries once at `vision_fallback_max_dimension`/`vision_fallback_detail` (default 2048px/`high`) and returns combined usage. Uses `response_format={"type": "json_object"}`; a non-JSON response is retried once at the same resolution/detail (PUB-051; not when `finish_reason` is `length`, PUB-132), then raises rather than fabricating a description from raw text (prevents attacker-controlled image-overlay text from reaching captions). Since PUB-051 one call carries two registers: the neutral `vision.system` prompt (metadata, `alt_text`, `sd_caption`) and an `OWNER-VOICE SECTION:` governing `sensory_detail`/`mood_note` with a senses pool seeded from the image bytes' SHA-256.
 - **`CaptionGeneratorOpenAI`** — single caption (`generate`, the web analyze fallback), **multi-platform caption generation in one call** (`generate_multi` — PUB-025; since PUB-051 the multi-platform call requests platform keys only, and `sd_caption` comes from the vision call), each returning `tuple[..., AIUsage | None]`. Builds prompts from `build_analysis_context` (PUB-041, sanitizes vision-extracted free text against prompt-injection markers before re-interpolating it), optional `build_voice_examples_block` (PUB-029, hardened BEGIN/END-delimited; both production call sites build its example list with `sample_voice_examples` (PUB-050) — a deterministic per-image 4-6 sample of `content.voice_profile`, optionally preferring `content.voice_profile_tags` entries, whose last step is the same `truncate_voice_profile_to_budget` budget cut); since PUB-101, when a caption draft store is configured, `blend_voice_examples` puts up to two of the owner's rewritten captions (`CaptionDraftStore.learned_voice_examples`, `published_edited` drafts only, never a caption-history text) ahead of that sample, and optional per-platform caption-history constraints (PUB-035; `WorkflowOrchestrator` fetches `(caption, angle)` rows from `CaptionStore.fetch_recent_with_angles_by_platform` (DB), passes the caption text as `history: dict[str, list[str]]` — the stored angles feed the PUB-051 content-angle rotation — and `build_platform_block` renders each platform's `platform_history` as "Recent openings to avoid" via `recent_openings` and "Recent endings to avoid" via `recent_endings` (PUB-099), never as full quoted captions; `overused_words` (PUB-099) adds one line of content words found in 3+ history captions across platforms, photo words exempt; `recurring_closing_moves` names last-sentence starts shared by 2+ history captions, and `focus_details` gives each platform of a multi-platform call its own sanitized photo detail. Without a `CaptionStore` the history is `None` and no history constraints are rendered; there is no flat-list or sidecar-scanning fallback since PUB-084). Hashtags are AI-generated from the analysis when `spec.smart_hashtags` is set (PUB-028), otherwise the static `hashtags` string is appended verbatim. Short-limit platforms (`max_length <= 300`, e.g. FetLife email) get word-count instructions, lowered temperature, a `max_tokens` ceiling, and — on overshoot — an AI condense pass (`_handle_overshoot`/`_condense_caption`, hardened with a fixed non-tenant system prompt and BEGIN/END text fencing) before falling back to `smart_truncate` (PUB-046).
-- **`AIService`** — composes analyzer + generator behind a shared `AsyncRateLimiter`; `create_caption_from_analysis` (one caption, the web analyze fallback), `create_multi_caption_pair_from_analysis` (one caption per platform; since PUB-058 a caption close to an earlier one is not generated again, its similarity is only logged). All public methods return/aggregate `list[AIUsage]` for metering.
+- **`AIService`** — composes analyzer + generator behind a shared `AsyncRateLimiter`; `create_caption_from_analysis` (one caption, the web analyze fallback), `create_multi_caption_pair_from_analysis` (one caption per platform; since PUB-058 a caption close to an earlier one is not generated again, its similarity is only logged). With `caption_candidates` above 1 it writes that many drafts and keeps one (PUB-105), and the optional `on_broken_rules` callback gets the rule each kept caption breaks, if any (PUB-139). All public methods return/aggregate `list[AIUsage]` for metering.
+- **`CaptionJudge`** (`publisher_v2.services.caption_judge`) — scores one caption 1 to 5 with the vision model. In production only a score of 1 counts: it rejects the draft, and `JudgeVerdict.rule` names the broken rule. See `AI_PROMPTS_AND_MODELS.md` §8.3.
+- **`AiStage`** (`publisher_v2.core.ai_stage`) — the one analyze, caption and sidecar step, used by publish runs and web Analyze, with one time limit for all its AI calls (PUB-058).
 - **`NullAIService`** — safe stub (`analyzer = generator = None`) used when `analyze_caption_enabled=False`; `WorkflowOrchestrator` guards all AI calls behind that flag so this is never invoked.
 - **Model lifecycle warnings** (PUB-040): `OpenAIConfig.vision_model_lifecycle` / `caption_model_lifecycle` carry advisory `ModelLifecycle(warning, shutdown_date, recommended_replacement, severity)` metadata (orchestrator-delivered); Publisher logs a structured warning at startup/config-load when a configured model is approaching deprecation. Observability only — does not block operation.
 - Non-OpenAI providers (Replicate, etc.) are out of scope for V2; all AI tasks are fulfilled by OpenAI as MaaS.
@@ -140,7 +133,7 @@ requests for metering (`drain_ops_count()`, consumed by `StorageOpsMeter`, PUB-0
 behavior (cost optimization, platform-adaptive multi-caption, brand voice, context
 intelligence, smart hashtags, alt text, email length control).
 
-**TelegramPublisher** — `python-telegram-bot` 20+, async `send_photo`.
+**TelegramPublisher** — `python-telegram-bot` 22.8+, async `send_photo`.
 
 **EmailPublisher** — SMTP over TLS (implicit TLS on port 465, STARTTLS otherwise) with a verified server certificate, attaches image. FetLife-specific behavior:
 - Caption placement via `caption_target` (`subject`|`body`|`both`)
@@ -161,6 +154,8 @@ disabled. Invalid boolean values raise `ConfigurationError` at startup (accepted
 
 ## 8. Orchestrator (`publisher_v2.core.workflow.WorkflowOrchestrator`)
 
+Steps 3 and 4 run through `AiStage` (§5), the same code as web Analyze.
+
 `execute(select_filename=None, dry_publish=False, preview_mode=False, caption_override=None, caption_overrides=None) -> WorkflowResult`:
 
 1. **Select image**: dedup via the content hashes of the listing (skips downloads for
@@ -175,9 +170,10 @@ disabled. Invalid boolean values raise `ConfigurationError` at startup (accepted
    emitted to `UsageMeter` when present.
 4. **Caption**: builds one `CaptionSpec` per enabled platform via `CaptionSpec.for_platforms`;
    fetches per-platform caption history from `CaptionStore` (DB-only, PUB-035) when
-   configured; builds voice-profile examples when `voice_matching_enabled`; generates
-   multi-platform captions in one call via `AIService.create_multi_caption_pair_from_analysis`
-   (web analyze falls back to one caption); an explicit `caption_override` short-circuits AI entirely
+   configured; builds voice-profile examples when `voice_matching_enabled`; writes
+   the drafts via `AIService.create_multi_caption_pair_from_analysis`, one call per draft for all platforms,
+   and keeps the best (web analyze falls back to one plain caption; without a usable one it keeps the
+   captions stored in the sidecar); an explicit `caption_override` short-circuits AI entirely
    and is marked `ai_skipped=True` in telemetry. `caption_overrides` (#147, platform → text) does
    the same per platform: each publisher receives its own text, and it wins over `caption_override`. The sidecar is written
    whenever captions were generated (PUB-051; line 1 holds the vision SD prompt when
@@ -199,8 +195,8 @@ disabled. Invalid boolean values raise `ConfigurationError` at startup (accepted
    captions are stored as drafts (`source=workflow`, with the image sha256) — not override or
    reused-sidecar captions, and not in preview/dry — and a successful publish closes the newest
    open draft of each platform that published (see *Caption drafts* below).
-8. **Archive**: only if any publisher succeeded, `content.archive=true`, and not
-   debug/dry/preview. Archive failure is logged and treated as idempotent (a prior crashed run
+8. **Archive**: only if every enabled platform has the post, `content.archive=true`, and not
+   debug/dry/preview. After a partial publish the image stays in the folder (PUB-109). Archive failure is logged and treated as idempotent (a prior crashed run
    may have already moved the file); the run is not retried automatically.
 9. Always flushes the `StorageOpsMeter` (R2 request counter) in a `finally` block, even in
    preview mode, since preview still incurs real R2 read costs (PUB-045).
@@ -270,8 +266,9 @@ see §12):
 | GET | `/api/images/random` | Random image + metadata (`thumbnail_url` included). `temp_url`, the link to the stored original, is set for admin sessions and `null` for other viewers, and the UI shows the Full Size button only when it is set |
 | GET | `/api/images/{filename}` | Image details (`thumbnail_url` included). As with `/api/images/random`, `temp_url` is set for admin sessions and `null` for other viewers; with `WEB_REQUIRE_HEADER_AUTH_WITH_COOKIE` on, an admin session also needs valid header auth, the same rule `require_admin` applies |
 | GET | `/api/images/{filename}/thumbnail` | Fast JPEG/PNG thumbnail (PUB-018) |
-| POST | `/api/images/{filename}/analyze` | Run AI analysis + caption generation |
+| POST | `/api/images/{filename}/analyze` | Run AI analysis + caption generation. `broken_rules` maps a platform to the persona rule its kept caption breaks, `null` when there is none or the answer comes from the sidecar (PUB-139) |
 | POST | `/api/images/{filename}/publish` | Publish to enabled platforms. Body: `{"captions": {platform: text}}` (#147; must cover every enabled platform, else 400 — enforced in `WebImageService.publish_image`, so every caller gets it, not only this route) or legacy `{"caption": text}` for all platforms. `analyze` returns `platform_captions` + `platform_limits`; image details return `caption_generated` + `platform_limits`. After a publish, both serve the sidecar's `caption_submitted` (what the operator actually sent) in preference to the AI's `caption_generated` |
+| POST | `/api/images/{filename}/delivery` | Record what the operator found for an unconfirmed delivery (PUB-110) |
 | POST | `/api/images/{filename}/keep` | Curation: move to keep folder |
 | POST | `/api/images/{filename}/remove` | Curation: move to remove folder |
 | POST | `/api/images/{filename}/delete` | Permanent delete (admin only, gated by `delete_enabled`) |
@@ -323,7 +320,7 @@ metering calls are made.
 - Retries with `tenacity` on transient network/API errors (OpenAI, managed storage, SMTP, Telegram,
   orchestrator calls); permanent errors (bad request, auth, JSON-decode failure) short-circuit
   immediately rather than burning the retry budget.
-- Async rate limiter per external service (OpenAI default 20 rpm, overridable via
+- Async rate limiter per external service (OpenAI default 120 per minute, overridable via
   `AI_RATE_PER_MINUTE`); the AI condense pass (PUB-046) shares the same limiter rather than
   bypassing it.
 - Bounded timeout per external call; per-publisher `asyncio.wait_for` isolates one platform's
@@ -387,7 +384,7 @@ uv run python publisher_v2/src/publisher_v2/app.py [--env path/to/.env] [--debug
 ## 15. Acceptance Tests (must pass)
 - Generates a non-empty caption for a valid image with debug on.
 - Respects per-platform length constraints (AI condense pass for short-limit platforms; smart-truncate with ellipsis otherwise).
-- Archives only when at least one platform succeeded and not in debug/dry/preview.
+- Archives only when every enabled platform has the post and not in debug/dry/preview.
 - Redacts secrets in all log output.
 - Preview mode never mutates managed storage state, posted-hash cache, or sidecar files.
 - A failing publisher never blocks or fails sibling publishers in the same run.

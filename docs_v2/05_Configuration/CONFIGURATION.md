@@ -1,7 +1,7 @@
 # Configuration — Social Media Publisher V2
 
-Version: 2.8
-Last Updated: December 30, 2025
+Version: 2.9
+Last Updated: January 2, 2027
 
 ---
 
@@ -91,7 +91,7 @@ Auth0 is the only admin login (#137). Without `AUTH0_DOMAIN` and `AUTH0_CLIENT_I
 
 ### 2.1 Feature Toggles (Environment Variables)
 
-Environment variables provide coarse-grained feature switches without editing INI files:
+Environment variables provide coarse-grained feature switches:
 
 | Variable | Default | Behavior |
 |----------|---------|----------|
@@ -128,7 +128,7 @@ Runtime tunables below the web/auth bootstrap layer are parsed centrally in `pub
 
 | Variable | Purpose | Default |
 |----------|---------|---------|
-| `AI_RATE_PER_MINUTE` | Override OpenAI rate limit | 20 (from static config) |
+| `AI_RATE_PER_MINUTE` | Override the OpenAI rate limit, in calls per minute | 120 (from static config) |
 | `PV2_STATIC_CONFIG_DIR` | Custom static config directory. A directory written before #138 may still contain `platform_captions.*.examples`; that key is stripped with a `static_caption_examples_ignored` warning rather than failing the load, since the app reads this at startup on every instance | `<package>/config/static` |
 | `WEB_DEBUG` | Enable FastAPI debug/verbose logging **only** — it no longer enables the insecure dev signing secret (#87 SEC-5) | `false` |
 | `WEB_DEV_INSECURE_SECRET` | Explicit local-dev opt-in for the built-in insecure session/cookie signing secret when `WEB_SESSION_SECRET` is unset. **Never set in production.** | `false` |
@@ -550,13 +550,13 @@ PYTHONPATH=publisher_v2/src uv run python publisher_v2/src/publisher_v2/app.py \
 | Layer | Source | Scope | Example |
 |-------|--------|-------|---------|
 | **Secrets** | `.env` only | Credentials | `OPENAI_API_KEY`, `R2_SECRET_ACCESS_KEY` |
-| **Dynamic** | `.env` + INI | Runtime toggles | `FEATURE_PUBLISH`, `[Content].archive` |
+| **Dynamic** | Environment or orchestrator | Runtime toggles | `FEATURE_PUBLISH`, `CONTENT_SETTINGS` |
 | **Static** | YAML files | Prompts, limits, text | `ai_prompts.yaml`, `web_ui_text.en.yaml` |
 
 ### Configuration Load Order
 
 1. **Environment variables** loaded from `.env` (if present)
-2. **INI file** parsed and validated
+2. **JSON-valued variables** (`STORAGE_PATHS`, `PUBLISHERS`, ...) parsed and validated
 3. **Static config YAMLs** loaded from `config/static/` (or `$PV2_STATIC_CONFIG_DIR`)
 4. **Pydantic validation** applied to all layers
 5. **Secrets** extracted from environment only
@@ -572,6 +572,13 @@ PYTHONPATH=publisher_v2/src uv run python publisher_v2/src/publisher_v2/app.py \
 | `caption.role_single` | The brief used by the single-platform fallbacks, which send one `Platform=` line. |
 | `platform_captions.<p>.closing` | `question`, `statement` or `any`. When set, the "recent closing pattern to avoid" constraint is skipped — a mandated closing cannot also be forbidden. |
 | `platform_captions.<p>.examples` | **Not supported.** Stripped with a warning; the tenant voice profile is the only source of examples. |
+
+### AI limits in `service_limits.yaml` (PUB-105)
+
+| Key | Meaning | Default |
+|---|---|---|
+| `ai.rate_per_minute` | OpenAI calls per minute; `AI_RATE_PER_MINUTE` overrides it | 120 |
+| `ai.caption_candidates` | Caption drafts per photo, 1 to 5. Above 1, drafts that break a persona rule are rejected and one is kept (see `07_AI/AI_PROMPTS_AND_MODELS.md` §8.3). An override directory whose `service_limits.yaml` leaves the key out gets 1 | 3 |
 
 ### Telegram timeouts in `service_limits.yaml` (PUB-109)
 
@@ -593,10 +600,10 @@ send. A short read timeout makes more posts end as "delivery unconfirmed".
 - Use environment vars for feature toggles
 - Edit YAML files for prompt tuning and i18n
 - Override static config dir for per-environment customization
-- Use INI for deployment-specific folders and platform enablement
+- Use the JSON-valued variables for deployment-specific folders and platform enablement
 
 ❌ **DON'T:**
-- Put secrets in INI or YAML files
+- Put secrets in YAML files
 - Hard-code prompts or UI text in Python/HTML
 - Edit static YAML defaults directly (override with custom dir instead)
 - Change feature flags in code (use env vars)
@@ -672,20 +679,9 @@ CONTENT_SETTINGS={"archive": true, "debug": false}
 
 ### 8.5 Precedence Order
 
-Configuration values are loaded in this order (first found wins):
-
-1. **New JSON env vars** (PUBLISHERS, EMAIL_SERVER, STORAGE_PATHS, etc.)
-2. **Old individual env vars** (TELEGRAM_CHANNEL_ID, folder_keep, etc.)
-3. **INI file sections** (deprecated fallback)
-
-### 8.6 Deprecation Warnings
-
-When INI fallback is used, the loader emits a warning:
-
-```
-DEPRECATION: INI-based config is deprecated. Migrate to JSON env vars
-(PUBLISHERS, EMAIL_SERVER, STORAGE_PATHS, etc.). INI sections used: [Content, Email, openAI]
-```
+The JSON env vars (`STORAGE_PATHS`, `PUBLISHERS`, `EMAIL_SERVER`, ...) are the only source in standalone
+mode. One older form is still read: without `EMAIL_SERVER`, the mail server comes from `SMTP_SERVER` and
+`SMTP_PORT`. INI files were removed in #97 stage 4; section 9.1 lists where each INI field went.
 
 ---
 
@@ -787,7 +783,6 @@ web: PYTHONPATH=publisher_v2/src uvicorn publisher_v2.web.app:app --host 0.0.0.0
 |---------|-------|-----|
 | `ConfigurationError: Either config_file_path...` | Missing required JSON env var | Set `STORAGE_PATHS`, `PUBLISHERS`, `OPENAI_SETTINGS` |
 | `Invalid JSON in X` | Malformed JSON | Validate at jsonlint.com |
-| `DEPRECATION: INI-based config...` | Falling back to INI | Add missing JSON env var for mentioned section |
 | Publishing fails | Missing publisher secret | Set `TELEGRAM_BOT_TOKEN` or `EMAIL_PASSWORD` |
 
 See [Story 021-07: Heroku Pipeline Migration](../08_Epics/004_deployment_ops_modernization/021_config_env_consolidation/stories/07_heroku_pipeline_migration/021_07_heroku-pipeline-migration.md) for complete reference including all config var examples.

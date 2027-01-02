@@ -1,7 +1,7 @@
 # Architecture — Social Media Publisher V2
 
-Version: 2.6
-Last Updated: December 21, 2025
+Version: 2.7
+Last Updated: January 2, 2027
 
 ## 1. Architecture Pattern
 
@@ -16,7 +16,7 @@ Domain Layer (Models: Image, Caption, Post, Results)
         ↓
 Infrastructure Layer (Adapters)
   - Storage: StorageProtocol (ManagedStorage, S3-compatible)
-  - AI: VisionAnalyzerOpenAI, CaptionGeneratorOpenAI (OpenAI‑only)
+  - AI: VisionAnalyzerOpenAI, CaptionGeneratorOpenAI, CaptionJudge (OpenAI‑only)
   - Publishers: Telegram, Email (pluggable)
         ↓
 External Services (Cloudflare R2, OpenAI, Telegram, SMTP)
@@ -27,7 +27,9 @@ External Services (Cloudflare R2, OpenAI, Telegram, SMTP)
 ### Core Services
 - **WorkflowOrchestrator**: Coordinates select → analyze → caption → publish → archive
 - **StorageProtocol + ManagedStorage**: List, download, temporary link, archive (Cloudflare R2 or another S3-compatible store, PUB-024)
-- **AIService**: Composes VisionAnalyzer + CaptionGenerator and applies style templates
+- **AiStage** (`core/ai_stage.py`, PUB-058): the one analyze, caption and sidecar step. Publish runs and web Analyze both use it
+- **AIService**: Composes VisionAnalyzer + CaptionGenerator and applies style templates. Writes several caption drafts and keeps one (PUB-105)
+- **CaptionJudge** (`services/caption_judge.py`): scores a draft against the tenant persona; a score of 1 rejects it and names the broken rule (PUB-139)
 - **Publishers**: TelegramPublisher, EmailPublisher
 - **Image catalog** (PUB-131): `pv2_image_catalog`, one vision analysis, closed labels and image features per image, filled by `tools/catalog.py`; read through `ImageCatalogStore`. Phase 2 keeps it current from the web app and the workflow: `services/catalog_hooks.py` (`CatalogHooks`, best effort: a failed catalog write logs a warning and the action succeeds) upserts after a fresh Analyze or a publish that ran vision, moves the row on Keep, publish-archive and library move, and deletes it on Remove and delete; `services/catalog_sync.py` (`CatalogSyncScheduler`) starts a debounced background `run_catalog` sync in the web process after successful uploads (`web/catalog_sync.py`; per-tenant advisory lock, one queued follow-up). Folder names resolve through `config/library_folders.py`, shared with the library router and the CLI. See [Image Catalog Reference](../02_Specifications/IMAGE_CATALOG_REFERENCE.md).
 - **Flow-aware pick** (PUB-133): the daily image follows a flow (a few days in one location, intensity changing gradually) with no stored queue. `services/flow_pick.py` is a pure ranker: `rank(candidates, rows, image_folder, rng)` returns every candidate once, ordered by five tiers (target location, other real location, `other`/null, near-duplicate by dHash distance <= 6, uncatalogued) and a soft score (intensity jump, framing, same shoot). The flow is derived from history: `pv2_image_catalog.last_published_at` (migration 008), keyed by SHA-256 so it survives archive copies. `ImageCatalogStore.mark_published` records it after a run that posted to any platform (not preview, debug or dry-publish), before the archive step; a run that sent nothing because every platform already has the post only fills in a missing date (PUB-054); a failure logs `flow_pick_history_write_failed` and never fails the publish. `flow_snapshot` is a column-projected read (no analysis JSON). `backfill-history` and the end of every catalog sync fill history from `pv2_publish_record` (idempotent, never moves a timestamp back). The workflow ranks on the managed-storage metadata path of `_select_image`; `select_filename` bypasses it. The web `get_random_image` ranks when `publish_enabled` is true (snapshot cached with the listing TTL, cleared by `invalidate_image_listing`); otherwise it stays random. Any missing prerequisite or read error falls back to random order with a reason (`disabled`, `no_database`, `storage_not_managed` (web only), `catalog_read_error`, `catalog_empty`, `no_catalogued_candidates`). Kill switch: `FLOW_PICK_DISABLED`.
@@ -35,7 +37,7 @@ External Services (Cloudflare R2, OpenAI, Telegram, SMTP)
 ### Configuration (Three-Layer Model)
 - **Config Loader** (Pydantic): Loads and validates all three config layers
   - **Secrets Layer**: `.env` only (never in repo)
-  - **Dynamic Layer**: `.env` + INI (feature flags, deployment settings)
+  - **Dynamic Layer**: environment variables or the orchestrator (feature flags, deployment settings)
   - **Static Layer**: YAML files (AI prompts, platform limits, UI text, service limits)
 - **FeaturesConfig**: Boolean toggles (`analyze_caption_enabled`, `publish_enabled`) applied globally
 - **StaticConfig**: Versioned YAML files for prompts, limits, and internationalization
@@ -120,7 +122,6 @@ cookie is unchanged. `/docs`, `/redoc` and `/openapi.json` are not served at all
   operation holds the image or its stem. Nothing is written (PUB-107)
 - `GET /api/config/features` → dict (high-level feature flags; `storage_provider` is always `managed`)
 - `GET /api/config/publishers` → dict[str, bool] (platform enablement state; keys `telegram`, `email` — PUB-089 dropped `instagram`)
-- `GET /api/config/web_ui_text` → dict (i18n UI text from static config)
 - `GET /api/admin/status` → AdminStatusResponse (admin session status)
 - `POST /api/admin/logout` → AdminStatusResponse (admin logout)
 - `GET /auth/login` → Auth0 OIDC redirect, `GET /auth/callback` → mints the admin cookie (the only way to obtain one, #137)
@@ -199,7 +200,7 @@ Common answers (PUB-107):
 1) Orchestrator selects candidate image (no duplicate hash, meets filters), preferring the storage content hash (ETag) for de‑duplication and falling back to local SHA256 when needed.
 2) Storage returns tmp link or bytes.
 3) Vision analysis extracts description, tags, mood, safety.
-4) Caption generator produces platform‑aware copy from templates.
+4) Caption generator writes three drafts of platform‑aware copy; the rule gate keeps one (PUB-105).
 5) Publishers run in parallel on per-platform copies re-encoded without embedded metadata (oriented, ICC profile kept, capped at `resize_width_px`); a platform whose copy fails to render is skipped and recorded failed. Each send ends as published, failed (certainly not delivered) or unknown (possibly delivered); only failed is retried automatically (PUB-109). With a publish store, the platform's `pv2_publish_record` row goes from `leased` to `unknown` before the publisher is called and to the outcome after it, so a run that dies while sending never leads to a second send; automatic selection passes over images held back by `unknown` and images `published` on every enabled platform; with nothing left the run ends as `nothing_left_to_publish` (PUB-054).
 6) Update posted state. Orchestrated mode requires a database and keeps it only in `pv2_publish_record`: it never touches the state file, and without a publish store it sends nothing (PUB-054). Standalone mode also updates the state file (with a publish store: when every platform succeeded; without: when any platform has the post or may have it) with SHA256 and, when available, the storage content hash (kept in `posted.json` under the historical key `dropbox_content_hashes`); if every platform succeeded and not debug → archive; cleanup temp; log metrics.
 
@@ -209,7 +210,7 @@ Common answers (PUB-107):
 - Toggles are read once during config load and are exposed via `ApplicationConfig.features` for all layers (CLI, workflow, web). Storage remains always-on.
 
 ## 6. Deployment
-- Local or server with **uv** + Python 3.12 (Poetry also supported)
+- Local or server with **uv** + Python 3.12
 - Cron/systemd/CI scheduler for recurring jobs
 - Optional containerization; secrets via env
 - Heroku: `WEB_TRUST_FORWARDED_FOR=true` is required (CSRF and the Auth0 callback read the scheme from `X-Forwarded-Proto`); `FORWARDED_ALLOW_IPS` is not used and the `Procfile` does not trust all proxies. See [CONFIGURATION §10.2](../05_Configuration/CONFIGURATION.md) (#129)
@@ -234,9 +235,9 @@ Common answers (PUB-107):
 └─────────────────────────────────────────────┘
             ↓
 ┌─────────────────────────────────────────────┐
-│ DYNAMIC (.env + INI)                        │
+│ DYNAMIC (environment or orchestrator)       │
 │ - Feature flags: FEATURE_ANALYZE_CAPTION    │
-│ - Platform enablement: [Content].telegram   │
+│ - Platform enablement: PUBLISHERS           │
 │ - Folders: STORAGE_PATHS                    │
 └─────────────────────────────────────────────┘
             ↓

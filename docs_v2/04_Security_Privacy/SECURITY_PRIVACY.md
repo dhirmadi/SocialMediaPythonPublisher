@@ -4,7 +4,7 @@ Version: 2.0
 Last Updated: April 25, 2026
 
 ## 1. Secrets and Sessions
-- Secrets only in `.env`; never in INI; never in logs
+- Secrets only in `.env`; never in the repository; never in logs
 - Redaction middleware for logs (sk-*, r8_*, bot tokens, passwords)
 - Orchestrator mode: per-tenant secrets are resolved on-demand via the orchestrator credentials endpoint and must never be persisted to disk
 

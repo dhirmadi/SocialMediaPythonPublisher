@@ -349,8 +349,8 @@ Therefore:
 | Field | Type | Required | Notes |
 |------|------|----------|------|
 | `credentials_ref` | string \| null | ✅* | Required to keep `features.analyze_caption_enabled=true` (otherwise Publisher disables AI) |
-| `vision_model` | string \| null | ❌ | Must start with one of: `gpt-4`, `gpt-3.5`, `o1`, `o3` |
-| `caption_model` | string \| null | ❌ | Must start with one of: `gpt-4`, `gpt-3.5`, `o1`, `o3` |
+| `vision_model` | string \| null | ❌ | Non-empty printable ASCII without whitespace; any model family (#81). Also runs the caption judge |
+| `caption_model` | string \| null | ❌ | Non-empty printable ASCII without whitespace; any model family (#81) |
 | `system_prompt` | string \| null | ❌ | Caption system prompt |
 | `role_prompt` | string \| null | ❌ | Caption role/user prompt prefix |
 | `sd_caption_enabled` | bool \| null | ❌ | Stable-Diffusion caption sidecar enable |

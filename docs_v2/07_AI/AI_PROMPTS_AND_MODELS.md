@@ -1,7 +1,7 @@
 # AI Models and Prompting — Social Media Publisher V2
 
-Version: 2.1
-Last Updated: November 8, 2025
+Version: 2.2
+Last Updated: January 2, 2027
 
 ## 1. Model Strategy
 - OpenAI only (MaaS).
@@ -382,3 +382,38 @@ this after the history fetch; the fetch is read-only, so it also runs in preview
 A database error logs `caption_draft_learned_fetch_failed` (content-free) and leaves the sample
 unchanged; when picks are used, `voice_examples_learned` logs their `count` only, never the text.
 Without a draft store, or with voice matching off, the examples are exactly as in 8.1.
+
+### 8.3 Drafts and the judge (PUB-105, PUB-139)
+
+With `caption_candidates` above 1 (`service_limits.yaml`, 3 as shipped), web Analyze and publish runs
+write that many drafts per photo at the same time. Each draft holds one caption per platform. Then a
+rule gate looks at every caption:
+
+1. **Text check.** A caption that invites the viewer's fantasy is rejected without asking the judge.
+2. **Judge.** `CaptionJudge` (`services/caption_judge.py`) sends the vision model the persona, the voice
+   examples, the analysis and the caption, and gets a score from 1 to 5. Only a 1 rejects.
+
+Of the drafts that pass, the one least similar to the caption history is kept. The scores of the others do
+not rank them: the judge agrees too weakly with the owner's own scores for that. When no draft passes, the
+one with the fewest rejected platforms is kept. A judge call that fails counts as a pass.
+
+A rejection has a name from a fixed list:
+
+| Name | The caption |
+|---|---|
+| `invites_viewer` | Asks the viewer something or invites a fantasy (also the text check) |
+| `invented_sound` | Has a sound that cannot be seen, or a quiet or silent room |
+| `invented_detail` | Has an invented scent, thought, feeling or story |
+| `photographer_acts` | Lets the photographer handle, direct, tie, pose or react |
+| `frame_word` | Uses "frame", "framed" or "framing" |
+| `unusable` | Scores 1 for another reason |
+| `unknown` | Was rejected, but the judge gave no name from this list |
+
+**Where to see it.** `caption_judge_scored` logs `score` and, for a 1, `rule`. `caption_candidates_selected`
+logs `passed` and `rejected_rules`, a count per name. Neither holds caption text or the judge's reason. When
+a kept caption breaks a rule, web Analyze returns it in `broken_rules` and the page names it in the
+activity line. It is not stored, so a caption served from the sidecar has no note.
+
+**Comparing judges.** `scripts/caption_eval.py --calibrate` compares the judge with the owner's scores
+(paid calls). Before PUB-139 was released, the judge with rule names was compared with the one before it, on 48 captions,
+three runs each: rank agreement 0.19 to 0.26 against 0.06 to 0.17, and 13 to 14 rejections against 11 to 12.
